@@ -16,11 +16,14 @@ fn alone() -> MutexGuard<'static, ()> {
 }
 
 fn env(name: &str, cvars: cvar::Registry) -> Env {
+    env_with(name, cvars, Arc::new(vfs::Vfs::new()))
+}
+
+fn env_with(name: &str, cvars: cvar::Registry, vfs: Arc<vfs::Vfs>) -> Env {
     let root = std::env::temp_dir().join(format!("lemni_lua_test_{}_{name}", std::process::id()));
     let game = root.join("garrysmod");
     std::fs::create_dir_all(game.join("data")).unwrap();
     std::fs::create_dir_all(game.join("cfg")).unwrap();
-    let vfs = Arc::new(vfs::Vfs::new());
     let rt = gmod::Runtime::new(vfs, cvars, Arc::new(|_: &str| {}), game.join("data")).unwrap();
     Env { rt, root }
 }
@@ -129,4 +132,39 @@ fn tables_that_contain_themselves() {
     let s: String = e.run(r#"local t = { a = 1 } t.x, t.y, t.z = t, { t, t }, { t = t } return util.TableToKeyValues(t)"#);
     assert!(s.len() < 400, "{s}");
     assert_eq!(e.run::<String>(r#"local s = { 1, 2 } return util.TableToJSON({ s, s })"#), "[[1,2],[1,2]]");
+}
+
+/// `lua/includes` of GMod keeps the lists until the engine calls `InvalidateInternalEntityCache`, which this server never does.
+#[test]
+fn iterators_follow_the_entity_list() {
+    let _alone = alone();
+    let vfs = Arc::new(vfs::Vfs::new());
+    let e = env_with("iter", cvar::Registry::new(), vfs.clone());
+    let game = e.root.join("garrysmod");
+    std::fs::create_dir_all(game.join("lua/includes")).unwrap();
+    std::fs::write(
+        game.join("lua/includes/init.lua"),
+        r#"
+        LIST = { "a" }
+        for _, lib in ipairs({ ents, player }) do
+            local cache
+            lib.GetAll = function() return { unpack(LIST) } end
+            lib.Iterator = function() cache = cache or lib.GetAll() return ipairs(cache) end
+        end"#,
+    )
+    .unwrap();
+    vfs.mount_dir("test", vfs::Tag::Base, &game).unwrap();
+    let engine: mlua::Table = gmod::ienv(&e.rt.lua).get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    let set_gen = |g: i64| engine.set("ents_gen", e.rt.lua.create_function(move |_, ()| Ok(g)).unwrap()).unwrap();
+    set_gen(1);
+    // There is no gamemode to load, so the boot stops after it has replaced the iterators.
+    e.rt.boot_server("none");
+    let seen = || e.run::<(String, String)>(r#"local function all(f) local t = {} for _, v in f() do t[#t + 1] = v end return table.concat(t) end return all(ents.Iterator), all(player.Iterator)"#);
+    assert_eq!(seen(), ("a".into(), "a".into()));
+    e.run::<()>(r#"LIST = { "a", "b" }"#);
+    set_gen(2);
+    assert_eq!(seen(), ("ab".into(), "ab".into()), "after a connection");
+    e.run::<()>(r#"LIST = { "b" }"#);
+    set_gen(3);
+    assert_eq!(seen(), ("b".into(), "b".into()), "after a disconnection");
 }

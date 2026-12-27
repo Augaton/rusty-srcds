@@ -227,19 +227,24 @@ do
 end
 do
 	local E = __lemni_int and __lemni_int.E
-	if ents and E and E.ents_gen then
+	-- The iterators of GMod keep their list until the engine calls InvalidateInternalEntityCache.
+	-- These compare the entity generation instead, like GetAll.
+	if E and E.ents_gen then
 		local inext = ipairs({})
-		local cache, gen = nil, -1
-		local getall = ents.GetAll
-		function ents.Iterator()
-			local gp = E.GENP
-			local g = gp and gp[0] or E.ents_gen()
-			if cache == nil or g ~= gen then
-				cache = getall()
-				gen = g
+		local function iterator(getall)
+			local cache, gen = nil, -1
+			return function()
+				local gp = E.GENP
+				local g = gp and gp[0] or E.ents_gen()
+				if cache == nil or g ~= gen then
+					cache = getall()
+					gen = g
+				end
+				return inext, cache, 0
 			end
-			return inext, cache, 0
 		end
+		ents.Iterator = iterator(ents.GetAll)
+		player.Iterator = iterator(player.GetAll)
 	end
 end
 if util and util.AddNetworkString then util.AddNetworkString("lemni_luarefresh") end
