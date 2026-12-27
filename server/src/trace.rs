@@ -169,24 +169,33 @@ pub fn sweep_box_obb(start: [f32; 3], end: [f32; 3], hmin: [f32; 3], hmax: [f32;
 
 #[inline]
 fn seg_overlaps(start: [f32; 3], end: [f32; 3], bmin: [f32; 3], bmax: [f32; 3]) -> Option<f32> {
+    seg_overlaps_inv(start, seg_inv(start, end), bmin, bmax)
+}
+
+/// One over the direction of a segment, for `seg_overlaps_inv`; 0 on an axis along which it does not move.
+fn seg_inv(start: [f32; 3], end: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| {
+        let d = end[k] - start[k];
+        if d.abs() < 1e-7 { 0.0 } else { 1.0 / d }
+    })
+}
+
+/// Where a segment enters a box, as a fraction of its length.
+#[inline]
+fn seg_overlaps_inv(start: [f32; 3], inv: [f32; 3], bmin: [f32; 3], bmax: [f32; 3]) -> Option<f32> {
     let mut t0 = 0.0f32;
     let mut t1 = 1.0f32;
     for k in 0..3 {
-        let d = end[k] - start[k];
-        if d.abs() < 1e-7 {
+        if inv[k] == 0.0 {
             if start[k] < bmin[k] || start[k] > bmax[k] {
                 return None;
             }
             continue;
         }
-        let inv = 1.0 / d;
-        let mut a = (bmin[k] - start[k]) * inv;
-        let mut b = (bmax[k] - start[k]) * inv;
-        if a > b {
-            std::mem::swap(&mut a, &mut b);
-        }
-        t0 = t0.max(a);
-        t1 = t1.min(b);
+        let a = (bmin[k] - start[k]) * inv[k];
+        let b = (bmax[k] - start[k]) * inv[k];
+        t0 = t0.max(a.min(b));
+        t1 = t1.min(a.max(b));
         if t0 > t1 + 1e-4 {
             return None;
         }
@@ -634,10 +643,24 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             Vec::new()
         };
         let list: &[(u32, u32, f32)] = if use_grid { &work_list } else { &cands[..] };
+        let inv = seg_inv(q.start, q.end);
         for &(cidx, coi, cr) in list.iter() {
             let idx = cidx as usize;
-            if q.filter.contains(&(idx as u32)) {
+            // Without this flag the trace only stops at brush entities.
+            if (coi == 0 && q.mask & CONTENTS_MONSTER == 0) || q.filter.contains(&cidx) {
                 continue;
+            }
+            if let (true, Some(o)) = (cr >= 0.0, pos.get(idx)) {
+                if o[0] + cr < tlo[0] || o[0] - cr > thi[0] || o[1] + cr < tlo[1] || o[1] - cr > thi[1] || o[2] + cr < tlo[2] || o[2] - cr > thi[2] {
+                    continue;
+                }
+                let bmin = [o[0] - cr - q.maxs[0] - 4.0, o[1] - cr - q.maxs[1] - 4.0, o[2] - cr - q.maxs[2] - 4.0];
+                let bmax = [o[0] + cr - q.mins[0] + 4.0, o[1] + cr - q.mins[1] + 4.0, o[2] + cr - q.mins[2] + 4.0];
+                match seg_overlaps_inv(q.start, inv, bmin, bmax) {
+                    None => continue,
+                    Some(t0) if t0 > best.fraction + 1e-3 && !best.startsolid => continue,
+                    _ => {}
+                }
             }
             let Some(e) = g.world.ents[idx].as_ref() else { continue };
             if idx <= nplayers && g.world.pos_flags_of(idx) & 3 == 1 {
@@ -655,21 +678,6 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     };
                     if o[0] + r < tlo[0] || o[0] - r > thi[0] || o[1] + r < tlo[1] || o[1] - r > thi[1] || o[2] + r < tlo[2] || o[2] - r > thi[2] {
                         continue;
-                    }
-                }
-            }
-            if cr >= 0.0 {
-                let _ = coi;
-                if let Some(o) = pos.get(idx) {
-                    if o[0] + cr < tlo[0] || o[0] - cr > thi[0] || o[1] + cr < tlo[1] || o[1] - cr > thi[1] || o[2] + cr < tlo[2] || o[2] - cr > thi[2] {
-                        continue;
-                    }
-                    let bmin = [o[0] - cr - q.maxs[0] - 4.0, o[1] - cr - q.maxs[1] - 4.0, o[2] - cr - q.maxs[2] - 4.0];
-                    let bmax = [o[0] + cr - q.mins[0] + 4.0, o[1] + cr - q.mins[1] + 4.0, o[2] + cr - q.mins[2] + 4.0];
-                    match seg_overlaps(q.start, q.end, bmin, bmax) {
-                        None => continue,
-                        Some(t0) if t0 > best.fraction + 1e-3 && !best.startsolid => continue,
-                        _ => {}
                     }
                 }
             }
@@ -960,15 +968,26 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
     best
 }
 
-pub fn movement_solids_cached(g: &mut Game) -> std::sync::Arc<Vec<movement::Solid>> {
+pub fn movement_solids_cached(g: &mut Game) -> std::sync::Arc<movement::Solids> {
     if let Some((t, v)) = &g.solid_cache {
         if *t == g.world.tick {
             return v.clone();
         }
     }
-    let v = std::sync::Arc::new(movement_solids(g, 0));
+    let v = std::sync::Arc::new(movement::Solids::from(movement_solids(g, 0)));
     g.solid_cache = Some((g.world.tick, v.clone()));
     v
+}
+
+/// What an entity last gave to `movement_solids`, and the state it was computed from.
+#[derive(Clone)]
+pub struct SolidEntry {
+    serial: u32,
+    version: u32,
+    phys_key: u64,
+    solid: Option<movement::Solid>,
+    /// Its body or its angles may have changed: compare `phys_key` again.
+    pub recheck: bool,
 }
 
 struct SolidIdx {
@@ -1034,6 +1053,18 @@ pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
     let sidx = solid_index(g);
     let avoid_team: Option<i32> = None;
     let _ = avoid_team;
+    let mut cache = g.solid_ent_cache.lock().unwrap();
+    if cache.len() < g.world.high_water {
+        cache.resize(g.world.high_water, None);
+    }
+    if let Some(ph) = g.phys.as_ref() {
+        ph.world.drain_touched(|idx| {
+            if let Some(Some(e)) = cache.get_mut(idx) {
+                e.recheck = true;
+            }
+        });
+    }
+    let nocache = crate::game::nocache_k("solid");
     for idx in 1..g.world.high_water {
         if idx == viewer {
             continue;
@@ -1053,29 +1084,22 @@ pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
             out.push(movement::Solid { mins: [o[0] - 16.0, o[1] - 16.0, o[2]], maxs: [o[0] + 16.0, o[1] + 16.0, o[2] + h], brush: None, id: idx as u32, shape: None, phys: false });
             continue;
         }
-        let pk = solid_phys_key(g, idx, e.serial);
-        {
-            let c = g.solid_ent_cache.lock().unwrap();
-            if let Some(Some((ser, lc, k, sol))) = c.get(idx) {
-                if *ser == e.serial && *lc == e.version && *k == pk && !crate::game::nocache_k("solid") {
-                    if let Some(sol) = sol {
-                        out.push(sol.clone());
-                    }
-                    continue;
-                }
+        let mut key = None;
+        if let Some(c) = cache[idx].as_mut().filter(|c| c.serial == e.serial && c.version == e.version && !nocache) {
+            debug_assert!(c.recheck || c.phys_key == solid_phys_key(g, idx, e.serial), "entity {idx} changed without being touched");
+            if c.recheck {
+                key = Some(solid_phys_key(g, idx, e.serial));
+            }
+            if key.is_none_or(|k| k == c.phys_key) {
+                c.recheck = false;
+                out.extend(c.solid.clone());
+                continue;
             }
         }
-        let sol = solid_for(g, idx, e, si);
-        {
-            let mut c = g.solid_ent_cache.lock().unwrap();
-            if c.len() <= idx {
-                c.resize(idx + 1, None);
-            }
-            c[idx] = Some((e.serial, e.version, pk, sol.clone()));
-        }
-        if let Some(sol) = sol {
-            out.push(sol);
-        }
+        let phys_key = key.unwrap_or_else(|| solid_phys_key(g, idx, e.serial));
+        let solid = solid_for(g, idx, e, si);
+        out.extend(solid.clone());
+        cache[idx] = Some(SolidEntry { serial: e.serial, version: e.version, phys_key, solid, recheck: false });
     }
     out
 }
@@ -1193,4 +1217,50 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
         shape: None,
         phys: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trace_finds_the_first_of_all_entities() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        let mut seed = 5u32;
+        let mut random = move |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % n
+        };
+        // Few distinct places and sizes, for many hits at exactly the same distance; all in one cell of the grid.
+        let ids: Vec<usize> = (100..160).collect();
+        for &idx in &ids {
+            g.world.spawn_at(idx, class, None);
+            let half = [2.0, 4.0, 6.0][random(3) as usize];
+            g.world.set(idx, "m_vecOrigin", Value::Vector([random(12) as f32 * 8.0, random(12) as f32 * 8.0, random(4) as f32 * 8.0]));
+            g.world.set(idx, "m_vecMins", Value::Vector([-half; 3]));
+            g.world.set(idx, "m_vecMaxs", Value::Vector([half; 3]));
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+        }
+        let (mut hits, mut inside) = (0, 0);
+        for round in 0..400 {
+            let mut point = || [random(200) as f32 - 50.0, random(200) as f32 - 50.0, random(4) as f32 * 8.0];
+            let (start, end) = (point(), point());
+            let hull = [0.0, 3.0][round % 2];
+            let ask = |filter: Vec<u32>| trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-hull; 3], maxs: [hull; 3], mask: 0x200400B, filter, ignore_world: true, world_only: false });
+            let mut want = (1.0, -1, false);
+            for &idx in &ids {
+                let r = ask(ids.iter().filter(|&&i| i != idx).map(|&i| i as u32).collect());
+                if r.entity > 0 && (r.fraction < want.0 || (r.startsolid && !want.2)) {
+                    want = (r.fraction, r.entity, r.startsolid);
+                }
+            }
+            let r = ask(Vec::new());
+            assert_eq!((r.fraction, r.entity, r.startsolid), want, "round {round}");
+            hits += (want.1 > 0) as usize;
+            inside += want.2 as usize;
+        }
+        assert!(hits > 100 && inside > 10, "{hits} hits, {inside} from the inside");
+    }
 }

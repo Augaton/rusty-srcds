@@ -106,7 +106,7 @@ impl PhysWorld {
         let hm = to_m(half) + Vector::splat(0.03);
         for c in rb.colliders() {
             let Some(co) = self.world.colliders.get(*c) else { continue };
-            let bb = co.compute_aabb();
+            let bb = co.quick_aabb();
             if !seg_hits_box(o, d, bb.mins - hm, bb.maxs + hm) {
                 continue;
             }

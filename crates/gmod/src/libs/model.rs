@@ -188,7 +188,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 m.sequences.len().hash(&mut h);
                 m.sequences.len().hash(&mut hn);
                 for s in m.sequences.iter() {
-                    format!("{s:?}").hash(&mut h);
+                    hash_sequence(s, &mut h);
                     s.label.hash(&mut hn);
                     s.activity_name.hash(&mut hn);
                     s.entry_node.hash(&mut hn);
@@ -400,5 +400,32 @@ fn finish(lua: &Lua, m: &mdl::Model, t: Table) -> mlua::Result<Value> {
             t.set("includes", incs)?;
             Ok(Value::Table(t))
         }
+    }
+}
+
+/// Everything of a sequence, so that two models only share the tables made from it when they are the same.
+/// All fields are named: one that is added to `Sequence` has to be added here to compile.
+fn hash_sequence(s: &mdl::Sequence, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    let mdl::Sequence {
+        label, activity_name, activity_weight, flags, duration, fps, frames, activity, bbmin, bbmax, num_blends, anim_flags, anims,
+        movements, ground_speed, movement, fade_in, fade_out, events, entry_node, exit_node, node_flags, keyvalues, group_size,
+        param_index, param_start, param_end,
+    } = s;
+    (label, activity_name, keyvalues, anims).hash(h);
+    (activity_weight, flags, frames, activity, num_blends, anim_flags, entry_node, exit_node, node_flags, group_size, param_index).hash(h);
+    for v in [duration, fps, ground_speed, fade_in, fade_out].into_iter().chain(bbmin).chain(bbmax).chain(movement).chain(param_start).chain(param_end) {
+        v.to_bits().hash(h);
+    }
+    movements.len().hash(h);
+    for mdl::Movement { end_frame, flags, v0, v1, angle, vector, position } in movements {
+        (end_frame, flags).hash(h);
+        for v in [v0, v1, angle].into_iter().chain(vector).chain(position) {
+            v.to_bits().hash(h);
+        }
+    }
+    events.len().hash(h);
+    for mdl::SeqEvent { cycle, event, kind, name, options } in events {
+        (cycle.to_bits(), event, kind, name, options).hash(h);
     }
 }

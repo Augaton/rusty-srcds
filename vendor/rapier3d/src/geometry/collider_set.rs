@@ -88,6 +88,11 @@ impl ColliderSet {
         !self.modified_colliders.is_empty() || !self.removed_colliders.is_empty()
     }
 
+    #[doc(hidden)]
+    pub fn modified_handles(&self) -> impl Iterator<Item = ColliderHandle> + '_ {
+        self.modified_colliders.iter().copied()
+    }
+
     pub fn take_modified(&mut self) -> ModifiedColliders {
         core::mem::take(&mut self.modified_colliders)
     }

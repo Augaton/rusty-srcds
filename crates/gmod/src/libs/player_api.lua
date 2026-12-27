@@ -884,8 +884,10 @@ function __lemni_engine_bot_think(i)
 end
 do
 	local BOTDATA = setmetatable({}, { __mode = "k" })
-	local function cvs(n) local c = GetConVar(n) return c and c:GetString() or "" end
-	local function cvn(n) local c = GetConVar(n) return c and c:GetFloat() or 0 end
+	local CV = {}
+	local function cv(n) local c = CV[n] if not c then c = GetConVar(n) CV[n] = c end return c end
+	local function cvs(n) local c = cv(n) return c and c:GetString() or "" end
+	local function cvn(n) local c = cv(n) return c and c:GetFloat() or 0 end
 	local function wrap180(y) if y > 180 then return y - 360 elseif y < -180 then return y + 360 end return y end
 	function __lemni_engine_bot_cmd(i)
 		local p = Entity(i)
@@ -919,14 +921,19 @@ do
 				if d.lastturntoright then delta = -delta end
 				local a = Angle(ang.p, ang.y, ang.r)
 				local sc = p:GetModelScale() or 1
-				local mins, maxs = Vector(-16, -16, 0) * sc, Vector(16, 16, 72) * sc
+				local w, h = 16 * sc, 72 * sc
+				local pos = p:GetPos()
+				local x, y, z = pos.x, pos.y, pos.z + 36
+				-- A bot against a wall or another player tries 24 directions every tick: ask the engine directly,
+				-- without the tables and vectors that util.TraceHull makes for each answer.
+				local trace = E.TRB and E.trace_fill or E.slow_fill
 				local tries = 24
 				while true do
 					tries = tries - 1
 					if tries < 0 then break end
-					local src = p:GetPos() + Vector(0, 0, 36)
-					local tr = util.TraceHull({ start = src, endpos = src + a:Forward() * 10, mins = mins, maxs = maxs, mask = MASK_PLAYERSOLID, filter = p, collisiongroup = COLLISION_GROUP_NONE or 0 })
-					if tr.Fraction == 1 and now < d.nextturntime then break end
+					local yaw = math.rad(a.y)
+					local fraction = trace(x, y, z, x + math.cos(yaw) * 10, y + math.sin(yaw) * 10, z, -w, -w, 0, w, w, h, MASK_PLAYERSOLID, i, 0)
+					if fraction == 1 and now < d.nextturntime then break end
 					a.y = wrap180(a.y + delta)
 					d.nextturntime = now + 2
 					d.lastturntoright = math.random(0, 1) == 0

@@ -42,6 +42,8 @@ pub struct Server {
     pub tick: u64,
     pub steam_id: u64,
     challenges: a2s::ChallengeTable,
+    /// Start of the current second and connections refused since: see `log_refusal`.
+    refusals: std::cell::Cell<(Instant, u32)>,
     pub console_rx: Receiver<String>,
     pub quit: bool,
     empty_ticks: u64,
@@ -240,6 +242,7 @@ impl Server {
             tick: 0,
             steam_id,
             challenges: Default::default(),
+            refusals: std::cell::Cell::new((Instant::now(), 0)),
             console_rx,
             quit: false,
             empty_ticks: 0,
@@ -435,8 +438,23 @@ impl Server {
         }
     }
 
+    /// Whether to log a refused connection. Forged ones come by thousands, so only the first ten of a second are.
+    fn log_refusal(&self) -> bool {
+        let (mut since, mut n) = self.refusals.get();
+        if since.elapsed() >= Duration::from_secs(1) {
+            if n > 10 {
+                warn!("{} more refused connections were not logged", n - 10);
+            }
+            (since, n) = (Instant::now(), 0);
+        }
+        self.refusals.set((since, n + 1));
+        n < 10
+    }
+
     fn reject(&self, to: SocketAddr, client_challenge: u32, reason: &str) {
-        info!("rejecting {to}: {reason}");
+        if self.log_refusal() {
+            info!("rejecting {to}: {reason}");
+        }
         self.net.send(to, &connless::encode_reject(client_challenge, reason));
     }
 
@@ -444,7 +462,9 @@ impl Server {
         let mut c = match connless::parse_connect(data) {
             Ok(c) => c,
             Err(e) => {
-                warn!("bad connect from {from}: {e}");
+                if self.log_refusal() {
+                    warn!("bad connect from {from}: {e}");
+                }
                 return;
             }
         };
@@ -1775,12 +1795,7 @@ Server Number: {}
                 let mut bits = vec![0u64; world::MAX_EDICTS / 64];
                 if c.acked_tick >= 0 {
                     if let Some(rec) = c.frames.get(c.acked_tick as u32) {
-                        for (idx, _) in &rec.ents {
-                            let i = *idx as usize;
-                            if i < world::MAX_EDICTS {
-                                bits[i / 64] |= 1u64 << (i % 64);
-                            }
-                        }
+                        bits.iter_mut().enumerate().for_each(|(k, w)| *w = rec.sent.word(k));
                     }
                 }
                 c.tx_bits = Some(std::sync::Arc::new(bits));
@@ -3001,11 +3016,15 @@ Server Number: {}
                         }
                         None => c.signon < SIGNON_FULL,
                     };
-                    let (m, rec) = world.packet_entities_ex(base, cache, viewer, |i| {
-                        let delayed = hold && world.is_scripted(i)
-                            && classnames.get(&i).map(String::as_str) != Some("env_skypaint");
-                        !delayed && tx.visible(i, viewer, row.as_deref())
-                    }, |i| recreate && i > maxp);
+                    let mut view = tx.view(viewer, row.as_deref());
+                    if hold {
+                        for i in view.clone().iter() {
+                            if world.is_scripted(i) && classnames.get(&i).map(String::as_str) != Some("env_skypaint") {
+                                view.remove(i);
+                            }
+                        }
+                    }
+                    let (m, rec) = world.packet_entities_in(base, cache, viewer, view, if recreate { maxp + 1 } else { usize::MAX });
                     proto::msg::encode(&m, &mut w);
                     if recreate {
                         c.frames.clear();
@@ -3079,6 +3098,13 @@ Server Number: {}
             .collect();
         for slot in timed_out {
             self.drop_client(slot, "timed out");
+        }
+    }
+
+    fn drop_overflowed(&mut self) {
+        let overflowed: Vec<_> = self.clients.iter().flatten().filter(|c| c.overflowed).map(|c| (c.slot, c.name.clone(), c.chan.pending_message_bytes())).collect();
+        for (slot, name, bytes) in overflowed {
+            self.kick_slot(slot, &format!("{name} overflowed reliable buffer ({bytes} bytes)"));
         }
     }
 
@@ -3336,6 +3362,13 @@ Server Number: {}
             let pd_before = self.pdetail;
             if let Some(rt) = &self.lua {
                 for c in crate::luawatch::take_pending() {
+                    if !c.file {
+                        warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed until the next restart", c.source, c.first, c.at);
+                        let f = rt.lua.named_registry_value::<mlua::Value>(crate::luawatch::LOOP_FN);
+                        let _ = rt.lua.unset_named_registry_value(crate::luawatch::LOOP_FN);
+                        let _ = rt.call_global("__lemni_quarantine_scan", f.unwrap_or(mlua::Value::Nil));
+                        continue;
+                    }
                     crate::luawatch::note_added();
                     warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed (data/lemni_quarantine.txt)", c.source, c.first, c.at);
                     let _ = rt.call_global("__lemni_quarantine_add", (c.source.clone(), c.first, c.last));
@@ -3436,6 +3469,7 @@ Server Number: {}
                 gl.anti_esp = esp;
                 drop(gl);
             }
+            self.drop_overflowed();
             self.send_frames();
             {
                 let mut g = self.game.lock();

@@ -250,6 +250,7 @@ impl PhysWorld {
             .user_data(user_data as u128)
             .build();
         let h = self.world.insert_body(rb);
+        self.bodies_gen += 1;
         self.bodies.insert(h, BodyState { user_data, motion: MotionType::Dynamic, motion_enabled: true, collisions: true, mass, collision_events: true });
         self.player_collider(h, mins, maxs, mass);
         self.players.insert(

@@ -115,6 +115,12 @@ impl NetHandle {
         let _ = self.out.send(Outbound::One(to, data.to_vec()));
     }
 
+    /// Sends from the calling thread. For the answers to queries: in a flood of them, waking the sender thread for
+    /// each costs more than the answer.
+    fn send_now(&self, to: SocketAddr, data: &[u8]) {
+        raw_send(&self.socket, data, to);
+    }
+
     pub fn send_split(&self, to: SocketAddr, parts: Vec<Vec<u8>>) {
         let _ = self.out.send(Outbound::Split(to, parts));
     }
@@ -236,10 +242,35 @@ fn p2p_loop(tx: Sender<Inbound>, query: Arc<RwLock<QueryState>>, out: NetHandle)
     }
 }
 
+/// Whether a packet waits in the socket.
+#[cfg(target_os = "linux")]
+fn readable(socket: &UdpSocket) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut p = libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    unsafe { libc::poll(&mut p, 1, 0) != 0 }
+}
+
+/// Elsewhere the timers may be too coarse for a pause, so there is always one more packet to read.
+#[cfg(not(target_os = "linux"))]
+fn readable(_: &UdpSocket) -> bool {
+    true
+}
+
 fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<QueryState>>, out: NetHandle) {
     let mut buf = vec![0u8; 65536];
     let mut st = RecvState::new();
+    let (mut count, mut since) = (0, Instant::now());
     loop {
+        // In a flood, sleeping and waking up for each packet costs more than the packet. Past 32 000 packets per
+        // second a short pause lets them gather in the socket; 128 players send less than half of that. Never while
+        // some still wait: reading them late would fill the socket, and it would drop those of the players too.
+        count += 1;
+        if count == 16 {
+            if since.elapsed() < Duration::from_micros(500) && !readable(&socket) {
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            (count, since) = (0, Instant::now());
+        }
         let (n, from) = match socket.recv_from(&mut buf) {
             Ok(v) => v,
             Err(_) => continue,
@@ -289,11 +320,11 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
                         if resp.len() > split::MAX_ROUTABLE_PAYLOAD && p2p_id(&from).is_none() {
                             if let Ok(parts) = split::split(&resp, rand::random::<i32>() & 0x7fff_ffff, split::DEFAULT_SPLIT_SIZE) {
                                 for p in parts {
-                                    out.send(from, &p);
+                                    out.send_now(from, &p);
                                 }
                             }
                         } else {
-                            out.send(from, &resp);
+                            out.send_now(from, &resp);
                         }
                     }
                     return;

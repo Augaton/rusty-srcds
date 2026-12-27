@@ -309,8 +309,9 @@ impl NetChannel {
         self.reliable.bits_written() > 0 || self.waiting.iter().any(|w| !w.is_empty())
     }
 
-    pub fn pending_reliable_bytes(&self) -> usize {
-        self.reliable.bytes_written() + self.waiting.iter().flat_map(|w| w.iter()).map(|t| t.data.len()).sum::<usize>()
+    /// Bytes of messages that wait to be sent or acknowledged. Files have a queue of their own and do not count.
+    pub fn pending_message_bytes(&self) -> usize {
+        self.reliable.bytes_written() + self.waiting[STREAM_NORMAL].iter().map(|t| t.data.len()).sum::<usize>()
     }
 
     pub fn queue_reliable_bits(&mut self, msg: &BitWriter) {

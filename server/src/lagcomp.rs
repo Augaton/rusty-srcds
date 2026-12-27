@@ -96,7 +96,7 @@ pub struct CmdInfo {
 
 #[derive(Default)]
 pub struct LagComp {
-    pub saved_solids: Option<(u32, std::sync::Arc<Vec<movement::Solid>>)>,
+    pub saved_solids: Option<(u32, std::sync::Arc<movement::Solids>)>,
     pub ents: BTreeMap<u32, EntityLagData>,
     pub additional: BTreeSet<u32>,
     pub active: bool,

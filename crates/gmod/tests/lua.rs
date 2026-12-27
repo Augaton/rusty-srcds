@@ -168,3 +168,56 @@ fn iterators_follow_the_entity_list() {
     set_gen(3);
     assert_eq!(seen(), ("b".into(), "b".into()), "after a disconnection");
 }
+
+#[test]
+fn timers_count_their_runs_and_survive_errors() {
+    let _alone = alone();
+    let e = env("timers", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        N = {}
+        local function count(k) return function() N[k] = (N[k] or 0) + 1 end end
+        timer.Create("twice", 1, 2, count("twice"))
+        timer.Create("forever", 1, 0, count("forever"))
+        timer.Simple(1, count("simple"))
+        local function again() count("again")() if N.again < 3 then timer.Create("again", 1, 1, again) end end
+        timer.Create("again", 1, 1, again)
+        timer.Create("fails", 1, 0, function() count("fails")() error("on purpose") end)
+        timer.Create("gone", 1, 0, function() count("gone")() timer.Remove("gone") error("on purpose") end)
+        timer.Create("adjusted", 1, 0, count("before"))
+        timer.Adjust("adjusted", 1, 3, count("after"))
+        timer.Create("paused", 1, 0, count("paused"))
+        timer.Pause("paused")
+        "#,
+    );
+    for t in 1..=5 {
+        e.rt.think_at(t as f64, 1.0, t);
+        e.rt.run_timers(t as f64);
+    }
+    let n: std::collections::BTreeMap<String, i64> = e.run("return N");
+    let want = [("adjusted", 0), ("after", 3), ("again", 3), ("before", 0), ("fails", 5), ("forever", 5), ("gone", 1), ("paused", 0), ("simple", 1), ("twice", 2)];
+    for (k, v) in want {
+        assert_eq!(n.get(k).copied().unwrap_or(0), v, "{k}: {n:?}");
+    }
+    assert_eq!(e.rt.shared.lock().errors, 6);
+    assert!(e.run::<bool>(r#"return timer.Exists("forever") and not timer.Exists("twice") and not timer.Exists("gone") and not timer.Exists("adjusted")"#));
+}
+
+/// As on stock: a removed entity is equal to NULL and to any other removed one, but a removed weapon is not.
+#[test]
+fn removed_entities_equal_null() {
+    let _alone = alone();
+    let e = env("null", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let engine: mlua::Table = ienv.get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    let set_serial = |s: i64| engine.set("serial", e.rt.lua.create_function(move |_, i: i64| Ok(if i == 0 { 1 } else { s })).unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    for (name, idx, class) in [("W", 0, "worldspawn"), ("A", 5, "info_target"), ("B", 6, "prop_physics"), ("GUN", 7, "weapon_pistol")] {
+        e.rt.lua.globals().set(name, wrap.call::<mlua::Value>((idx, 1, class)).unwrap()).unwrap();
+    }
+    let same = || e.run::<Vec<bool>>("return { A == NULL, NULL == A, A == B, GUN == NULL, W == NULL, W == A, A == A }");
+    set_serial(1);
+    assert_eq!(same(), [false, false, false, false, false, false, true], "alive");
+    set_serial(2);
+    assert_eq!(same(), [true, true, true, false, false, false, true], "removed, and their places taken by others");
+}

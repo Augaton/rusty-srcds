@@ -80,7 +80,7 @@ impl Shared {
 }
 
 pub struct Timer {
-    pub id: Option<String>,
+    pub id: Option<Arc<str>>,
     pub delay: f64,
     pub reps: u32,
     pub done: u32,
@@ -111,8 +111,9 @@ impl std::hash::Hasher for OrderHasher {
 pub struct TimerStore {
     map: std::collections::HashMap<u64, Timer, std::hash::BuildHasherDefault<OrderHasher>>,
     top: u64,
-    ids: HashMap<String, u64>,
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, u64)>>,
+    ids: HashMap<Arc<str>, u64>,
+    /// When each timer runs next: the named timers, then the simple ones, which run first.
+    heaps: [std::collections::BinaryHeap<std::cmp::Reverse<(u64, u64)>>; 2],
 }
 
 fn time_key(t: f64) -> u64 {
@@ -126,9 +127,11 @@ fn time_key(t: f64) -> u64 {
 
 impl TimerStore {
     fn compact(&mut self) {
-        if self.heap.len() > 1024 && self.heap.len() > self.map.len() * 4 {
-            let heap = self.map.values().filter(|t| t.paused_left.is_none()).map(|t| std::cmp::Reverse((time_key(t.next), t.order))).collect();
-            self.heap = heap;
+        let len = self.heaps[0].len() + self.heaps[1].len();
+        if len > 1024 && len > self.map.len() * 4 {
+            for (simple, heap) in self.heaps.iter_mut().enumerate() {
+                *heap = self.map.values().filter(|t| t.paused_left.is_none() && t.id.is_none() as usize == simple).map(|t| std::cmp::Reverse((time_key(t.next), t.order))).collect();
+            }
         }
     }
 
@@ -139,7 +142,7 @@ impl TimerStore {
             self.ids.insert(id.clone(), t.order);
         }
         if t.paused_left.is_none() {
-            self.heap.push(std::cmp::Reverse((time_key(t.next), t.order)));
+            self.heaps[t.id.is_none() as usize].push(std::cmp::Reverse((time_key(t.next), t.order)));
         }
         self.top = self.top.max(t.order);
         self.map.insert(t.order, t);
@@ -178,9 +181,36 @@ impl TimerStore {
         self.compact();
         if let Some(t) = self.map.get(&order) {
             if t.paused_left.is_none() {
-                self.heap.push(std::cmp::Reverse((time_key(t.next), t.order)));
+                self.heaps[t.id.is_none() as usize].push(std::cmp::Reverse((time_key(t.next), t.order)));
             }
         }
+    }
+
+    /// Counts one run of a due timer and plans the next one. Gives where its function is and whether this run is
+    /// the last; nothing when the timer is gone, paused or was moved to a later time.
+    pub fn begin(&mut self, order: u64, now: f64) -> Option<(&Option<RegistryKey>, bool)> {
+        self.compact();
+        let t = self.map.get_mut(&order)?;
+        let mut run = None;
+        if t.paused_left.is_none() && t.next <= now {
+            t.done += 1;
+            let last = t.reps != 0 && t.done >= t.reps;
+            run = Some(last);
+            t.next = if last {
+                f64::INFINITY
+            } else if t.delay > 0.0 {
+                t.next + t.delay
+            } else {
+                now
+            };
+            if t.next < now - 1.0 {
+                t.next = now + t.delay;
+            }
+        }
+        if t.paused_left.is_none() && run != Some(true) {
+            self.heaps[t.id.is_none() as usize].push(std::cmp::Reverse((time_key(t.next), order)));
+        }
+        run.map(|last| (&t.func, last))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Timer> {
@@ -197,29 +227,34 @@ impl TimerStore {
         }
     }
 
-    pub fn take_due(&mut self, now: f64, floor: Option<u64>, simple: bool) -> Vec<(u64, Option<String>)> {
+    pub fn take_due(&mut self, now: f64, floor: Option<u64>, simple: bool) -> Vec<(u64, Option<Arc<str>>)> {
         let lim = time_key(now);
-        let mut out: Vec<(u64, Option<String>)> = Vec::new();
-        let mut keep: Vec<(u64, u64)> = Vec::new();
-        while let Some(std::cmp::Reverse((k, o))) = self.heap.peek().copied() {
-            if k > lim {
+        let heap = &mut self.heaps[simple as usize];
+        let mut popped = Vec::new();
+        while heap.peek().is_some_and(|e| e.0 .0 <= lim) {
+            // A pop walks down the whole heap: once an eighth of it was due, one pass over the rest is cheaper.
+            if popped.len() * 8 > heap.len() {
+                let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(heap).into_iter().partition(|e| e.0 .0 <= lim);
+                popped.extend(due);
+                *heap = rest.into();
                 break;
             }
-            self.heap.pop();
+            popped.extend(heap.pop());
+        }
+        popped.sort_unstable_by_key(|e| e.0 .1);
+        let mut out: Vec<(u64, Option<Arc<str>>)> = Vec::with_capacity(popped.len());
+        for e in popped {
+            let std::cmp::Reverse((k, o)) = e;
             let Some(t) = self.map.get(&o) else { continue };
             if t.paused_left.is_some() || time_key(t.next) != k {
                 continue;
             }
-            if floor.is_some_and(|f| o <= f) || t.id.is_none() != simple {
-                keep.push((k, o));
+            if floor.is_some_and(|f| o <= f) {
+                heap.push(e);
                 continue;
             }
             out.push((o, t.id.clone()));
         }
-        for (k, o) in keep {
-            self.heap.push(std::cmp::Reverse((k, o)));
-        }
-        out.sort_by_key(|d| d.0);
         out.dedup_by_key(|d| d.0);
         out
     }

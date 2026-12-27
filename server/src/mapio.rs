@@ -123,6 +123,7 @@ impl Server {
             g.areas = crate::mapsim::AreaPortals::load(&b);
             g.touching.clear();
             g.touch_solids.clear();
+            g.touch_gen += 1;
         }
         self.create_map_physics();
         {

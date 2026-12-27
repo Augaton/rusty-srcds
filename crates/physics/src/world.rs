@@ -394,6 +394,9 @@ pub struct PhysWorld {
     world_mode: WorldMode,
     texinfo_surface: Vec<u16>,
     texinfo_surface2: Vec<u16>,
+    bodies_gen: u64,
+    /// One bit per user data: bodies that may have moved, slept, woken or changed since `drain_touched`.
+    touched: std::sync::Mutex<Vec<u64>>,
 }
 
 impl Default for PhysWorld {
@@ -459,6 +462,8 @@ impl PhysWorld {
             world_mode: WorldMode::TriMesh,
             texinfo_surface: Vec::new(),
             texinfo_surface2: Vec::new(),
+            bodies_gen: 0,
+            touched: Default::default(),
         }
     }
 
@@ -746,6 +751,7 @@ impl PhysWorld {
         }
         let total = (total * scale).max(0.01);
         let dyn_body = motion == MotionType::Dynamic;
+        self.bodies_gen += 1;
         self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass: total, collision_events: dyn_body });
         let (area, ang_basis) = self.world.bodies.get(h).map(|b| compound_drag_basis(&self.world.colliders, b)).unwrap_or_default();
         let e = self.extra_mut(h);
@@ -795,6 +801,7 @@ impl PhysWorld {
             .mass_properties(mp);
         self.insert_collider(cb.build(), h);
         let dyn_body = motion == MotionType::Dynamic;
+        self.bodies_gen += 1;
         self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass, collision_events: dyn_body });
         let e = self.extra_mut(h);
         *e = BodyExtra {
@@ -840,7 +847,10 @@ impl PhysWorld {
             self.remove_nocollide(BodyId(a), BodyId(b));
         }
         self.nocollide_count.remove(&id.0);
-        self.bodies.remove(&id.0);
+        self.bodies_gen += 1;
+        if let Some(st) = self.bodies.remove(&id.0) {
+            self.mark_touched(st.user_data);
+        }
         self.shadows.remove(&id.0);
         self.players.remove(&id.0);
         self.player_ignore.remove(&id.0);
@@ -2059,12 +2069,54 @@ impl PhysWorld {
         self.world.impulse_joints.attached_joints(id.0).map(|(_, _, j, _)| ConstraintId(j)).collect()
     }
 
+    /// Changes every time a body is created or removed.
+    pub fn bodies_gen(&self) -> u64 {
+        self.bodies_gen
+    }
+
+    fn mark_touched(&self, user_data: u32) {
+        // Entity indices are far below this; anything else is not an entity.
+        if user_data > u16::MAX as u32 {
+            return;
+        }
+        let mut bits = self.touched.lock().unwrap();
+        let w = user_data as usize / 64;
+        if bits.len() <= w {
+            bits.resize(w + 1, 0);
+        }
+        bits[w] |= 1 << (user_data % 64);
+    }
+
+    /// A step moves only active bodies and clears the lists of modified bodies and colliders: remember them.
+    fn note_touched(&self) {
+        let of_colliders = self.world.colliders.modified_handles().filter_map(|c| self.world.colliders.get(c)?.parent());
+        for h in self.world.islands.active_bodies().chain(self.world.bodies.modified_handles()).chain(of_colliders) {
+            if let Some(st) = self.bodies.get(&h) {
+                self.mark_touched(st.user_data);
+            }
+        }
+    }
+
+    /// Calls `f` with the user data of every body that may differ from the last call. The others have the same
+    /// position, the same state and the same colliders.
+    pub fn drain_touched(&self, mut f: impl FnMut(usize)) {
+        self.note_touched();
+        for (w, bits) in self.touched.lock().unwrap().iter_mut().enumerate() {
+            let mut b = std::mem::take(bits);
+            while b != 0 {
+                f(w * 64 + b.trailing_zeros() as usize);
+                b &= b - 1;
+            }
+        }
+    }
+
     pub fn step(&mut self, dt: f32) {
         self.contacts.clear();
         self.broken.clear();
         if dt <= 0.0 {
             return;
         }
+        self.note_touched();
         self.update_terrain_recovery(dt);
         self.update_player_penetration();
         let idle = self.world.islands.active_bodies().next().is_none()
@@ -2189,6 +2241,7 @@ impl PhysWorld {
             self.settle_steps = 0;
             self.settle_sleep();
         }
+        self.note_touched();
     }
 
     fn settle_sleep(&mut self) {

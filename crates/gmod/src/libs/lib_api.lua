@@ -1114,7 +1114,7 @@ function EntityMeta:SetPreventTransmit(ply, b)
 	end
 end
 
-local LTNEW = __lemni_tnew
+local LTNEW, rawequal = __lemni_tnew, rawequal
 function ents.FindInSphere(pos, radius)
 	local out
 	radius = tonumber(radius) or 0
@@ -1125,14 +1125,14 @@ function ents.FindInSphere(pos, radius)
 		out = LTNEW and LTNEW(n, 0) or {}
 		for k = 0, n - 1 do
 			local e = wrap(buf[k])
-			if e ~= NULL then m = m + 1 out[m] = e end
+			if not rawequal(e, NULL) then m = m + 1 out[m] = e end
 		end
 		return out
 	end
 	out = {}
 	for _, i in ipairs(E.findents(1, pos.x, pos.y, pos.z, r2)) do
 		local e = wrap(i)
-		if e ~= NULL then out[#out + 1] = e end
+		if not rawequal(e, NULL) then out[#out + 1] = e end
 	end
 	return out
 end
@@ -1146,13 +1146,13 @@ function ents.FindInBox(mins, maxs)
 		if LTNEW then out = LTNEW(n, 0) end
 		for k = 0, n - 1 do
 			local e = wrap(buf[k])
-			if e ~= NULL then m = m + 1 out[m] = e end
+			if not rawequal(e, NULL) then m = m + 1 out[m] = e end
 		end
 		return out
 	end
 	for _, i in ipairs(E.findents(0, ax, ay, az, bx, by, bz)) do
 		local e = wrap(i)
-		if e ~= NULL then out[#out + 1] = e end
+		if not rawequal(e, NULL) then out[#out + 1] = e end
 	end
 	return out
 end
@@ -1170,7 +1170,7 @@ function ents.FindInCone(pos, dir, dist, cosang)
 			local v = buf[k]
 			if v >= 2147483648 then
 				local e = wrap(v - 2147483648)
-				if e ~= NULL then
+				if not rawequal(e, NULL) then
 					local cx, cy, cz = w(e)
 					local dx, dy, dz = f32(cx - px), f32(cy - py), f32(cz - pz)
 					local l = math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -1178,7 +1178,7 @@ function ents.FindInCone(pos, dir, dist, cosang)
 				end
 			else
 				local e = wrap(v)
-				if e ~= NULL then m = m + 1 out[m] = e end
+				if not rawequal(e, NULL) then m = m + 1 out[m] = e end
 			end
 		end
 		return out

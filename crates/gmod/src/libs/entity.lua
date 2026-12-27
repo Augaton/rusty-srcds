@@ -51,7 +51,6 @@ for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot
 		local t = TABLES[self]
 		if t then t[k] = v end
 	end
-	if name == "Entity" then meta.__eq = function(a, b) return IDX[a] == IDX[b] and SERIAL[a] == SERIAL[b] end end
 	meta.__tostring = function(self)
 		local i = IDX[self]
 		if not i or i < 0 then return "[NULL Entity]" end
@@ -317,6 +316,12 @@ local function valid(e)
 	end
 	local s = E.serial(i)
 	return s ~= nil and s == SERIAL[e]
+end
+
+-- Entities that are gone are all equal to NULL. Only for the Entity metatable: on stock too, a removed weapon, NPC,
+-- vehicle or player is not == NULL.
+EntityMeta.__eq = function(a, b)
+	return IDX[a] == IDX[b] and SERIAL[a] == SERIAL[b] or not valid(a) and not valid(b)
 end
 
 local function vec(e, key)
@@ -3173,9 +3178,10 @@ function DmgMeta:SetWeapon(e) df(self).weapon = e or NULL end
 function DmgMeta:__tostring() return string.format("CTakeDamageInfo [%.1f dmg]", df(self).damage) end
 
 local function copy_dmg(d)
-	local n = __lemni_newdmg()
-	local a, b = DF[d], DF[n]
-	for k, v in pairs(a) do b[k] = v end
+	local n, b = newproxy(false), {}
+	dsetmt(n, DmgMeta)
+	for k, v in pairs(DF[d]) do b[k] = v end
+	DF[n] = b
 	return n
 end
 
@@ -3523,19 +3529,33 @@ end
 
 util = util or {}
 do
+	-- An explosion traces a line or two to each target. This one gives only what they need: whether something was
+	-- hit, which entity, and the distance; util.TraceLine fills a table of 23 fields.
+	local function line(pos, center, mask, filter)
+		local fill, T = E.trace_fill, E.TRB
+		if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+		local x, y, z = pos.x, pos.y, pos.z
+		local frac, ent = fill(x, y, z, center.x, center.y, center.z, 0, 0, 0, 0, 0, 0, mask, filter, 0)
+		local dx, dy, dz = T[17] - x, T[18] - y, T[19] - z
+		return frac < 1 or bit.band(T[24], 1) ~= 0, ent, math.sqrt(dx * dx + dy * dy + dz * dz)
+	end
 	local function blast_distance(pos, center, inflictor, target)
-		local tr = util.TraceLine({ start = pos, endpos = center, filter = inflictor, mask = bit.band(MASK_SHOT or 1174421507, bit.bnot(CONTENTS_HITBOX or 1073741824)) })
-		if not tr.Hit or tr.Entity == target then return pos:Distance(tr.HitPos), 1 end
-		local cover = tr.Entity
-		if tr.HitWorld or not IsValid(cover) then return end
-		if cover:GetOwner() == target then return pos:Distance(tr.HitPos), 1 end
+		local own = IDX[inflictor] or -1
+		local hit, ent, distance = line(pos, center, bit.band(MASK_SHOT or 1174421507, bit.bnot(CONTENTS_HITBOX or 1073741824)), own)
+		if not hit or ent == IDX[target] then return distance, 1 end
+		local cover = ent > 0 and wrap(ent)
+		if not cover or not IsValid(cover) then return end
+		if cover:GetOwner() == target then return distance, 1 end
 		local ph = cover:GetPhysicsObject()
 		local absorb = IsValid(ph) and ph:GetMass() / 350 or 0.25
 		if absorb >= 1 then return end
-		tr = util.TraceLine({ start = pos, endpos = center, mask = CONTENTS_SOLID or 1, filter = function(e)
-			return e ~= inflictor and e:GetMoveType() ~= (MOVETYPE_VPHYSICS or 6)
-		end })
-		if not tr.Hit then return pos:Distance(tr.HitPos), 1 - absorb end
+		local filter = { own }
+		for _ = 1, 32 do
+			hit, ent, distance = line(pos, center, CONTENTS_SOLID or 1, filter)
+			if ent <= 0 or wrap(ent):GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then break end
+			filter[#filter + 1] = ent
+		end
+		if not hit then return distance, 1 - absorb end
 	end
 
 	function util.BlastDamageInfo(dmg, pos, radius)
@@ -3549,18 +3569,24 @@ do
 		local prevent = bit.band(dmg:GetDamageType(), DMG_PREVENT_PHYSICS_FORCE or 2048) ~= 0
 		local pushscale = GetConVarNumber("phys_pushscale")
 		pos = pos + Vector(0, 0, 1)
+		-- One object for all targets, filled again for each: it is only valid during the hooks, as in the engine.
+		local src, d, f = {}, newproxy(false), {}
+		for k, v in pairs(DF[dmg]) do src[k] = v end
+		dsetmt(d, DmgMeta)
+		DF[d] = f
 		for _, e in ipairs(ents.FindInSphere(pos, radius)) do
 			if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) then
 				local center = e:BodyTarget(pos, false)
 				local distance, exposed = blast_distance(pos, center, inflictor, e)
 				local damage = distance and (base - distance * falloff) * exposed or 0
 				if damage > 0 then
-					local d = copy_dmg(dmg)
-					d:SetDamage(damage)
+					for k in pairs(f) do f[k] = nil end
+					for k, v in pairs(src) do f[k] = v end
+					f.damage = damage
 					if explicit or not prevent then
-						local scale = explicit and force * falloff or math.min(d:GetBaseDamage() * 300, 30000) * math.Rand(0.85, 1.15) * pushscale
-						d:SetDamageForce((center - pos):GetNormalized() * scale)
-						d:SetDamagePosition(pos)
+						local scale = explicit and force * falloff or math.min((f.base or damage) * 300, 30000) * math.Rand(0.85, 1.15) * pushscale
+						f.force = (center - pos):GetNormalized() * scale
+						f.pos = Vector(pos.x, pos.y, pos.z)
 					end
 					e:TakeDamageInfo(d)
 				end

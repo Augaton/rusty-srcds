@@ -82,6 +82,8 @@ pub struct PhysState {
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
     pub pre_key: (u64, u64, usize, usize, usize, usize, usize),
+    /// State of the world when `players_vphys_pre` last went through every body.
+    pub ignore_key: Option<(u64, u64, usize)>,
     pub pre_parented: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub(crate) player_collision: HashMap<usize, (u32, BodyId, bool, i32)>,
     pub user_off: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
@@ -230,6 +232,7 @@ impl PhysState {
             held: Default::default(),
             owner_nc: HashMap::default(),
             pre_key: (u64::MAX, 0, 0, 0, 0, 0, 0),
+            ignore_key: None,
             pre_parented: Default::default(),
             player_collision: HashMap::default(),
             user_off: Default::default(),
@@ -758,7 +761,7 @@ impl Game {
 
     pub fn phys_step(&mut self, dt: f32) {
         let Some(p) = self.phys.as_ref() else { return };
-        let key = (self.world.spatial_gen, self.world.trace_gen, p.bodies.len(), p.ragdolls.len(), p.constraints.len(), self.players.iter().filter(|x| x.as_ref().and_then(|p| p.vphys.body).is_some()).count(), p.mshadows.len() + p.shadows.len() * 7919 + p.user_off.len() * 104729);
+        let key = (p.world.bodies_gen(), self.world.trace_gen, p.bodies.len(), p.ragdolls.len(), p.constraints.len(), self.players.iter().filter(|x| x.as_ref().and_then(|p| p.vphys.body).is_some()).count(), p.mshadows.len() + p.shadows.len() * 7919 + p.user_off.len() * 104729);
         if key != p.pre_key {
             self.phys_prestep_full();
             if let Some(p) = self.phys.as_mut() {
@@ -1214,6 +1217,7 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         }
         "phys_shadow_off" => p.world.clear_shadow(b),
         "phys_held" => {
+            p.ignore_key = None;
             if truthy(&v) {
                 p.held.insert(idx);
             } else {

@@ -30,6 +30,31 @@ fn send_cap(sock: &UdpSocket, data: &[u8], to: SocketAddr) -> std::io::Result<us
     sock.send_to(data, to)
 }
 
+/// Faults a bot adds to its own traffic, to test how the server copes. BOT_CHAOS is a comma separated list:
+/// loss (30 % of packets dropped both ways), dup (packets sent twice and out of order), corrupt (bits flipped in
+/// 10 % of packets), garbage (random messages in a valid packet), spam (20 commands per tick), cmds (a burst of
+/// user commands per tick), nan (NaN and infinite movement), vanish (leaves without saying so).
+#[derive(Default)]
+struct Chaos {
+    loss: bool,
+    dup: bool,
+    corrupt: bool,
+    garbage: bool,
+    spam: bool,
+    cmds: bool,
+    nan: bool,
+    vanish: bool,
+}
+
+fn chaos() -> &'static Chaos {
+    static C: std::sync::OnceLock<Chaos> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        let v = std::env::var("BOT_CHAOS").unwrap_or_default();
+        let on = |n: &str| v.split(',').any(|p| p.trim() == n);
+        Chaos { loss: on("loss"), dup: on("dup"), corrupt: on("corrupt"), garbage: on("garbage"), spam: on("spam"), cmds: on("cmds"), nan: on("nan"), vanish: on("vanish") }
+    })
+}
+
 #[derive(Default)]
 struct Stats {
     connected: AtomicUsize,
@@ -152,6 +177,7 @@ struct Bot {
     spawn_count: i32,
     lua: LuaState,
     full_at: Option<f32>,
+    held: Option<Vec<u8>>,
 }
 
 impl Bot {
@@ -229,7 +255,26 @@ impl Bot {
 
     fn transmit(&mut self, unreliable: Option<&BitWriter>) {
         if let Some(c) = self.chan.as_mut() {
-            let pkt = c.transmit(unreliable);
+            let mut pkt = c.transmit(unreliable);
+            let ch = chaos();
+            // Only once in game: the point is to disturb a session, not to fail to open one.
+            if self.signon >= 6 {
+                if ch.loss && rand::random::<u8>() < 77 {
+                    return;
+                }
+                if ch.corrupt && rand::random::<u8>() < 26 {
+                    for _ in 0..4 {
+                        let i = rand::random::<usize>() % pkt.len();
+                        pkt[i] ^= 1 << (rand::random::<u8>() % 8);
+                    }
+                }
+                if ch.dup {
+                    if let Some(old) = self.held.replace(pkt.clone()) {
+                        let _ = send_cap(&self.sock, &pkt, self.server);
+                        let _ = send_cap(&self.sock, &old, self.server);
+                    }
+                }
+            }
             let _ = send_cap(&self.sock, &pkt, self.server);
         }
     }
@@ -412,6 +457,9 @@ impl Bot {
             if self.id == 0 {
                 cap(1, &buf[..n]);
             }
+            if chaos().loss && self.signon >= 6 && rand::random::<u8>() < 77 {
+                continue;
+            }
             stats.packets_in.fetch_add(1, Ordering::Relaxed);
             stats.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
             let mut data = buf[..n].to_vec();
@@ -509,9 +557,51 @@ impl Bot {
                 }
                 self.cmd.buttons = b;
             }
+            let ch = chaos();
+            if ch.nan {
+                let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e38, -1e38][rand::random::<usize>() % 5];
+                self.cmd.viewangles = [bad, bad, bad];
+                self.cmd.forwardmove = bad;
+                self.cmd.sidemove = bad;
+                self.cmd.upmove = bad;
+                self.cmd.impulse = rand::random();
+                self.cmd.weaponselect = rand::random::<u32>() % 8192;
+            }
+            let burst = if ch.cmds { 15 } else { 1 };
             let mut cw = BitWriter::new();
-            self.cmd.write(&mut cw, &prev);
-            msg::encode(&Msg::Move { new_commands: 1, backup_commands: 0, data: Bits::from_writer(&cw) }, &mut w);
+            let mut from = prev;
+            for _ in 0..burst {
+                self.cmd.write(&mut cw, &from);
+                from = self.cmd;
+                if ch.cmds {
+                    self.cmd.command_number += 1;
+                }
+            }
+            msg::encode(&Msg::Move { new_commands: burst, backup_commands: 0, data: Bits::from_writer(&cw) }, &mut w);
+            if ch.garbage {
+                let junk: Vec<u8> = (0..rand::random::<usize>() % 200).map(|_| rand::random()).collect();
+                let kind = rand::random::<u32>() % 5;
+                let bits = Bits::from_bytes(junk.clone());
+                match kind {
+                    0 => bits.write(&mut w),
+                    1 => msg::encode(&Msg::GModClientToServer(bits), &mut w),
+                    2 => msg::encode(&Msg::ClcCmdKeyValues(junk), &mut w),
+                    3 => msg::encode(&Msg::Move { new_commands: 15, backup_commands: 7, data: bits }, &mut w),
+                    _ => msg::encode(&Msg::ClcVoiceData(bits), &mut w),
+                }
+            }
+            if ch.spam {
+                for i in 0..20 {
+                    let c = match i % 5 {
+                        0 => "say flood flood flood".to_string(),
+                        1 => "kill".to_string(),
+                        2 => format!("zz_unknown_{}", rand::random::<u32>()),
+                        3 => "status".to_string(),
+                        _ => format!("gm_spawn {}", "../".repeat(20)),
+                    };
+                    msg::encode(&Msg::StringCmd(c), &mut w);
+                }
+            }
         }
         self.transmit(Some(&w));
     }
@@ -523,6 +613,7 @@ fn main() -> Result<()> {
     let count: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let secs: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
     let lua_all = std::env::var("BOT_LUA").is_ok_and(|v| v == "all");
+    let spread = std::env::var_os("BOT_SPREAD").is_some();
     let lua_dump = std::env::var("BOT_LUA_DUMP").ok().map(std::path::PathBuf::from);
     if let Ok(p) = std::env::var("BOT_CAPTURE") {
         use std::io::Write;
@@ -542,7 +633,9 @@ fn main() -> Result<()> {
             for id in ids {
                 let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP)).unwrap();
                 let _ = raw.set_recv_buffer_size(4 << 20);
-                raw.bind(&"0.0.0.0:0".parse::<SocketAddr>().unwrap().into()).unwrap();
+                // One loopback address per bot, so that limits per address see them as separate players.
+                let from = if spread { SocketAddr::from(([127, 10, (id / 250) as u8, (id % 250) as u8 + 1], 0)) } else { SocketAddr::from(([0, 0, 0, 0], 0)) };
+                raw.bind(&from.into()).unwrap();
                 let sock: UdpSocket = raw.into();
                 let lua = LuaState {
                     mode: if lua_all { LuaMode::All } else { LuaMode::Cached },
@@ -554,8 +647,16 @@ fn main() -> Result<()> {
                     dump: if id == 0 { lua_dump.clone() } else { None },
                     watch: None,
                 };
-                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua, full_at: None };
-                match b.handshake() {
+                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua, full_at: None, held: None };
+                let mut r = b.handshake();
+                for _ in 0..3 {
+                    if r.is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                    r = b.handshake();
+                }
+                match r {
                     Ok(()) => {
                         stats.connected.fetch_add(1, Ordering::Relaxed);
                         bots.push(b);
@@ -581,7 +682,7 @@ fn main() -> Result<()> {
                     next = now;
                 }
             }
-            for b in bots.iter_mut() {
+            for b in bots.iter_mut().filter(|_| !chaos().vanish) {
                 b.send_reliable(&[Msg::Disconnect("bot done".into())]);
                 b.transmit(None);
             }

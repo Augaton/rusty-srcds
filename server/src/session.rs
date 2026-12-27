@@ -16,6 +16,13 @@ pub const SIGNON_FULL: u8 = 6;
 /// Client settings kept per player. A stock client sends about 100; the rest is somebody filling our memory.
 const MAX_USERINFO_KEYS: usize = 512;
 
+/// Reliable messages that may wait for a player in game before the server drops them. The stock server gives up
+/// at 240 kB, so an addon that works there never comes near.
+const MAX_RELIABLE_BACKLOG: usize = 1 << 20;
+
+/// The same while the player still loads: string tables, sounds and entity baselines go through the same queue.
+const MAX_SIGNON_BACKLOG: usize = 16 << 20;
+
 /// Names reach the console, the logs, RCON and server queries, where a control character would forge output.
 /// 127 bytes is what the userinfo string table can carry.
 pub fn clean_name(s: &str) -> String {
@@ -87,6 +94,7 @@ pub struct Client {
     pub next_send: Instant,
     pub rate: f32,
     pub update_rate: f32,
+    pub overflowed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +166,7 @@ impl Client {
             next_send: Instant::now(),
             rate: 1_048_576.0,
             update_rate: 66.0,
+            overflowed: false,
         }
     }
 
@@ -165,12 +174,20 @@ impl Client {
         self.slot as u32 + 1
     }
 
+    /// Queues messages that must arrive. A player who does not keep up is marked as overflowed, and the server
+    /// drops them on its next tick: without a limit, one player who stops acknowledging holds all that the
+    /// server broadcasts in memory.
     pub fn queue_reliable(&mut self, msgs: &[Msg]) {
+        if self.overflowed {
+            return;
+        }
         let mut w = BitWriter::with_capacity(1024);
         for m in msgs {
             msg::encode(m, &mut w);
         }
         self.chan.queue_reliable_bits(&w);
+        let limit = if self.signon >= SIGNON_FULL { MAX_RELIABLE_BACKLOG } else { MAX_SIGNON_BACKLOG };
+        self.overflowed = self.chan.pending_message_bytes() > limit;
     }
 
     pub fn process_packet(&mut self, data: &[u8]) -> Result<(), netchan::NetError> {
@@ -292,6 +309,22 @@ mod tests {
         let long = clean_name(&"é".repeat(200));
         assert_eq!(long.len(), 126);
         assert!(long.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_player_who_acknowledges_nothing_overflows() {
+        let kilobyte = [Msg::StringCmd("x".repeat(1000))];
+        let mut c = Client::new(0, "127.0.0.1:27005".parse().unwrap(), "a".into(), 0, 1);
+        for _ in 0..2000 {
+            c.queue_reliable(&kilobyte);
+        }
+        assert!(!c.overflowed, "a player who loads may have more to receive");
+        c.signon = SIGNON_FULL;
+        c.queue_reliable(&kilobyte);
+        assert!(c.overflowed);
+        let held = c.chan.pending_message_bytes();
+        c.queue_reliable(&kilobyte);
+        assert_eq!(c.chan.pending_message_bytes(), held, "nothing more is stored for a player about to be dropped");
     }
 
     #[test]

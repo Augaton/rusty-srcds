@@ -54,6 +54,9 @@ pub struct Collider {
     #[cfg(feature = "std")]
     #[cfg_attr(feature = "serde-serialize", serde(skip))]
     pub(crate) ccd_sweep_metrics: std::sync::OnceLock<Box<[(Vector, Real)]>>,
+    #[cfg(feature = "std")]
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    pub(crate) local_aabb: std::sync::OnceLock<Aabb>,
     pub(crate) mprops: ColliderMassProps,
     pub(crate) changes: ColliderChanges,
     pub(crate) parent: Option<ColliderParent>,
@@ -100,6 +103,8 @@ impl Collider {
     pub(crate) fn deform_shape(&mut self, f: impl FnOnce(&mut dyn Shape)) {
         #[cfg(feature = "std")]
         self.ccd_sweep_metrics.take();
+        #[cfg(feature = "std")]
+        self.local_aabb.take();
         f(self.shape.make_mut());
         self.changes.insert(ColliderChanges::DEFORMED);
     }
@@ -109,6 +114,8 @@ impl Collider {
     pub(crate) fn replace_deformed_shape(&mut self, shape: SharedShape) {
         #[cfg(feature = "std")]
         self.ccd_sweep_metrics.take();
+        #[cfg(feature = "std")]
+        self.local_aabb.take();
         self.shape = shape;
         self.changes.insert(ColliderChanges::DEFORMED);
     }
@@ -190,6 +197,8 @@ impl Collider {
             deformable_mesh_ref: _soft_mesh, // The soft-body markers belong to the collider's identity.
             #[cfg(feature = "std")]
             ccd_sweep_metrics: _,
+            #[cfg(feature = "std")]
+            local_aabb: _,
         } = other;
 
         if self.parent.is_none() {
@@ -199,6 +208,8 @@ impl Collider {
         self.coll_type = *coll_type;
         #[cfg(feature = "std")]
         self.ccd_sweep_metrics.take();
+        #[cfg(feature = "std")]
+        self.local_aabb.take();
         self.shape = shape.clone();
         self.mprops = mprops.clone();
         self.material = *material;
@@ -586,6 +597,8 @@ impl Collider {
     pub fn shape_mut(&mut self) -> &mut dyn Shape {
         #[cfg(feature = "std")]
         self.ccd_sweep_metrics.take();
+        #[cfg(feature = "std")]
+        self.local_aabb.take();
         self.changes.insert(ColliderChanges::SHAPE);
         self.shape.make_mut()
     }
@@ -594,6 +607,8 @@ impl Collider {
     pub fn set_shape(&mut self, shape: SharedShape) {
         #[cfg(feature = "std")]
         self.ccd_sweep_metrics.take();
+        #[cfg(feature = "std")]
+        self.local_aabb.take();
         self.changes.insert(ColliderChanges::SHAPE);
         self.shape = shape;
     }
@@ -611,6 +626,13 @@ impl Collider {
     /// Doesn't include contact skin.
     pub fn compute_aabb(&self) -> Aabb {
         self.shape.compute_aabb(&self.pos)
+    }
+
+    /// A box around the collider that costs nothing once the bounds of its shape are known. It is looser than
+    /// [`Self::compute_aabb`] when the collider is rotated, which reads every vertex of a convex shape.
+    #[cfg(feature = "std")]
+    pub fn quick_aabb(&self) -> Aabb {
+        self.local_aabb.get_or_init(|| self.shape.compute_local_aabb()).transform_by(&self.pos)
     }
 
     /// Computes the AABB including contact skin and prediction distance.
@@ -1522,6 +1544,8 @@ impl ColliderBuilder {
             shape,
             #[cfg(feature = "std")]
             ccd_sweep_metrics: Default::default(),
+            #[cfg(feature = "std")]
+            local_aabb: Default::default(),
             mprops: self.mass_properties.clone(),
             material,
             parent: None,

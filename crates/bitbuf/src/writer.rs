@@ -138,13 +138,24 @@ impl BitWriter {
             self.bit += data.len() * 8;
             return;
         }
+        self.reserve_bits(data.len() * 8 + 8);
+        let (start, shift) = (self.bit >> 3, self.bit & 7);
+        let (body, tail) = self.buf[start..start + data.len() + 1].split_at_mut(data.len() / 8 * 8);
+        let first = if body.is_empty() { tail[0] } else { body[0] };
+        let mut carry = first as u64 & ((1 << shift) - 1);
         let mut chunks = data.chunks_exact(8);
-        for c in &mut chunks {
-            self.write_bits_u64(u64::from_le_bytes(c.try_into().unwrap()), 64);
+        for (out, c) in body.chunks_exact_mut(8).zip(&mut chunks) {
+            let v = u64::from_le_bytes(c.try_into().unwrap());
+            out.copy_from_slice(&(carry | v << shift).to_le_bytes());
+            carry = v >> (64 - shift);
         }
-        for &b in chunks.remainder() {
-            self.write_u8(b);
+        for (out, &b) in tail.iter_mut().zip(chunks.remainder()) {
+            carry |= (b as u64) << shift;
+            *out = carry as u8;
+            carry >>= 8;
         }
+        tail[data.len() % 8] = carry as u8;
+        self.bit += data.len() * 8;
     }
 
     pub fn write_bits_from(&mut self, data: &[u8], nbits: usize) {

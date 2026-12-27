@@ -8,7 +8,8 @@ local format, concat = string.format, table.concat
 local clock = os.clock
 
 local FNK = "fn"
-local KNOWN = { ["686832227765d8cd"] = "base", ["2bd82674240b8d83"] = "ulib" }
+-- Hashes of the hook.lua files whose Call is the one rewritten here: Garry's Mod (main and x86-64 branches), ULib (two versions).
+local KNOWN = { ["686832227765d8cd"] = "base", ["5cc89fb8cec3e1c3"] = "base", ["2bd82674240b8d83"] = "ulib", ["3a776deba4e51ec0"] = "ulib" }
 
 local function upv(f, name)
 	for i = 1, 60 do
@@ -180,7 +181,8 @@ do
 		obuf = a and cf(a, "uint32_t*")
 	end
 	function __lemni_string_accel(hash)
-		if hash ~= "e1b2002b679a49a9" then return end
+		-- extensions/string.lua of the x86-64 and main branches: Trim and Explode are the same in both.
+		if hash ~= "e1b2002b679a49a9" and hash ~= "35f6ac6b79eae4af" then return end
 		local otrim = rawget(string, "Trim")
 		if type(otrim) == "function" then
 			local byte, sub2, rt = string.byte, string.sub, type

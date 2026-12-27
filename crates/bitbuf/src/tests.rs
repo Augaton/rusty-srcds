@@ -57,6 +57,26 @@ fn unaligned_bytes() {
 }
 
 #[test]
+fn bytes_at_any_offset_match_single_bits() {
+    let data: Vec<u8> = (0..40u32).map(|i| (i * 151 + 7) as u8).collect();
+    for offset in 0..16 {
+        for bits in [0, 1, 7, 8, 9, 63, 64, 65, 120, 128, 200, 319, 320] {
+            let (mut fast, mut slow) = (BitWriter::new(), BitWriter::new());
+            for w in [&mut fast, &mut slow] {
+                w.write_ubits(0x5a5a, offset);
+            }
+            fast.write_bits_from(&data, bits);
+            (0..bits).for_each(|i| slow.write_bit(data[i / 8] >> (i % 8) & 1 != 0));
+            for w in [&mut fast, &mut slow] {
+                w.write_ubits(0x2b, 6);
+            }
+            assert_eq!(fast.bits_written(), slow.bits_written());
+            assert_eq!(fast.into_bytes(), slow.into_bytes(), "offset {offset}, {bits} bits");
+        }
+    }
+}
+
+#[test]
 fn coords() {
     for &f in &[0.0f32, 1.0, -1.0, 123.5, -4095.96875, 16383.0, 0.03125, -0.5] {
         let mut w = BitWriter::new();

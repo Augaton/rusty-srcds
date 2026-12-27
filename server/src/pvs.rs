@@ -2,6 +2,7 @@ use crate::game::{Game, EHANDLE_INVALID, TABLE_MODELPRECACHE};
 use crate::weapons::EF_NODRAW;
 use sendtable::Value;
 use std::sync::Arc;
+use world::EntSet;
 
 pub const TRANSMIT_ALWAYS: u8 = 0;
 pub const TRANSMIT_NEVER: u8 = 1;
@@ -14,11 +15,17 @@ pub struct ClusterCache {
     pub entries: Vec<Option<(u32, u32, Vec<i32>)>>,
 }
 
+#[derive(Default)]
 pub struct Transmit {
     pub mode: Vec<u8>,
     pub owner: Vec<u16>,
     pub root: Vec<u16>,
-    pub clusters: Vec<Vec<i32>>,
+    /// Range of each entity in `cluster_ids`; empty when the entity is not limited to clusters.
+    cluster_at: Vec<(u32, u32)>,
+    cluster_ids: Vec<i32>,
+    /// Entities that exist and are sent at all.
+    present: EntSet,
+    index: ViewIndex,
     pub vis: Option<Arc<bsp::Visibility>>,
     pub collision: Option<Arc<bsp::CollisionModel>>,
     pub sky_cluster: i32,
@@ -30,6 +37,30 @@ pub struct Transmit {
     pub stream_box: Vec<Option<([f32; 3], [f32; 3], f32)>>,
     pub esp_np: usize,
     pub esp_hidden: Vec<bool>,
+}
+
+/// The answers of `Transmit::visible` arranged by what they depend on, so that the view of a player is put together
+/// from a few sets instead of one question per entity.
+#[derive(Default)]
+struct ViewIndex {
+    everywhere: EntSet,
+    /// Cluster lists, as ranges of `cluster_ids`, each shared by many entities.
+    groups: Vec<(u32, u32)>,
+    /// (group, word of the set, bits): the entities seen from the clusters of that group.
+    members: Vec<(u32, u32, u64)>,
+    /// (player, entity) seen by that player from anywhere: what it owns or carries. Sorted, like the next two.
+    own: Vec<(u16, u16)>,
+    /// (owner, entity) of the entities only their owner and its spectators see.
+    private: Vec<(u16, u16)>,
+    /// (root, entity) of the attached entities.
+    attached: Vec<(u16, u16)>,
+    /// Entities with a rule of their own: `visible` decides.
+    special: Vec<u16>,
+}
+
+fn of_player(list: &[(u16, u16)], player: usize) -> impl Iterator<Item = usize> + '_ {
+    let from = list.partition_point(|e| (e.0 as usize) < player);
+    list[from..].iter().take_while(move |e| e.0 as usize == player).map(|e| e.1 as usize)
 }
 
 fn handle_idx(h: i32) -> Option<usize> {
@@ -95,6 +126,41 @@ fn always_class(name: &str) -> bool {
     )
 }
 
+/// What `transmit_info` needs to know about a network class, looked up by name once instead of for every
+/// entity and every tick.
+struct TxClass {
+    parent: usize,
+    effects: usize,
+    model: usize,
+    owner: usize,
+    always: bool,
+    base: bool,
+    viewmodel: bool,
+}
+
+fn tx_classes(g: &Game) -> &'static [TxClass] {
+    static CLASSES: std::sync::OnceLock<Vec<TxClass>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(|| {
+        g.world
+            .reg
+            .classes
+            .iter()
+            .map(|c| {
+                let f = |n: &str| c.index.get(n).copied().unwrap_or(usize::MAX);
+                TxClass {
+                    parent: f("moveparent"),
+                    effects: f("m_fEffects"),
+                    model: f("m_nModelIndex"),
+                    owner: f("m_hOwner"),
+                    always: always_class(&c.name),
+                    base: base_transmit_class(&c.name) && !c.index.contains_key("m_hOwner"),
+                    viewmodel: c.name == "CPredictedViewModel",
+                }
+            })
+            .collect()
+    })
+}
+
 impl Game {
     fn entity_world_box(&self, idx: usize, np: usize) -> ([f32; 3], [f32; 3]) {
         let getv = |n: &str| match self.world.get(idx, n) {
@@ -156,18 +222,16 @@ impl Game {
         let mut root: Vec<u16> = (0..hw as u16).collect();
         let mut parent = vec![u16::MAX; hw];
         let mut has_child = vec![false; hw];
+        let classes = tx_classes(self);
         for idx in 0..hw {
             let Some(e) = self.world.ents[idx].as_ref() else { continue };
             if e.dontsend {
                 continue;
             }
-            let def = &self.world.reg.classes[e.class];
-            if let Some(&p) = def.index.get("moveparent") {
-                if let Value::Int(h) = &e.values[p] {
-                    if let Some(pi) = handle_idx(*h) {
-                        if pi < hw && pi != idx {
-                            has_child[pi] = true;
-                        }
+            if let Some(Value::Int(h)) = e.values.get(classes[e.class].parent) {
+                if let Some(pi) = handle_idx(*h) {
+                    if pi < hw && pi != idx {
+                        has_child[pi] = true;
                     }
                 }
             }
@@ -184,32 +248,32 @@ impl Game {
             if idx >= 1 && idx <= np {
                 continue;
             }
-            let def = &self.world.reg.classes[e.class];
-            let geti = |n: &str| match def.index.get(n).map(|&p| &e.values[p]) {
+            let class = &classes[e.class];
+            let geti = |p: usize| match e.values.get(p) {
                 Some(Value::Int(v)) => *v,
                 _ => 0,
             };
             if let Some(&m) = self.transmit_override.get(&idx) {
                 mode[idx] = m;
-            } else if always_class(&def.name) || matches!(self.classnames.get(&idx).map(|s| s.as_str()), Some("env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable")) {
+            } else if class.always || matches!(self.classnames.get(&idx).map(|s| s.as_str()), Some("env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable")) {
                 mode[idx] = TRANSMIT_ALWAYS;
-            } else if base_transmit_class(&def.name) && !def.index.contains_key("m_hOwner") {
-                if geti("m_fEffects") & EF_NODRAW != 0 && !has_child[idx] {
+            } else if class.base {
+                if geti(class.effects) & EF_NODRAW != 0 && !has_child[idx] {
                     mode[idx] = TRANSMIT_NEVER;
                     continue;
                 }
-                if geti("m_nModelIndex") == 0 {
+                if geti(class.model) == 0 {
                     mode[idx] = TRANSMIT_NEVER;
                     continue;
                 }
             }
-            if def.name == "CPredictedViewModel" {
-                if geti("m_fEffects") & EF_NODRAW != 0 {
+            if class.viewmodel {
+                if geti(class.effects) & EF_NODRAW != 0 {
                     mode[idx] = TRANSMIT_NEVER;
                     continue;
                 }
                 mode[idx] = TRANSMIT_OWNER;
-                owner[idx] = match handle_idx(geti("m_hOwner")) {
+                owner[idx] = match handle_idx(geti(class.owner)) {
                     Some(o) if o >= 1 && o <= np => o as u16,
                     _ => {
                         mode[idx] = TRANSMIT_NEVER;
@@ -218,18 +282,18 @@ impl Game {
                 };
                 continue;
             }
-            if def.index.contains_key("m_hOwner") && def.name != "CPredictedViewModel" {
-                if let Some(o) = handle_idx(geti("m_hOwner")) {
+            if class.owner != usize::MAX {
+                if let Some(o) = handle_idx(geti(class.owner)) {
                     if o >= 1 && o <= np {
                         owner[idx] = o as u16;
-                        if geti("m_fEffects") & EF_NODRAW != 0 {
+                        if geti(class.effects) & EF_NODRAW != 0 {
                             mode[idx] = TRANSMIT_OWNER;
                             continue;
                         }
                     }
                 }
             }
-            if let Some(p) = handle_idx(geti("moveparent")) {
+            if let Some(p) = handle_idx(geti(class.parent)) {
                 if p < hw && p != idx {
                     parent[idx] = p as u16;
                 }
@@ -261,7 +325,8 @@ impl Game {
                 break;
             }
         }
-        let mut clusters = vec![Vec::new(); hw];
+        let mut cluster_at = vec![(0u32, 0u32); hw];
+        let mut cluster_ids: Vec<i32> = Vec::with_capacity(hw * 2);
         let collision = self.collision.clone();
         if let (Some(cm), Some(_)) = (collision.as_ref(), self.vis.as_ref()) {
             let mut cache = std::mem::take(&mut self.cluster_cache);
@@ -277,7 +342,9 @@ impl Game {
                     cache.entries[idx] = Some((e.last_change, e.serial, c));
                 }
                 if let Some((_, _, c)) = &cache.entries[idx] {
-                    clusters[idx] = c.clone();
+                    let from = cluster_ids.len() as u32;
+                    cluster_ids.extend_from_slice(c);
+                    cluster_at[idx] = (from, cluster_ids.len() as u32);
                 }
             }
             self.cluster_cache = cache;
@@ -352,7 +419,15 @@ impl Game {
                 }
             }
         }
-        Transmit { mode, owner, root, clusters, vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_dist2: sd * sd, stream_box, esp_np, esp_hidden }
+        let mut present = EntSet::new(hw);
+        for (idx, e) in self.world.ents[..hw].iter().enumerate() {
+            if e.as_ref().is_some_and(|e| !e.dontsend) {
+                present.insert(idx);
+            }
+        }
+        let mut tx = Transmit { mode, owner, root, cluster_at, cluster_ids, present, index: ViewIndex::default(), vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_dist2: sd * sd, stream_box, esp_np, esp_hidden };
+        tx.index = tx.view_index();
+        tx
     }
 }
 
@@ -392,6 +467,110 @@ impl Transmit {
             }
         }
         Some(row)
+    }
+
+    fn view_index(&self) -> ViewIndex {
+        let limit = self.mode.len();
+        let mut ix = ViewIndex { everywhere: EntSet::new(limit), ..Default::default() };
+        let mut group_of: rustc_hash::FxHashMap<&[i32], u32> = Default::default();
+        // Entry of `members` that each group filled last: neighbours in index are often in the same place.
+        let mut last: Vec<usize> = Vec::new();
+        let mut previous: (&[i32], u32) = (&[], 0);
+        for idx in self.present.iter() {
+            if self.prevent.contains_key(&idx) {
+                ix.special.push(idx as u16);
+                continue;
+            }
+            let (owner, root) = (self.owner[idx], self.root[idx] as usize);
+            match self.mode[idx] {
+                TRANSMIT_ALWAYS => ix.everywhere.insert(idx),
+                TRANSMIT_NEVER => {}
+                TRANSMIT_OWNER => {
+                    ix.own.push((owner, idx as u16));
+                    if owner != 0 {
+                        ix.private.push((owner, idx as u16));
+                    }
+                }
+                _ => {
+                    let esp = self.esp_np > 0 && root >= 1 && root < self.esp_np;
+                    if esp || self.stream_box.get(root).is_some_and(|b| b.is_some()) || root != idx && self.mode[root] != TRANSMIT_PVS {
+                        ix.special.push(idx as u16);
+                        continue;
+                    }
+                    if owner != 0 {
+                        ix.own.push((owner, idx as u16));
+                    }
+                    if root != idx {
+                        ix.own.push((root as u16, idx as u16));
+                        ix.attached.push((root as u16, idx as u16));
+                    }
+                    let (from, to) = self.cluster_at[root];
+                    let clusters = &self.cluster_ids[from as usize..to as usize];
+                    if clusters.is_empty() {
+                        ix.everywhere.insert(idx);
+                        continue;
+                    }
+                    if previous.0 != clusters {
+                        let next = ix.groups.len() as u32;
+                        let group = *group_of.entry(clusters).or_insert(next);
+                        if group == next {
+                            ix.groups.push((from, to));
+                            last.push(usize::MAX);
+                        }
+                        previous = (clusters, group);
+                    }
+                    let (group, word, bit) = (previous.1, (idx / 64) as u32, 1u64 << (idx % 64));
+                    match ix.members.get_mut(last[group as usize]) {
+                        Some(m) if m.1 == word => m.2 |= bit,
+                        _ => {
+                            last[group as usize] = ix.members.len();
+                            ix.members.push((group, word, bit));
+                        }
+                    }
+                }
+            }
+        }
+        ix.own.sort_unstable();
+        ix.private.sort_unstable();
+        ix.attached.sort_unstable();
+        ix
+    }
+
+    /// Everything `visible` accepts for this viewer.
+    pub fn view(&self, viewer: usize, row: Option<&[u8]>) -> EntSet {
+        let ix = &self.index;
+        let seen: Vec<bool> = ix
+            .groups
+            .iter()
+            .map(|&(from, to)| row.is_none_or(|row| self.cluster_ids[from as usize..to as usize].iter().any(|&c| row.get((c / 8) as usize).is_some_and(|b| b & (1 << (c % 8)) != 0))))
+            .collect();
+        let mut set = ix.everywhere.clone();
+        let words = set.words_mut();
+        for &(group, word, bits) in &ix.members {
+            if seen[group as usize] {
+                words[word as usize] |= bits;
+            }
+        }
+        of_player(&ix.own, viewer).for_each(|i| set.insert(i));
+        let watched = self.spec.get(viewer).map_or(0, |&t| t as usize);
+        if watched != 0 {
+            of_player(&ix.private, watched).chain(of_player(&ix.attached, watched)).for_each(|i| set.insert(i));
+            if self.mode.get(watched) == Some(&TRANSMIT_PVS) {
+                set.insert(watched);
+            }
+        }
+        for &i in &ix.special {
+            if self.visible(i as usize, viewer, row) {
+                set.insert(i as usize);
+            } else {
+                set.remove(i as usize);
+            }
+        }
+        set.insert(viewer);
+        for (k, w) in set.words_mut().iter_mut().enumerate() {
+            *w &= self.present.word(k);
+        }
+        set
     }
 
     pub fn visible(&self, idx: usize, viewer: usize, row: Option<&[u8]>) -> bool {
@@ -452,11 +631,70 @@ impl Transmit {
                     }
                 }
                 let Some(row) = row else { return true };
-                let cl = &self.clusters[r];
+                let (from, to) = self.cluster_at[r];
+                let cl = &self.cluster_ids[from as usize..to as usize];
                 if cl.is_empty() {
                     return true;
                 }
                 cl.iter().any(|&c| row.get((c / 8) as usize).is_some_and(|b| b & (1 << (c % 8)) != 0))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_is_what_visible_accepts() {
+        let mut seed = 11u32;
+        let mut random = move |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize % n
+        };
+        let (limit, players) = (300, 12);
+        for round in 0..60 {
+            let mut tx = Transmit { mode: vec![TRANSMIT_PVS; limit], owner: vec![0; limit], root: (0..limit as u16).collect(), cluster_at: vec![(0, 0); limit], present: EntSet::new(limit), eyes: vec![[0.0; 3]; players + 1], spec: vec![0; players + 1], ..Default::default() };
+            for idx in 0..limit {
+                if idx > players {
+                    tx.mode[idx] = [TRANSMIT_PVS, TRANSMIT_PVS, TRANSMIT_PVS, TRANSMIT_ALWAYS, TRANSMIT_NEVER, TRANSMIT_OWNER][random(6)];
+                    tx.owner[idx] = if random(4) == 0 { random(players + 1) as u16 } else { 0 };
+                    if random(4) == 0 {
+                        tx.root[idx] = tx.root[random(idx)];
+                    }
+                }
+                if tx.root[idx] as usize == idx && random(10) != 0 {
+                    let from = tx.cluster_ids.len() as u32;
+                    let first = random(20) as i32;
+                    tx.cluster_ids.extend(first..first + 1 + random(3) as i32);
+                    tx.cluster_at[idx] = (from, tx.cluster_ids.len() as u32);
+                }
+                if random(15) != 0 {
+                    tx.present.insert(idx);
+                }
+            }
+            for p in 1..=players {
+                tx.spec[p] = if random(3) == 0 { random(limit) as u16 } else { 0 };
+            }
+            if round % 3 == 0 {
+                tx.prevent = (0..10).map(|_| (random(limit), (0..4).map(|_| 1 + random(players)).collect())).collect();
+                tx.transmit_children = tx.prevent.keys().map(|&k| (k, vec![(k * 7 + 1) % limit])).collect();
+            }
+            if round % 4 == 1 {
+                tx.esp_np = players + 1;
+                tx.esp_hidden = (0..tx.esp_np * tx.esp_np).map(|_| random(2) == 0).collect();
+            }
+            if round % 5 == 2 {
+                tx.stream_box = (0..limit).map(|_| (random(2) == 0).then(|| ([random(900) as f32; 3], [1000.0; 3], 250_000.0))).collect();
+            }
+            tx.index = tx.view_index();
+            for viewer in 1..=players {
+                let row: Vec<u8> = (0..3).map(|_| random(256) as u8).collect();
+                for row in [Some(row.as_slice()), None] {
+                    let expected: Vec<usize> = (0..limit).filter(|&i| tx.present.contains(i) && tx.visible(i, viewer, row)).collect();
+                    assert_eq!(tx.view(viewer, row).iter().collect::<Vec<_>>(), expected, "round {round} viewer {viewer}");
+                }
             }
         }
     }

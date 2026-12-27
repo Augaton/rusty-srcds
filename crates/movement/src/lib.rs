@@ -48,6 +48,109 @@ pub struct Solid {
     pub phys: bool,
 }
 
+/// Side of a grid cell of `Solids`, in units.
+const CELL: f32 = 256.0;
+const GRID_MAX: usize = 128;
+/// Solids over more cells than this are looked at for every query instead.
+const WIDE: usize = 16;
+
+/// The solids of a tick with a grid over them, so that each player command only looks at the ones around it.
+#[derive(Default)]
+pub struct Solids {
+    list: Vec<Solid>,
+    origin: [f32; 2],
+    size: [usize; 2],
+    /// Where the solids of each cell start in `cells`, with one more entry for the end.
+    start: Vec<u32>,
+    cells: Vec<u32>,
+    wide: Vec<u32>,
+}
+
+impl std::ops::Deref for Solids {
+    type Target = [Solid];
+    fn deref(&self) -> &[Solid] {
+        &self.list
+    }
+}
+
+impl From<Vec<Solid>> for Solids {
+    fn from(list: Vec<Solid>) -> Self {
+        let mut s = Solids { list, ..Default::default() };
+        if s.list.len() < 32 {
+            return s;
+        }
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for sd in &s.list {
+            for k in 0..2 {
+                lo[k] = lo[k].min(sd.mins[k]);
+                hi[k] = hi[k].max(sd.maxs[k]);
+            }
+        }
+        if lo.iter().chain(&hi).any(|v| !v.is_finite()) {
+            return s;
+        }
+        s.origin = lo;
+        s.size = [0, 1].map(|k| (((hi[k] - lo[k]) / CELL) as usize + 1).min(GRID_MAX));
+        let spans: Vec<Option<[usize; 4]>> = s
+            .list
+            .iter()
+            .map(|sd| {
+                let c = s.span(sd.mins, sd.maxs);
+                ((c[2] + 1 - c[0]) * (c[3] + 1 - c[1]) <= WIDE).then_some(c)
+            })
+            .collect();
+        let width = s.size[0];
+        s.start = vec![0; width * s.size[1] + 1];
+        let each = |c: &[usize; 4], f: &mut dyn FnMut(usize)| (c[1]..=c[3]).for_each(|y| (c[0]..=c[2]).for_each(|x| f(y * width + x)));
+        for c in spans.iter().flatten() {
+            each(c, &mut |i| s.start[i + 1] += 1);
+        }
+        for i in 1..s.start.len() {
+            s.start[i] += s.start[i - 1];
+        }
+        s.cells = vec![0; *s.start.last().unwrap() as usize];
+        let mut next = s.start.clone();
+        for (n, c) in spans.iter().enumerate() {
+            match c {
+                Some(c) => each(c, &mut |i| {
+                    s.cells[next[i] as usize] = n as u32;
+                    next[i] += 1;
+                }),
+                None => s.wide.push(n as u32),
+            }
+        }
+        s
+    }
+}
+
+impl Solids {
+    /// Cells under a box: first x, first y, last x, last y. What is outside the grid counts as its border cells,
+    /// for solids and for queries alike, so nothing is missed.
+    fn span(&self, mins: [f32; 3], maxs: [f32; 3]) -> [usize; 4] {
+        let c = |v: f32, k: usize| (((v - self.origin[k]) / CELL).max(0.0) as usize).min(self.size[k] - 1);
+        [c(mins[0], 0), c(mins[1], 1), c(maxs[0], 0), c(maxs[1], 1)]
+    }
+
+    /// Copies the solids that touch the box to `out`, in the order of the list.
+    fn collect(&self, lo: [f32; 3], hi: [f32; 3], out: &mut Vec<Solid>) {
+        let touches = |sd: &Solid| (0..3).all(|k| sd.maxs[k] >= lo[k] && sd.mins[k] <= hi[k]);
+        if self.start.is_empty() || lo.iter().chain(&hi).any(|v| v.is_nan()) {
+            out.extend(self.list.iter().filter(|sd| touches(sd)).cloned());
+            return;
+        }
+        let c = self.span(lo, hi);
+        let mut found: Vec<u32> = self.wide.iter().copied().filter(|&n| touches(&self.list[n as usize])).collect();
+        for y in c[1]..=c[3] {
+            let row = y * self.size[0];
+            let cells = self.start[row + c[0]] as usize..self.start[row + c[2] + 1] as usize;
+            found.extend(self.cells[cells].iter().copied().filter(|&n| touches(&self.list[n as usize])));
+        }
+        found.sort_unstable();
+        found.dedup();
+        out.extend(found.iter().map(|&n| self.list[n as usize].clone()));
+    }
+}
+
 const MAX_CLIP_PLANES: usize = 5;
 const NON_JUMP_VELOCITY: f32 = 140.0;
 const COORD_RESOLUTION: f32 = 1.0 / 32.0;
@@ -383,7 +486,7 @@ impl<'a> Mover<'a> {
         m.trace(start, end)
     }
 
-    pub fn near_solids(solids: &[Solid], st: &MoveState, s: &Settings, frametime: f32, out: &mut Vec<Solid>) {
+    pub fn near_solids(solids: &Solids, st: &MoveState, s: &Settings, frametime: f32, out: &mut Vec<Solid>) {
         out.clear();
         let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         let speed = len(st.velocity).max(s.maxvelocity * 1.7321) + len(st.base_velocity);
@@ -392,11 +495,7 @@ impl<'a> Mover<'a> {
         let ext = h[0][0].abs().max(h[0][1].abs()).max(h[1][0].abs()).max(h[1][1].abs()).max(16.0);
         let lo = [st.origin[0] - ext - r, st.origin[1] - ext - r, st.origin[2] + h[0][2].min(0.0) - r];
         let hi = [st.origin[0] + ext + r, st.origin[1] + ext + r, st.origin[2] + h[1][2].max(HULL_STAND[2]) + r];
-        for sd in solids {
-            if (0..3).all(|k| sd.maxs[k] >= lo[k] && sd.mins[k] <= hi[k]) {
-                out.push(sd.clone());
-            }
-        }
+        solids.collect(lo, hi, out);
     }
 
     pub fn with_solids(mut self, solids: &'a [Solid], skip: u32) -> Self {
@@ -1370,6 +1469,38 @@ impl<'a> Mover<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_finds_the_same_solids_as_a_full_scan() {
+        // A small linear generator: no dependency, and the same cases every time.
+        let mut seed = 7u64;
+        let mut rnd = |n: f32| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 40) as f32 / (1u64 << 24) as f32 * n
+        };
+        let mut list = Vec::new();
+        for id in 0..900u32 {
+            // Most are props, a few cover half the map, some are far outside.
+            let size = if id % 50 == 0 { 20000.0 } else { 90.0 };
+            let far = if id % 97 == 0 { 200000.0 } else { 16000.0 };
+            let mins = [rnd(far) - far / 2.0, rnd(far) - far / 2.0, rnd(2000.0)];
+            let maxs = [mins[0] + rnd(size), mins[1] + rnd(size), mins[2] + rnd(size)];
+            list.push(Solid { mins, maxs, brush: None, id, shape: None, phys: false });
+        }
+        for n in [0, 5, 31, 32, 900] {
+            let part = list[..n].to_vec();
+            let grid = Solids::from(part.clone());
+            for q in 0..300 {
+                let at = [rnd(20000.0) - 10000.0, rnd(20000.0) - 10000.0, rnd(2000.0)];
+                let r = if q % 10 == 0 { 60000.0 } else { 300.0 };
+                let (lo, hi) = (at.map(|v| v - r), at.map(|v| v + r));
+                let mut found = Vec::new();
+                grid.collect(lo, hi, &mut found);
+                let want: Vec<u32> = part.iter().filter(|s| (0..3).all(|k| s.maxs[k] >= lo[k] && s.mins[k] <= hi[k])).map(|s| s.id).collect();
+                assert_eq!(found.iter().map(|s| s.id).collect::<Vec<_>>(), want);
+            }
+        }
+    }
 
     fn cm() -> Option<CollisionModel> {
         let p = "garrysmod/maps/gm_flatgrass.bsp";

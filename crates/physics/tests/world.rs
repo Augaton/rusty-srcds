@@ -174,6 +174,50 @@ fn drop_props_on_flatgrass() {
 }
 
 #[test]
+fn every_change_of_a_body_is_reported_as_touched() {
+    let mut w = PhysWorld::new();
+    let shape = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
+    w.add_static(&CollisionShape::cuboid([-500.0, -500.0, -20.0], [500.0, 500.0, 0.0]), [0.0; 3], [0.0; 3], 0);
+    let ids: Vec<_> = (0..60u32).map(|i| w.add_body(&shape, 20.0, [(i % 10) as f32 * 30.0, (i / 10) as f32 * 30.0, 5.0 + (i % 7) as f32 * 40.0], [0.0; 3], i + 1).unwrap()).collect();
+    for id in &ids[..20] {
+        w.enable_motion(*id, false);
+    }
+    let state = |w: &PhysWorld| -> Vec<_> { ids.iter().map(|b| (w.pose_key(*b), w.is_asleep(*b), w.is_motion_enabled(*b), w.motion_type(*b))).collect() };
+    let drain = |w: &PhysWorld| {
+        let mut t = std::collections::HashSet::new();
+        w.drain_touched(|i| {
+            t.insert(i);
+        });
+        t
+    };
+    drain(&w);
+    let mut before = state(&w);
+    let mut quiet = 0;
+    for step in 0..900usize {
+        // One change from outside every few steps, on frozen, sleeping and moving bodies alike.
+        let id = ids[step * 7 % ids.len()];
+        match step % 40 {
+            3 => w.set_pos(id, [step as f32 % 200.0, 40.0, 60.0]),
+            9 => w.enable_motion(id, step % 80 == 9),
+            15 => w.wake(id),
+            21 => w.enable_collisions(id, step % 80 == 21),
+            27 => w.set_velocity(id, [30.0, 0.0, 90.0]),
+            33 if step > 500 => drop(w.remove_body(id)),
+            _ => {}
+        }
+        w.step(DT);
+        let touched = drain(&w);
+        let now = state(&w);
+        for i in 0..ids.len() {
+            assert!(before[i] == now[i] || touched.contains(&(i + 1)), "step {step}: body {i} changed silently, {:?} to {:?}", before[i], now[i]);
+        }
+        quiet += ids.len() - touched.len().min(ids.len());
+        before = now;
+    }
+    assert!(quiet > 10_000, "bodies at rest are reported as touched: {quiet}");
+}
+
+#[test]
 fn source_weld_uses_mass_normalized_impulses() {
     let shape = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
     for dt in [0.015, 1.0 / 33.0] {

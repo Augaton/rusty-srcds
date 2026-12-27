@@ -102,6 +102,9 @@ pub type Enc = Arc<(Vec<u8>, usize)>;
 #[derive(Default)]
 pub struct FrameCache {
     pub tick: u32,
+    serials: Arc<[u32]>,
+    /// Entities that changed since each acknowledged tick.
+    changed: rustc_hash::FxHashMap<u32, EntSet>,
     pub full: rustc_hash::FxHashMap<(usize, bool), Enc>,
     pub delta: rustc_hash::FxHashMap<(usize, u32, bool), Enc>,
 }
@@ -118,7 +121,68 @@ fn include(p: &sendtable::Prop, owner: bool) -> bool {
 #[derive(Clone, Default)]
 pub struct FrameRecord {
     pub tick: u32,
-    pub ents: Vec<(u32, u32)>,
+    /// Entities the client has once it receives this frame.
+    pub sent: EntSet,
+    /// `World::live` at that time: tells an entity from another that took its index since.
+    serials: Arc<[u32]>,
+}
+
+impl FrameRecord {
+    fn serial(&self, idx: usize) -> Option<u32> {
+        self.sent.contains(idx).then(|| self.serials[idx].wrapping_sub(1))
+    }
+}
+
+/// A set of entity indices, one bit each.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntSet(Vec<u64>);
+
+impl EntSet {
+    pub fn new(limit: usize) -> Self {
+        Self(vec![0; limit.div_ceil(64)])
+    }
+
+    pub fn word(&self, k: usize) -> u64 {
+        self.0.get(k).copied().unwrap_or(0)
+    }
+
+    pub fn words_mut(&mut self) -> &mut [u64] {
+        &mut self.0
+    }
+
+    pub fn contains(&self, idx: usize) -> bool {
+        self.word(idx / 64) & (1 << (idx % 64)) != 0
+    }
+
+    /// Indices beyond the limit of the set are ignored.
+    pub fn insert(&mut self, idx: usize) {
+        if let Some(w) = self.0.get_mut(idx / 64) {
+            *w |= 1 << (idx % 64);
+        }
+    }
+
+    pub fn remove(&mut self, idx: usize) {
+        if let Some(w) = self.0.get_mut(idx / 64) {
+            *w &= !(1 << (idx % 64));
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(k, &w)| bits(w).map(move |b| k * 64 + b))
+    }
+
+    /// One more than the highest index.
+    pub fn end(&self) -> usize {
+        self.0.iter().rposition(|&w| w != 0).map_or(0, |k| k * 64 + 64 - self.0[k].leading_zeros() as usize)
+    }
+}
+
+fn bits(mut w: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let b = w.trailing_zeros() as usize;
+        w &= w.wrapping_sub(1);
+        (b < 64).then_some(b)
+    })
 }
 
 #[derive(Default)]
@@ -172,12 +236,14 @@ pub struct World {
     free_ok: std::collections::BTreeSet<u32>,
     free_wait: VecDeque<(f64, u32)>,
     nonedict_hint: usize,
+    /// Serial number + 1 of each entity, 0 where there is none.
     pub live: Box<[u32]>,
+    serials: Arc<[u32]>,
     pub edict_high: usize,
     pub trace_gen: u64,
     pub np_gen: u64,
     pub np_split: usize,
-    pub watch: Vec<[usize; 5]>,
+    pub watch: Vec<[usize; 6]>,
     pub hot: Box<[u64]>,
     pub baselines: rustc_hash::FxHashMap<usize, Arc<Vec<Value>>>,
     pub baseline_stamp: u64,
@@ -276,7 +342,7 @@ impl World {
             .iter()
             .map(|c| {
                 let g = |n: &str| c.index.get(n).copied().unwrap_or(usize::MAX);
-                [g("moveparent"), g("m_nSolidType"), g("m_usSolidFlags"), g("m_vecMins"), g("m_vecMaxs")]
+                [g("moveparent"), g("m_nSolidType"), g("m_usSolidFlags"), g("m_vecMins"), g("m_vecMaxs"), g("m_CollisionGroup")]
             })
             .collect();
         let origin_prop: Vec<usize> = reg.classes.iter().map(|c| c.index.get("m_vecOrigin").copied().unwrap_or(usize::MAX)).collect();
@@ -332,7 +398,7 @@ impl World {
             })
             .collect();
         let mirror_code: Vec<Box<[u8]>> = reg.classes.iter().map(|c| vec![0u8; c.flat.len()].into_boxed_slice()).collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
     }
 
     pub fn mirror_register(&mut self, name: &str) -> Option<usize> {
@@ -936,18 +1002,24 @@ impl World {
         (w.into_bytes(), bits)
     }
 
-    pub fn build_cache(&self, sinces: &[u32]) -> FrameCache {
+    pub fn build_cache(&mut self, sinces: &[u32]) -> FrameCache {
         use rayon::prelude::*;
-        let mut c = FrameCache { tick: self.tick, ..Default::default() };
+        let n = self.net_limit();
+        if *self.serials != self.live[..n] {
+            self.serials = Arc::from(&self.live[..n]);
+        }
+        let mut c = FrameCache { tick: self.tick, serials: self.serials.clone(), ..Default::default() };
         if sinces.is_empty() {
             return c;
         }
+        let this = &*self;
+        c.changed = sinces.iter().map(|&since| (since, this.changed_set(since))).collect();
         let per = |idx: usize, sink: &mut dyn FnMut((usize, u32, bool), Enc)| {
-            let Some(e) = self.ents[idx].as_ref().filter(|e| !e.dontsend) else { return };
+            let Some(e) = this.ents[idx].as_ref().filter(|e| !e.dontsend) else { return };
             if !sinces.iter().any(|&s| e.last_change > s) {
                 return;
             }
-            let has_owner = self.owner_of(idx).is_some();
+            let has_owner = this.owner_of(idx).is_some();
             let mut memo: Vec<(Vec<u16>, Enc, Option<Enc>)> = Vec::new();
             for &since in sinces {
                 if e.last_change > since {
@@ -956,8 +1028,8 @@ impl World {
                     let i = match pos {
                         Some(i) => i,
                         None => {
-                            let a: Enc = Arc::new(self.encode_props(e, changed.iter().map(|&p| p as usize), false));
-                            let b: Option<Enc> = if has_owner { Some(Arc::new(self.encode_props(e, changed.iter().map(|&p| p as usize), true))) } else { None };
+                            let a: Enc = Arc::new(this.encode_props(e, changed.iter().map(|&p| p as usize), false));
+                            let b: Option<Enc> = if has_owner { Some(Arc::new(this.encode_props(e, changed.iter().map(|&p| p as usize), true))) } else { None };
                             memo.push((changed, a, b));
                             memo.len() - 1
                         }
@@ -969,8 +1041,7 @@ impl World {
                 }
             }
         };
-        let n = self.net_limit();
-        let changed = (0..n).filter(|&i| self.ents[i].as_ref().is_some_and(|e| !e.dontsend && sinces.iter().any(|&s| e.last_change > s))).count();
+        let changed = (0..n).filter(|&i| this.ents[i].as_ref().is_some_and(|e| !e.dontsend && sinces.iter().any(|&s| e.last_change > s))).count();
         if changed * sinces.len() >= PAR_CACHE_MIN {
             let items: Vec<((usize, u32, bool), Enc)> = (0..n)
                 .into_par_iter()
@@ -995,6 +1066,17 @@ impl World {
             }
         }
         c
+    }
+
+    /// Entities that changed after the tick `since`.
+    fn changed_set(&self, since: u32) -> EntSet {
+        let mut set = EntSet::new(self.net_limit());
+        for (idx, e) in self.ents[..self.net_limit()].iter().enumerate() {
+            if e.as_ref().is_some_and(|e| e.last_change > since) {
+                set.insert(idx);
+            }
+        }
+        set
     }
 
     pub fn set_baselines(&mut self, stamp: u64, entries: &[(u32, Vec<u8>)]) {
@@ -1058,16 +1140,9 @@ impl World {
 
     pub fn packet_stats(&self, base: Option<&FrameRecord>, cache: &FrameCache, viewer: usize, visible: impl Fn(usize) -> bool) -> Vec<(String, u32, u32, u32)> {
         let mut m: HashMap<String, (u32, u32, u32)> = HashMap::new();
-        let limit = self.net_limit().max(base.and_then(|b| b.ents.last().map(|e| e.0 as usize + 1)).unwrap_or(0));
-        let mut bj = 0usize;
-        for idx in 0..limit {
+        for idx in 0..self.net_limit() {
             let cur = self.ents[idx].as_ref().filter(|e| !e.dontsend && visible(idx));
-            let prev = base.and_then(|b| {
-                while bj < b.ents.len() && b.ents[bj].0 < idx as u32 {
-                    bj += 1;
-                }
-                b.ents.get(bj).filter(|e| e.0 == idx as u32).map(|e| e.1)
-            });
+            let prev = base.and_then(|b| b.serial(idx));
             if let Some(e) = cur {
                 let owner = self.owner_of(idx).is_some_and(|o| o == viewer);
                 let name = self.reg.classes[e.class].name.clone();
@@ -1098,38 +1173,65 @@ impl World {
     }
 
     pub fn packet_entities_for(&self, base: Option<&FrameRecord>, cache: &FrameCache, viewer: usize, visible: impl Fn(usize) -> bool) -> (Msg, FrameRecord) {
-        self.packet_entities_ex(base, cache, viewer, visible, |_| false)
+        let mut set = EntSet::new(self.net_limit());
+        for (idx, e) in self.ents[..self.net_limit()].iter().enumerate() {
+            if e.as_ref().is_some_and(|e| !e.dontsend) && visible(idx) {
+                set.insert(idx);
+            }
+        }
+        self.packet_entities_in(base, cache, viewer, set, usize::MAX)
     }
 
-    pub fn packet_entities_ex(&self, base: Option<&FrameRecord>, cache: &FrameCache, viewer: usize, visible: impl Fn(usize) -> bool, recreate: impl Fn(usize) -> bool) -> (Msg, FrameRecord) {
+    /// The frame of one client. `visible` holds the entities it sees now, all of them alive and sendable. Those
+    /// the client already has and that did not change need no byte, so they are never looked at one by one.
+    /// Entities from `recreate_from` on that the client has are deleted, to be sent anew by the next frame.
+    pub fn packet_entities_in(&self, base: Option<&FrameRecord>, cache: &FrameCache, viewer: usize, mut visible: EntSet, recreate_from: usize) -> (Msg, FrameRecord) {
         let class_bits = self.reg.class_bits();
         let mut w = BitWriter::with_capacity(2048);
         let mut header_base = -1i32;
         let mut updated = 0u32;
-        let mut record = FrameRecord { tick: self.tick, ents: Vec::with_capacity(256) };
-        let limit = self.net_limit().max(base.and_then(|b| b.ents.last().map(|e| e.0 as usize + 1)).unwrap_or(0));
-        let explicit_deletes: Vec<u32> = Vec::new();
-        let mut bj = 0usize;
-        for idx in 0..limit {
-            let cur = self.ents[idx].as_ref().filter(|e| !e.dontsend && visible(idx));
-            let prev = base.and_then(|b| {
-                while bj < b.ents.len() && b.ents[bj].0 < idx as u32 {
-                    bj += 1;
+        let serials = if cache.serials.len() == self.net_limit() { cache.serials.clone() } else { Arc::from(&self.live[..self.net_limit()]) };
+        let limit = self.net_limit().max(base.map_or(0, |b| b.sent.end()));
+        let since = base.map_or(0, |b| b.tick);
+        let computed;
+        let changed = match cache.changed.get(&since) {
+            Some(c) => c,
+            None => {
+                computed = self.changed_set(since);
+                &computed
+            }
+        };
+        // Same table: no entity appeared or went since the base.
+        let replaced = base.filter(|b| !Arc::ptr_eq(&b.serials, &serials));
+        for k in 0..limit.div_ceil(64) {
+            let (sees, has) = (visible.word(k), base.map_or(0, |b| b.sent.word(k)));
+            let mut todo = (sees ^ has) | (sees & has & changed.word(k));
+            if let Some(b) = replaced {
+                for i in bits(sees & has & !todo) {
+                    todo |= ((b.serials[k * 64 + i] != serials[k * 64 + i]) as u64) << i;
                 }
-                b.ents.get(bj).filter(|e| e.0 == idx as u32).map(|e| e.1)
-            });
-            match (cur, prev) {
-                (Some(_), Some(_)) if recreate(idx) => {
-                    write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
-                    updated += 1;
-                }
-                (Some(e), Some(ps)) if ps == e.serial => {
-                    let since = base.unwrap().tick;
-                    if e.last_change > since {
+            }
+            if recreate_from < k * 64 + 64 {
+                todo |= sees & has & (u64::MAX << recreate_from.saturating_sub(k * 64));
+            }
+            for idx in bits(todo).map(|i| k * 64 + i) {
+                let cur = self.ents[idx].as_ref().filter(|_| visible.contains(idx));
+                match (cur, base.and_then(|b| b.serial(idx))) {
+                    (Some(_), Some(_)) if idx >= recreate_from => {
+                        write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
+                        updated += 1;
+                        visible.remove(idx);
+                    }
+                    (Some(e), Some(ps)) if ps == e.serial => {
                         let owner = self.owner_of(idx).is_some_and(|o| o == viewer);
+                        // Borrowed: cloning the `Arc` would make all the sending threads fight for its counter.
+                        let encoded;
                         let enc = match cache.delta.get(&(idx, since, owner)) {
-                            Some(v) => v.clone(),
-                            None => Arc::new(self.encode_props(e, e.changed_since(since).into_iter().map(|p| p as usize), owner)),
+                            Some(v) => &**v,
+                            None => {
+                                encoded = self.encode_props(e, e.changed_since(since).into_iter().map(|p| p as usize), owner);
+                                &encoded
+                            }
                         };
                         if enc.1 > 1 {
                             write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delta);
@@ -1137,57 +1239,51 @@ impl World {
                             updated += 1;
                         }
                     }
-                    record.ents.push((idx as u32, e.serial));
-                }
-                (Some(e), prev) => {
-                    if w.bits_written() > ENTER_BUDGET_BITS && idx > viewer {
-                        if prev.is_some() {
-                            write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
-                            updated += 1;
+                    (Some(e), prev) => {
+                        if w.bits_written() > ENTER_BUDGET_BITS && idx > viewer {
+                            if prev.is_some() {
+                                write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
+                                updated += 1;
+                            }
+                            visible.remove(idx);
+                            continue;
                         }
-                        continue;
-                    }
-                    let owner = self.owner_of(idx).is_some_and(|o| o == viewer);
-                    write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::EnterPvs);
-                    w.write_ubits(self.reg.classes[e.class].class_id, class_bits);
-                    w.write_ubits(e.serial, SERIAL_NUMBER_BITS);
-                    let enc = match cache.full.get(&(idx, owner)) {
-                        Some(v) => v.clone(),
-                        None => Arc::new(self.encode_enter(e, owner)),
-                    };
-                    w.write_bits_from(&enc.0, enc.1);
-                    updated += 1;
-                    record.ents.push((idx as u32, e.serial));
-                }
-                (None, Some(ps)) => {
-                    if self.ents[idx].as_ref().is_some_and(|e| e.serial == ps && !e.dontsend) {
-                        write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::LeavePvs);
-                        updated += 1;
-                    } else {
-                        write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
+                        let owner = self.owner_of(idx).is_some_and(|o| o == viewer);
+                        write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::EnterPvs);
+                        w.write_ubits(self.reg.classes[e.class].class_id, class_bits);
+                        w.write_ubits(e.serial, SERIAL_NUMBER_BITS);
+                        let encoded;
+                        let enc = match cache.full.get(&(idx, owner)) {
+                            Some(v) => &**v,
+                            None => {
+                                encoded = self.encode_enter(e, owner);
+                                &encoded
+                            }
+                        };
+                        w.write_bits_from(&enc.0, enc.1);
                         updated += 1;
                     }
+                    (None, Some(ps)) => {
+                        let kind = if self.ents[idx].as_ref().is_some_and(|e| e.serial == ps && !e.dontsend) { UpdateKind::LeavePvs } else { UpdateKind::Delete };
+                        write_entity_header(&mut w, &mut header_base, idx as u32, kind);
+                        updated += 1;
+                    }
+                    (None, None) => visible.remove(idx),
                 }
-                (None, None) => {}
             }
         }
         if base.is_some() {
-            for d in explicit_deletes {
-                w.write_bit(true);
-                w.write_ubits(d, EDICT_BITS);
-            }
             w.write_bit(false);
         }
-        let max_entries = record.ents.last().map(|e| e.0 + 1).unwrap_or(0).max(limit as u32);
         let msg = Msg::PacketEntities {
-            max_entries,
+            max_entries: limit as u32,
             delta_from: base.map(|b| b.tick as i32),
             baseline: false,
             updated,
             update_baseline: false,
             data: Bits::from_writer(&w),
         };
-        (msg, record)
+        (msg, FrameRecord { tick: self.tick, sent: visible, serials })
     }
 
     pub fn packet_entities(&self, base: Option<&FrameRecord>, visible: impl Fn(usize) -> bool) -> (Msg, FrameRecord) {
@@ -1195,18 +1291,12 @@ impl World {
         let mut w = BitWriter::with_capacity(8192);
         let mut header_base = -1i32;
         let mut updated = 0u32;
-        let mut record = FrameRecord { tick: self.tick, ents: Vec::with_capacity(256) };
-        let limit = self.net_limit().max(base.and_then(|b| b.ents.last().map(|e| e.0 as usize + 1)).unwrap_or(0));
+        let limit = self.net_limit().max(base.map_or(0, |b| b.sent.end()));
+        let mut record = FrameRecord { tick: self.tick, sent: EntSet::new(limit), serials: Arc::from(&self.live[..limit]) };
         let mut explicit_deletes: Vec<u32> = Vec::new();
-        let mut bj = 0usize;
         for idx in 0..limit {
             let cur = self.ents[idx].as_ref().filter(|e| !e.dontsend && visible(idx));
-            let prev = base.and_then(|b| {
-                while bj < b.ents.len() && b.ents[bj].0 < idx as u32 {
-                    bj += 1;
-                }
-                b.ents.get(bj).filter(|e| e.0 == idx as u32).map(|e| e.1)
-            });
+            let prev = base.and_then(|b| b.serial(idx));
             match (cur, prev) {
                 (Some(e), Some(ps)) if ps == e.serial => {
                     let since = base.unwrap().tick;
@@ -1216,7 +1306,7 @@ impl World {
                         self.write_changed_props(&mut w, e, since);
                         updated += 1;
                     }
-                    record.ents.push((idx as u32, e.serial));
+                    record.sent.insert(idx);
                 }
                 (Some(e), _) => {
                     write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::EnterPvs);
@@ -1224,7 +1314,7 @@ impl World {
                     w.write_ubits(e.serial, SERIAL_NUMBER_BITS);
                     self.write_full_props(&mut w, e);
                     updated += 1;
-                    record.ents.push((idx as u32, e.serial));
+                    record.sent.insert(idx);
                 }
                 (None, Some(_)) => {
                     if self.ents[idx].is_some() {
@@ -1244,7 +1334,7 @@ impl World {
             }
             w.write_bit(false);
         }
-        let max_entries = record.ents.last().map(|e| e.0 + 1).unwrap_or(0).max(limit as u32);
+        let max_entries = limit as u32;
         let msg = Msg::PacketEntities {
             max_entries,
             delta_from: base.map(|b| b.tick as i32),
@@ -1339,6 +1429,103 @@ mod tests {
                     assert_eq!(se.values[i], ce.values[i], "prop {} viewer {}", flat[i].name, viewer);
                 }
             }
+        }
+    }
+
+    /// The frame built the plain way: every entity looked at, one after the other. (index, serial) of what the
+    /// client has, and the bits it receives.
+    fn entity_by_entity(w: &World, since: u32, had: Option<&[(usize, u32)]>, viewer: usize, sees: impl Fn(usize) -> bool, recreate_from: usize) -> (Vec<(usize, u32)>, u32, Bits) {
+        let (mut out, mut header, mut updated, mut has) = (BitWriter::with_capacity(64), -1, 0, Vec::new());
+        for idx in 0..MAX_EDICTS {
+            let cur = w.ents[idx].as_ref().filter(|e| !e.dontsend && sees(idx));
+            let prev = had.and_then(|h| h.iter().find(|h| h.0 == idx)).map(|h| h.1);
+            let mut head = |out: &mut BitWriter, kind| {
+                write_entity_header(out, &mut header, idx as u32, kind);
+                updated += 1;
+            };
+            let owner = w.owner_of(idx) == Some(viewer);
+            match (cur, prev) {
+                (Some(_), Some(_)) if idx >= recreate_from => {
+                    head(&mut out, UpdateKind::Delete);
+                    continue;
+                }
+                (Some(e), Some(ps)) if ps == e.serial => {
+                    let enc = w.encode_props(e, e.changed_since(since).into_iter().map(|p| p as usize), owner);
+                    if e.last_change > since && enc.1 > 1 {
+                        head(&mut out, UpdateKind::Delta);
+                        out.write_bits_from(&enc.0, enc.1);
+                    }
+                }
+                (Some(_), prev) if out.bits_written() > ENTER_BUDGET_BITS && idx > viewer => {
+                    if prev.is_some() {
+                        head(&mut out, UpdateKind::Delete);
+                    }
+                    continue;
+                }
+                (Some(e), _) => {
+                    head(&mut out, UpdateKind::EnterPvs);
+                    out.write_ubits(w.reg.classes[e.class].class_id, w.reg.class_bits());
+                    out.write_ubits(e.serial, SERIAL_NUMBER_BITS);
+                    let enc = w.encode_enter(e, owner);
+                    out.write_bits_from(&enc.0, enc.1);
+                }
+                (None, Some(ps)) => {
+                    let still = w.ents[idx].as_ref().is_some_and(|e| e.serial == ps && !e.dontsend);
+                    head(&mut out, if still { UpdateKind::LeavePvs } else { UpdateKind::Delete });
+                }
+                (None, None) => {}
+            }
+            if let Some(e) = cur {
+                has.push((idx, e.serial));
+            }
+        }
+        if had.is_some() {
+            out.write_bit(false);
+        }
+        (has, updated, Bits::from_writer(&out))
+    }
+
+    #[test]
+    fn frames_match_the_plain_way() {
+        let mut w = World::new(reg());
+        let classes = ["CGMOD_Player", "CPhysicsProp"].map(|c| w.class_index(c).unwrap());
+        for i in 1..150 {
+            w.spawn_at(i, classes[(i > 8) as usize], None);
+        }
+        let mut seed = 7u32;
+        let mut random = move |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize % n
+        };
+        let mut frames: Vec<(FrameRecord, Vec<(usize, u32)>)> = Vec::new();
+        for step in 0..400usize {
+            w.tick += 1;
+            for _ in 0..random(6) {
+                let i = 1 + random(170);
+                match random(6) {
+                    0 if w.ents[i].is_some() => w.remove(i),
+                    1 => { w.spawn_at(i, classes[(i > 8) as usize], None); }
+                    2 if w.ents[i].is_some() => w.set_dontsend(i, step % 2 == 0),
+                    _ if w.ents[i].is_some() => { w.set(i, "m_vecOrigin", Value::Vector([step as f32, 0.0, 0.0])); }
+                    _ => {}
+                }
+            }
+            let (hidden, viewer) = (2 + random(5), 1 + random(8));
+            let sees = |i: usize| i % hidden != 0 || i == viewer;
+            let recreate_from = if random(20) == 0 { 9 } else { usize::MAX };
+            // The base is one of the last frames, or none for a full update.
+            let base = (random(10) != 0 && !frames.is_empty()).then(|| &frames[frames.len() - 1 - random(frames.len().min(4))]);
+            let since = base.map_or(0, |b| b.0.tick);
+            let cache = if random(3) == 0 { FrameCache::default() } else { w.build_cache(&[since]) };
+            let mut set = EntSet::new(w.net_limit());
+            (0..w.net_limit()).filter(|&i| sees(i) && w.ents[i].as_ref().is_some_and(|e| !e.dontsend)).for_each(|i| set.insert(i));
+            let (msg, record) = w.packet_entities_in(base.map(|b| &b.0), &cache, viewer, set, recreate_from);
+            let (has, count, plain) = entity_by_entity(&w, since, base.map(|b| b.1.as_slice()), viewer, sees, recreate_from);
+            let Msg::PacketEntities { updated, data, .. } = msg else { panic!() };
+            assert_eq!((updated, data.bits), (count, plain.bits), "step {step}");
+            assert!(data.data == plain.data, "step {step}");
+            assert_eq!(record.sent.iter().map(|i| (i, record.serial(i).unwrap())).collect::<Vec<_>>(), has, "step {step}");
+            frames.push((record, has));
         }
     }
 

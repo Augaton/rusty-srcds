@@ -35,5 +35,6 @@ Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the s
 - [Networking](networking.md): 100 clients, bandwidth, joining
 - [Lua API timings](lua.md): 28 common calls, stock against Lemni
 - [Memory and boot](memory_boot.md)
+- [Linux](linux.md): version 1.3.2 against both branches of the stock server, with 42 stress tests
 
 The Lua test scripts are in [scripts](scripts). Numbers move a few percent from run to run on any server; where it matters, every run is listed.

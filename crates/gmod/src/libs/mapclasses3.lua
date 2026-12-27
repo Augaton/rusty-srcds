@@ -54,9 +54,9 @@ PDYN.init = function(e, s, kv)
 	if kb(kv, "startdisabled", false) then addfx(e, EF_NODRAW) end
 	if hasf(s, 256) then addsf(e, FSOLID_NOT_SOLID) end
 	if e:GetSolid() ~= 0 and CLASSES[e] ~= "prop_dynamic_ornament" and not kb(kv, "disablebonefollowers", false) then
-		local info = util.GetModelInfo(e:GetModel() or "")
+		local kv = I.phy_keyvalues(e:GetModel())
 		local n = 0
-		if info and info.KeyValues then for _ in string.gmatch(info.KeyValues, "solid%s*{") do n = n + 1 end end
+		if kv then for _ in string.gmatch(kv, "solid%s*{") do n = n + 1 end end
 		if n > 1 then addsf(e, bor(FSOLID_NOT_SOLID, 3)) end
 	end
 	if CLASSES[e] == "prop_dynamic_ornament" then addsf(e, FSOLID_NOT_SOLID) addfx(e, EF_NODRAW) end

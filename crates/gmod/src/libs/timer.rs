@@ -91,7 +91,7 @@ extern "C" fn ffi_create(id: *const u8, len: usize, delay: f64, reps: f64) -> f6
         *o
     };
     let delay = delay.max(0.0);
-    let old = s.timers.lock().insert(Timer { id: Some(name.to_string()), delay, reps: reps.max(0.0) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
+    let old = s.timers.lock().insert(Timer { id: Some(name.into()), delay, reps: reps.max(0.0) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
     drop(old);
     order as f64
 }
@@ -189,7 +189,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let key = lua.create_registry_value(func)?;
             ids_set(lua, &id, Some(order));
             let old = c.timers.lock().insert(Timer {
-                id: Some(id),
+                id: Some(id.into()),
                 delay: delay.max(0.0),
                 reps: reps.unwrap_or(1.0).max(0.0) as u32,
                 done: 0,
@@ -400,7 +400,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             for (i, tm) in timers.iter().enumerate() {
                 let e = lua.create_table()?;
                 if let Some(id) = &tm.id {
-                    e.set("id", id.as_str())?;
+                    e.set("id", &**id)?;
                 }
                 e.set("left", tm.paused_left.unwrap_or(tm.next - now))?;
                 e.set("reps", if tm.reps == 0 { -1 } else { tm.reps as i64 - tm.done as i64 })?;
@@ -419,7 +419,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     lua.set_named_registry_value("lemni_timer_ids", &ids)?;
     for tm in rt.timers.lock().iter() {
         if let Some(id) = &tm.id {
-            ids.raw_set(id.as_str(), tm.order as f64)?;
+            ids.raw_set(&**id, tm.order as f64)?;
         }
     }
     let raw_create: Function = t.get("Create")?;
@@ -472,61 +472,180 @@ pub fn run_due_lua(lua: &Lua, now: f64) {
     }
 }
 
-fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)>) {
-    let mut fns = None;
-    for (order, id) in due {
-        let f: Function = {
-            let mut timers = c.timers.lock();
-            let Some(t) = timers.get_order_mut(order) else { continue };
-            if t.paused_left.is_some() || t.next > now {
-                timers.schedule(order);
-                continue;
-            }
-            let Some(f) = timer_fn(lua, &t.func, order, &mut fns) else {
-                if let Some(old) = timers.remove_order(order) {
-                    if let Some(id) = &old.id {
-                        ids_clear_if(lua, id, order);
-                    }
-                    drop_fn(lua, old.func, order, &mut fns);
+/// Why `run_fast` stopped before the end of a batch. The flag says whether the timer had its last run.
+enum Stop {
+    /// The function of this timer is not in the shared table.
+    Slow(bool),
+    /// The function raised the error that waits in the registry, next to the function itself.
+    Failed(bool),
+}
+
+const ERR: &std::ffi::CStr = c"lemni_timer_error";
+const ERR_FN: &std::ffi::CStr = c"lemni_timer_error_fn";
+
+unsafe extern "C-unwind" fn traceback(l: *mut mlua::ffi::lua_State) -> std::os::raw::c_int {
+    use mlua::ffi;
+    // An error that comes from Rust travels as an object with its own trace.
+    if ffi::lua_type(l, 1) != ffi::LUA_TUSERDATA {
+        let s = ffi::luaL_tolstring(l, 1, std::ptr::null_mut());
+        ffi::luaL_traceback(l, l, s, 1);
+    }
+    1
+}
+
+/// Runs due timers through the C API and gives how many it handled. A call through `Function` moves the function
+/// to a second stack and back under several locks, which costs more than most timers do.
+fn run_fast(lua: &Lua, c: &crate::Ctx, now: f64, due: &[(u64, Option<Arc<str>>)]) -> mlua::Result<(usize, Option<Stop>)> {
+    use mlua::ffi;
+    let mut done = 0;
+    let mut stop = None;
+    let run = |l: *mut ffi::lua_State| unsafe {
+        let base = ffi::lua_gettop(l);
+        let (handler, fns) = (base + 1, base + 2);
+        ffi::lua_pushcfunction(l, traceback);
+        ffi::lua_getfield_(l, ffi::LUA_REGISTRYINDEX, c"lemni_tfns".as_ptr());
+        for (order, _) in due {
+            done += 1;
+            let last = match c.timers.lock().begin(*order, now) {
+                None => continue,
+                Some((Some(_), last)) => {
+                    stop = Some(Stop::Slow(last));
+                    break;
                 }
-                continue;
+                Some((None, last)) => last,
             };
-            t.done += 1;
-            let finished = t.reps != 0 && t.done >= t.reps;
-            if finished {
-                t.next = f64::INFINITY;
-            } else {
-                t.next = if t.delay > 0.0 { t.next + t.delay } else { now };
-                if t.next < now - 1.0 {
-                    t.next = now + t.delay;
-                }
-                timers.schedule(order);
+            ffi::lua_pushnumber(l, *order as f64);
+            ffi::lua_rawget(l, fns);
+            if ffi::lua_type(l, -1) != ffi::LUA_TFUNCTION {
+                ffi::lua_settop(l, fns);
+                forget(lua, c, *order);
+                continue;
             }
-            f
-        };
-        let res = f.call::<MultiValue>(());
-        {
-            let mut timers = c.timers.lock();
-            let gone = timers.get_order_mut(order).is_some_and(|t| t.reps != 0 && t.done >= t.reps && t.next == f64::INFINITY);
-            if gone {
-                if let Some(old) = timers.remove_order(order) {
-                    if let Some(id) = &old.id {
-                        ids_clear_if(lua, id, order);
-                    }
-                    drop_fn(lua, old.func, order, &mut fns);
-                }
+            ffi::lua_pushvalue(l, -1);
+            if ffi::lua_pcall(l, 0, 0, handler) != ffi::LUA_OK {
+                ffi::lua_setfield(l, ffi::LUA_REGISTRYINDEX, ERR.as_ptr());
+                ffi::lua_setfield(l, ffi::LUA_REGISTRYINDEX, ERR_FN.as_ptr());
+                stop = Some(Stop::Failed(last));
+                break;
+            }
+            ffi::lua_settop(l, fns);
+            if last {
+                finish(lua, c, *order);
             }
         }
-        if let Err(e) = res {
+        ffi::lua_settop(l, base);
+    };
+    unsafe { lua.exec_raw::<()>((), run)? };
+    Ok((done, stop))
+}
+
+fn forget(lua: &Lua, c: &crate::Ctx, order: u64) {
+    if let Some(old) = c.timers.lock().remove_order(order) {
+        if let Some(id) = &old.id {
+            ids_clear_if(lua, id, order);
+        }
+        drop_fn(lua, old.func, order, &mut None);
+    }
+}
+
+/// Removes a timer after its last run, unless that run started it again.
+fn finish(lua: &Lua, c: &crate::Ctx, order: u64) {
+    let gone = c.timers.lock().get_order_mut(order).is_some_and(|t| t.reps != 0 && t.done >= t.reps && t.next == f64::INFINITY);
+    if gone {
+        forget(lua, c, order);
+    }
+}
+
+fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<Arc<str>>)>) {
+    let mut next = 0;
+    while next < due.len() {
+        let (done, stop) = match run_fast(lua, c, now, &due[next..]) {
+            Ok(r) => r,
+            Err(e) => return c.print_error(&format!("\ntimers: {e}\n")),
+        };
+        next += done;
+        let Some(stop) = stop else { return };
+        let (order, id) = &due[next - 1];
+        let (last, f, res) = match stop {
+            Stop::Slow(last) => {
+                let f = c.timers.lock().get_order_mut(*order).and_then(|t| timer_fn(lua, &t.func, *order, &mut None));
+                let Some(f) = f else {
+                    forget(lua, c, *order);
+                    continue;
+                };
+                let res = f.call::<MultiValue>(());
+                (last, Some(f), res.err())
+            }
+            Stop::Failed(last) => {
+                let e = match lua.named_registry_value::<Value>(ERR.to_str().unwrap()) {
+                    Ok(Value::Error(e)) => *e,
+                    Ok(v) => mlua::Error::RuntimeError(v.to_string().unwrap_or_default()),
+                    Err(e) => e,
+                };
+                let f = lua.named_registry_value::<Function>(ERR_FN.to_str().unwrap()).ok();
+                let _ = lua.unset_named_registry_value(ERR.to_str().unwrap());
+                let _ = lua.unset_named_registry_value(ERR_FN.to_str().unwrap());
+                (last, f, Some(e))
+            }
+        };
+        if last {
+            finish(lua, c, *order);
+        }
+        if let Some(e) = res {
             let msg = crate::format_error(&e);
             let tag = crate::error_tag(&msg);
-            let info = f.info();
-            let at = format!("[{} (line {})]", info.source.clone().unwrap_or_default(), info.line_defined.unwrap_or(0));
-            match &id {
+            let info = f.map(|f| f.info());
+            let at = format!("[{} (line {})]", info.as_ref().and_then(|i| i.source.clone()).unwrap_or_default(), info.and_then(|i| i.line_defined).unwrap_or(0));
+            match id {
                 Some(id) => c.print_error(&format!("\n{tag} {msg}\nTimer Failed! [{id}]{at}\n")),
                 None => c.print_error(&format!("\n{tag} {msg}\nTimer Failed! [Simple]{at}\n")),
             }
             c.shared.lock().errors += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn due_timers_match_a_full_scan() {
+        let mut s = TimerStore::default();
+        let mut seed = 7u64;
+        let mut rand = move |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut order = 0;
+        let mut runs = 0;
+        for tick in 0..1500 {
+            let now = tick as f64 * 0.015;
+            // Now and then a crowd that is due at the same moment, so that both ways to empty the queue are used.
+            for _ in 0..if tick % 300 == 100 { 3000 } else { rand(6) } {
+                order += 1;
+                let delay = rand(20) as f64 * 0.01;
+                let id = (rand(3) > 0).then(|| format!("t{}", rand(4000)).into());
+                s.insert(Timer { id, delay, reps: rand(4) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
+            }
+            if let Some(t) = s.get_order_mut(rand(order + 1)) {
+                t.paused_left = if t.paused_left.is_some() { None } else { Some(0.1) };
+                let o = t.order;
+                s.schedule(o);
+            }
+            s.remove_order(rand(order + 1));
+            for simple in [true, false] {
+                let want: Vec<u64> = s.iter().filter(|t| t.paused_left.is_none() && t.next <= now && t.id.is_none() == simple).map(|t| t.order).collect();
+                let got: Vec<u64> = s.take_due(now, None, simple).iter().map(|d| d.0).collect();
+                assert_eq!(got, want, "tick {tick}");
+                for o in got {
+                    runs += 1;
+                    if s.begin(o, now).expect("a due timer runs").1 {
+                        s.remove_order(o);
+                    }
+                }
+            }
+        }
+        assert!(runs > 10000);
     }
 }

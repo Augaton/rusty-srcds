@@ -101,7 +101,21 @@ pub fn generic_defaults(game: &Game, class: usize) -> Vec<Value> {
         .collect()
 }
 
-pub fn class_template(game: &Game, class: usize) -> Vec<Value> {
+/// The first values of a new entity of a class. Reading them back from the network baseline is slow, so they are
+/// kept until a baseline changes.
+pub fn class_template(game: &mut Game, class: usize) -> std::sync::Arc<Vec<Value>> {
+    let stamp = game.baseline_stamp();
+    if let Some((s, v)) = game.templates.get(&class) {
+        if *s == stamp {
+            return v.clone();
+        }
+    }
+    let v = std::sync::Arc::new(build_template(game, class));
+    game.templates.insert(class, (stamp, v.clone()));
+    v
+}
+
+fn build_template(game: &Game, class: usize) -> Vec<Value> {
     let mut v = generic_defaults(game, class);
     let def = &game.world.reg.classes[class];
     if let Some(t) = game.tables.tables.get(TABLE_INSTANCEBASELINE) {
@@ -355,8 +369,8 @@ pub fn spawn_with_template(game: &mut Game, class_name: &str, min_index: usize) 
     let ci = game.world.class_index(class_name)?;
     let idx = game.world.spawn(ci, min_index)?;
     let tmpl = class_template(game, ci);
-    for (i, v) in tmpl.into_iter().enumerate() {
-        game.world.set_index(idx, i, v);
+    for (i, v) in tmpl.iter().enumerate() {
+        game.world.set_index(idx, i, v.clone());
     }
     game.ensure_baseline(idx);
     Some(idx)
@@ -554,8 +568,8 @@ pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_p
     if let Some(wc) = wcls {
         game.world.spawn_at(0, wc, None);
         let tmpl = class_template(game, wc);
-        for (i, v) in tmpl.into_iter().enumerate() {
-            game.world.set_index(0, i, v);
+        for (i, v) in tmpl.iter().enumerate() {
+            game.world.set_index(0, i, v.clone());
         }
         set(game, 0, "m_nModelIndex", Value::Int(1));
         if let Some(m) = models.first() {

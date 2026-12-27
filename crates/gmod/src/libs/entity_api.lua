@@ -1022,9 +1022,22 @@ function EntityMeta:SetAttachment(ent, att)
 	E.setvec(i, "angles", 0, 0, 0)
 end
 local FOLLOWERS = setmetatable({}, { __mode = "k" })
+-- The text part of the .phy file of a model. It never changes, and util.GetModelInfo reads the files again to
+-- build a table of every bone and sequence, which is too much for each prop that spawns.
+local PHY_KV = {}
+function I.phy_keyvalues(model)
+	if not model then return nil end
+	local kv = PHY_KV[model]
+	if kv == nil then
+		local info = util.GetModelInfo(model)
+		if not info then return nil end
+		kv = info.KeyValues or false
+		PHY_KV[model] = kv
+	end
+	return kv or nil
+end
 local function phy_solids(model)
-	local info = util.GetModelInfo(model or "")
-	local kv = info and info.KeyValues
+	local kv = I.phy_keyvalues(model)
 	local out = {}
 	if not kv then return out end
 	for block in string.gmatch(kv, "solid%s*{(.-)}") do
@@ -1534,8 +1547,7 @@ end
 function EntityMeta:RemoveAllDecals() local i = ix(self) if i then E.entmsg(i, string.char(1)) end end
 
 local function phy_breaks(model)
-	local info = util.GetModelInfo(model or "")
-	local kv = info and info.KeyValues
+	local kv = I.phy_keyvalues(model)
 	local out = {}
 	if not kv then return out end
 	for block in string.gmatch(kv, "break%s*{(.-)}") do
@@ -2248,9 +2260,8 @@ local GIBS_DONE = {}
 local function precache_gibs(model)
 	if not model or model == "" or GIBS_DONE[model] then return end
 	GIBS_DONE[model] = true
-	local info = util.GetModelInfo and util.GetModelInfo(model)
-	local kv = info and info.KeyValues
-	if type(kv) ~= "string" then return end
+	local kv = I.phy_keyvalues(model)
+	if not kv then return end
 	for block in string.gmatch(kv, "break%s*(%b{})") do
 		local g = string.match(block, '"model"%s*"([^"]+)"')
 		if g then
@@ -2271,9 +2282,8 @@ function EntityMeta:Spawn(...)
 		local pd = propdata(self:GetModel())
 		local hp = pd and tonumber(pd.health or "") or 0
 		if hp > 0 and (tonumber(pd.explosive_damage or "") or 0) <= 0 then
-			local info = util.GetModelInfo and util.GetModelInfo(self:GetModel())
-			local kv = info and info.KeyValues
-			if type(kv) ~= "string" or not string.find(kv, "break\"?%s*{") then hp = 0 end
+			local kv = I.phy_keyvalues(self:GetModel())
+			if not kv or not string.find(kv, "break\"?%s*{") then hp = 0 end
 		end
 		if i and self:Health() <= 0 and hp > 0 then
 			E.setint(i, "health", floor(hp))

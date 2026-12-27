@@ -20,6 +20,23 @@ pub(crate) const TOUCH_PROPERTIES: [&str; 8] = [
     "moveparent", "m_vecOrigin", "m_vecMins", "m_vecMaxs",
 ];
 
+/// What an entity brings to the touch test. Working it out reads eight properties, and most entities do not
+/// change between two ticks, so it is kept as long as `entity` (serial, version, dontsend) stays the same.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct KnownTouchRole {
+    entity: (u32, u32, bool),
+    role: TouchRole,
+}
+
+#[derive(Clone, Copy, Default)]
+enum TouchRole {
+    #[default]
+    Unknown,
+    Nothing,
+    /// May enter a trigger: origin and radius.
+    Toucher([f32; 3], f32),
+}
+
 fn geti(g: &Game, idx: usize, n: &str) -> i32 {
     match g.world.get(idx, n) {
         Some(Value::Int(v)) => *v,
@@ -335,8 +352,24 @@ impl Game {
         let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, bool)> = Vec::new();
         let mut touchers: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
         let mut cand: Vec<(usize, [f32; 3], f32)> = Vec::new();
+        let (roles_gen, mut roles) = std::mem::take(&mut self.touch_roles);
+        if roles_gen != self.touch_gen {
+            roles.clear();
+        }
+        roles.resize(hw.max(roles.len()), KnownTouchRole::default());
         for idx in 1..hw {
             let Some(e) = self.world.ents[idx].as_ref() else { continue };
+            let known = roles[idx];
+            if known.entity == (e.serial, e.version, e.dontsend) {
+                match known.role {
+                    TouchRole::Unknown => {}
+                    TouchRole::Nothing => continue,
+                    TouchRole::Toucher(origin, radius) => {
+                        cand.push((idx, origin, radius));
+                        continue;
+                    }
+                }
+            }
             let sl = &self.touch_slots[e.class];
             let gi = |k: usize| match e.values.get(sl[k]) {
                 Some(Value::Int(v)) => *v,
@@ -364,6 +397,7 @@ impl Game {
                 cand.push((idx, gv(5), 128.0));
                 continue;
             }
+            roles[idx] = KnownTouchRole { entity: (e.serial, e.version, e.dontsend), role: TouchRole::Nothing };
             let solid = gi(3);
             if solid == 0 {
                 continue;
@@ -371,6 +405,8 @@ impl Game {
             let sf = gi(2);
             let solid_touch = sf & FSOLID_TRIGGER == 0 && self.touch_solids.contains(&idx) && sf & FSOLID_NOT_SOLID == 0;
             if sf & FSOLID_TRIGGER != 0 || solid_touch {
+                // Its box depends on more than its own properties: read it again every time.
+                roles[idx].role = TouchRole::Unknown;
                 if let Some((mut mn, mut mx)) = self.touch_box(idx, np, true) {
                     if solid_touch {
                         for k in 0..3 {
@@ -397,8 +433,13 @@ impl Game {
             if mt == 7 || mt == 0 {
                 continue;
             }
-            cand.push((idx, gv(5), rad(gv(6), gv(7))));
+            let (origin, radius) = (gv(5), rad(gv(6), gv(7)));
+            if !solid_touch {
+                roles[idx].role = TouchRole::Toucher(origin, radius);
+            }
+            cand.push((idx, origin, radius));
         }
+        self.touch_roles = (self.touch_gen, roles);
         if !triggers.is_empty() {
             let mut ulo = [f32::MAX; 3];
             let mut uhi = [f32::MIN; 3];
@@ -981,4 +1022,52 @@ pub fn parse_kvlist(s: &str) -> bsp::Entity {
         kv.push((k.to_string(), v.to_string()));
     }
     bsp::Entity { kv }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_known_touch_role_follows_every_change() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        let place = |g: &mut Game, idx: usize, x: f32, flags: i32| {
+            g.world.set(idx, "m_vecOrigin", Value::Vector([x, 0.0, 0.0]));
+            g.world.set(idx, "m_vecMins", Value::Vector([-10.0; 3]));
+            g.world.set(idx, "m_vecMaxs", Value::Vector([10.0; 3]));
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+            g.world.set(idx, "movetype", Value::Int(6));
+            g.world.set(idx, "m_usSolidFlags", Value::Int(flags));
+        };
+        for idx in 2..30 {
+            g.world.spawn_at(idx, class, None);
+            place(&mut g, idx, idx as f32 * 25.0, if idx % 7 == 0 { FSOLID_TRIGGER } else { 0 });
+        }
+        let mut touched = 0;
+        for step in 0..300usize {
+            let idx = 2 + step * 11 % 28;
+            match step % 6 {
+                0 | 1 => { g.world.set(idx, "m_vecOrigin", Value::Vector([(step * 37 % 700) as f32, 0.0, 0.0])); }
+                2 => { g.world.set(idx, "m_usSolidFlags", Value::Int([0, FSOLID_TRIGGER, FSOLID_NOT_SOLID][step / 6 % 3])); }
+                3 => { g.world.set_dontsend(idx, step % 4 == 1); }
+                4 => {
+                    g.world.remove(idx);
+                    g.world.spawn_at(idx, class, None);
+                    place(&mut g, idx, (step * 53 % 700) as f32, 0);
+                }
+                _ => { g.world.set(idx, "m_nSolidType", Value::Int((step / 6 % 2 * 2) as i32)); }
+            }
+            g.compute_touch_events();
+            let kept = g.touching.clone();
+            touched += kept.len();
+            // The same question with nothing remembered must give the same answer.
+            g.touch_memo = None;
+            g.touch_roles = Default::default();
+            g.compute_touch_events();
+            assert_eq!(kept, g.touching, "step {step}");
+        }
+        assert!(touched > 100, "the scene must have contacts: {touched}");
+    }
 }

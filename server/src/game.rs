@@ -132,9 +132,12 @@ pub struct Game {
     pub stream_distance: f32,
     pub anti_esp: bool,
     pub esp_cache: crate::esp::EspCache,
-    pub solid_cache: Option<(u32, Arc<Vec<movement::Solid>>)>,
-    pub solid_ent_cache: std::sync::Mutex<Vec<Option<(u32, u32, u64, Option<movement::Solid>)>>>,
+    pub solid_cache: Option<(u32, Arc<movement::Solids>)>,
+    pub solid_ent_cache: std::sync::Mutex<Vec<Option<crate::trace::SolidEntry>>>,
     pub touch_box_cache: Vec<Option<(u32, u32, Option<([f32; 3], [f32; 3])>)>>,
+    pub(crate) touch_roles: (u64, Vec<crate::mapsim::KnownTouchRole>),
+    /// The first values of an entity of each class, with the state of the baselines they were read from.
+    pub(crate) templates: HashMap<usize, (u64, Arc<Vec<Value>>)>,
     pub(crate) touch_slots: Vec<[usize; crate::mapsim::TOUCH_PROPERTIES.len()]>,
     pub(crate) physics_fields: Vec<crate::phys::PhysicsFields>,
     pub lua_plain: Option<stringtable::StringTable>,
@@ -223,6 +226,8 @@ impl Game {
             lua_plain: None,
             physics_fields,
             touch_box_cache: Vec::new(),
+            touch_roles: Default::default(),
+            templates: Default::default(),
             touch_slots,
             solid_ent_cache: Default::default(),
             map_entities: std::collections::HashSet::new(),
@@ -432,9 +437,13 @@ impl Game {
         self.stamp
     }
 
+    pub fn baseline_stamp(&self) -> u64 {
+        self.tables.tables.get(TABLE_INSTANCEBASELINE).map_or(0, |t| t.last_changed ^ ((t.len() as u64) << 48))
+    }
+
     pub fn sync_baselines(&mut self) {
+        let stamp = self.baseline_stamp();
         let Some(t) = self.tables.tables.get(TABLE_INSTANCEBASELINE) else { return };
-        let stamp = t.last_changed ^ ((t.len() as u64) << 48);
         if stamp == self.world.baseline_stamp {
             return;
         }
@@ -1962,6 +1971,9 @@ impl Game {
         if let Some(e) = self.touch_box_cache.get_mut(idx) {
             *e = None;
         }
+        if let Some(e) = self.touch_roles.1.get_mut(idx) {
+            *e = Default::default();
+        }
         if let Some(e) = self.cluster_cache.entries.get_mut(idx) {
             *e = None;
         }
@@ -2474,6 +2486,9 @@ impl Game {
         }
         if !ok && self.world.ents.get(idx).map(|e| e.is_some()).unwrap_or(false) {
             self.ent_pos.entry(idx).or_insert([[0.0; 3]; 2])[1] = a;
+            if let Some(Some(e)) = self.solid_ent_cache.get_mut().unwrap().get_mut(idx) {
+                e.recheck = true;
+            }
             self.world.spatial_gen += 1;
             return true;
         }

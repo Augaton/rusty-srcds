@@ -32,8 +32,10 @@ extern "C-unwind" {
     fn lua_pushlstring(l: *mut c_void, s: *const c_char, len: usize);
     fn lua_concat(l: *mut c_void, n: c_int);
     fn lua_error(l: *mut c_void) -> c_int;
+    fn lua_setfield(l: *mut c_void, idx: c_int, k: *const c_char);
 }
 
+const LUA_REGISTRYINDEX: c_int = -10000;
 const LUA_MASKCOUNT: c_int = 8;
 const HOOK_COUNT: c_int = 1000;
 const GRACE_MS: u64 = 1000;
@@ -63,7 +65,12 @@ pub struct Culprit {
     pub first: i32,
     pub last: i32,
     pub at: String,
+    /// False for code without a file (RunString, CompileString). Many snippets share such a name, so it is
+    /// never written down: the function itself waits in the registry under `LOOP_FN`.
+    pub file: bool,
 }
+
+pub const LOOP_FN: &str = "lemni_loop_fn";
 
 impl Culprit {
     fn line(&self) -> String {
@@ -173,11 +180,16 @@ unsafe extern "C-unwind" fn on_hook(l: *mut c_void, _ar: *mut LuaDebug) {
     }
     FIRST_FIRE.store(now, Ordering::SeqCst);
     let secs = now.saturating_sub(TRIP_MS.load(Ordering::SeqCst)) / 1000;
-    if let Some(c) = culprit(l) {
-        if quarantine_enabled() {
+    if let Some((level, c)) = culprit_of(&frames(l, 64)).filter(|_| quarantine_enabled()) {
+        if c.file {
             record(&c);
-            PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(c);
+        } else {
+            let mut ar: LuaDebug = std::mem::zeroed();
+            if lua_getstack(l, level as c_int, &mut ar) != 0 && lua_getinfo(l, c"f".as_ptr(), &mut ar) != 0 {
+                lua_setfield(l, LUA_REGISTRYINDEX, c"lemni_loop_fn".as_ptr());
+            }
         }
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(c);
     }
     {
         let msg = format!("infinite loop: this Lua code ran for {secs} seconds without returning, Rusty SRCDS stopped it so the server does not freeze");
@@ -237,7 +249,8 @@ fn dispatcher(f: &Frame) -> bool {
     s.ends_with("/hook.lua") || s.ends_with("\\hook.lua") || s == "@hook.lua"
 }
 
-fn culprit_of(fs: &[Frame]) -> Option<Culprit> {
+/// The outermost Lua function that a dispatcher or the engine called, with its stack level.
+fn culprit_of(fs: &[Frame]) -> Option<(usize, Culprit)> {
     let lua_idx: Vec<usize> = (0..fs.len()).filter(|&i| fs[i].what.as_slice() != b"C").collect();
     let at = lua_idx.iter().map(|&i| &fs[i]).find(|f| f.line > 0).map(|f| format!("{}:{}", String::from_utf8_lossy(&f.short), f.line)).unwrap_or_default();
     for (k, &i) in lua_idx.iter().enumerate() {
@@ -249,17 +262,11 @@ fn culprit_of(fs: &[Frame]) -> Option<Culprit> {
         if outer.is_none_or(dispatcher) {
             let src = String::from_utf8_lossy(&f.source);
             let src = src.strip_prefix('@').unwrap_or(&src).to_string();
-            if !src.to_ascii_lowercase().ends_with(".lua") {
-                return None;
-            }
-            return Some(Culprit { source: src, first: f.first, last: f.last, at });
+            let file = src.to_ascii_lowercase().ends_with(".lua");
+            return Some((i, Culprit { source: src, first: f.first, last: f.last, at, file }));
         }
     }
     None
-}
-
-unsafe fn culprit(l: *mut c_void) -> Option<Culprit> {
-    culprit_of(&frames(l, 64))
 }
 
 fn record(c: &Culprit) {
@@ -325,8 +332,8 @@ pub fn crash_report(out: &mut dyn FnMut(&[u8])) {
             out(format!(":{}", f.line).as_bytes());
         }
     }
-    if let Some(c) = culprit_of(&fs) {
-        if quarantine_enabled() {
+    if let Some((_, c)) = culprit_of(&fs) {
+        if quarantine_enabled() && c.file {
             record(&c);
             out(format!("\n[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in lemni.ini, list in data/lemni_quarantine.txt)", c.source, c.first).as_bytes());
         }
@@ -346,6 +353,27 @@ pub fn install_panic_hook() {
     }));
     #[cfg(windows)]
     win::install();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(what: &str, source: &str, first: i32) -> Frame {
+        Frame { what: what.into(), source: source.into(), short: source.into(), line: first, first, last: first + 2 }
+    }
+
+    #[test]
+    fn the_culprit_is_the_function_the_hook_library_called() {
+        let hook = || frame("Lua", "@lua/includes/modules/hook.lua", 80);
+        let fs = [frame("C", "=[C]", -1), frame("Lua", "@lua/a.lua", 40), frame("Lua", "@lua/a.lua", 7), hook()];
+        let (level, c) = culprit_of(&fs).unwrap();
+        assert_eq!((level, c.first, c.file, c.at.as_str()), (2, 7, true, "@lua/a.lua:40"));
+        // Code from RunString: found by its level, never by a name that other snippets share.
+        let (level, c) = culprit_of(&[frame("Lua", "RunString", 1), hook()]).unwrap();
+        assert_eq!((level, c.file), (0, false));
+        assert!(culprit_of(&[frame("main", "RunString", 0), hook()]).is_none());
+    }
 }
 
 #[cfg(windows)]

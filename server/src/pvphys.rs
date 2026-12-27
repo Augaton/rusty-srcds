@@ -106,7 +106,10 @@ impl Game {
     pub fn players_vphys_pre(&mut self, frametime: f32) {
         let Some(ph) = self.phys.as_mut() else { return };
         let always_update = crate::game::nocache_k("pignore");
-        for (&idx, &(body, _)) in &ph.bodies {
+        let key = Some((ph.world.bodies_gen(), self.world.trace_gen, ph.bodies.len()));
+        let unchanged = !always_update && ph.ignore_key == key;
+        ph.ignore_key = key;
+        for (&idx, &(body, _)) in ph.bodies.iter().filter(|_| !unchanged) {
             let Some(entity) = self.world.ents.get(idx).and_then(Option::as_ref) else { continue };
             let [solid, flags, collision_group] = self.physics_fields[entity.class].collision(entity);
             let ignore = ignores_players(collision_group) || solid == 0 || flags & 4 != 0 || ph.held.contains(&idx);
@@ -120,7 +123,7 @@ impl Game {
         }
         let np = self.players.len();
         let cm = self.collision.clone();
-        let mut solids: Option<std::sync::Arc<Vec<movement::Solid>>> = None;
+        let mut solids: Option<std::sync::Arc<movement::Solids>> = None;
         for slot in 0..np {
             let idx = slot + 1;
             let serial = self.world.ents.get(idx).and_then(|e| e.as_ref()).map(|e| e.serial).unwrap_or(0);
