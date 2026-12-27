@@ -248,11 +248,14 @@ impl Server {
     }
 
     pub fn restart_level(&mut self, map: &str) {
-        let path = self.cfg.game_dir.join("maps").join(format!("{map}.bsp"));
-        if !path.exists() && self.vfs.read(&format!("maps/{map}.bsp"), vfs::PathId::Game).is_none() {
-            tracing::warn!("map {map} not found");
-            return;
-        }
+        // Read the map before tearing the running one down: with a damaged file the server stays where it is.
+        let bsp = match self.open_map(map) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("cannot change to map {map}: {e}");
+                return;
+            }
+        };
         let t = Instant::now();
         if let Some(rt) = &self.lua {
             rt.hook_call("ShutDown", ());
@@ -268,11 +271,16 @@ impl Server {
                     g.world.remove(i);
                 }
             }
-            g.classnames.clear();
+            g.drop_stale_entity_state();
             g.transmit_override.clear();
             g.prevent_transmit.clear();
             g.player_resource = None;
             g.outbox.clear();
+            g.pending_created.clear();
+            g.pending_sound_stops.clear();
+            // Vehicles hold handles into the physics world that is about to be replaced.
+            g.vehicles = Default::default();
+            crate::nbloco::reset();
             for p in g.players.iter_mut() {
                 if p.as_ref().is_some_and(|p| p.data.bot && p.data.address == "BOT") {
                     *p = None;
@@ -284,11 +292,19 @@ impl Server {
                 p.deaths = 0;
                 p.buttons = 0;
                 p.last_cmd = 0;
+                // Indices of the old map: left here, the next spawn would delete whatever entity took them.
+                p.viewmodels = [0; 3];
+                p.weapons.clear();
+                p.active = None;
+                p.hands = None;
+                p.pending_select = None;
+                p.ragdoll = None;
+                p.vphys = Default::default();
             }
         }
         self.table_cache.lock().clear();
         self.load_fixture_tables();
-        self.change_level(map);
+        self.enter_level(map, Ok(bsp));
         self.boot_lua();
         self.guard_ini(|s| s.exec_file("server.cfg"));
         for slot in 0..self.clients.len() {
@@ -296,7 +312,8 @@ impl Server {
         }
         let net = self.net.clone();
         for c in self.clients.iter_mut().flatten() {
-            c.signon = 2;
+            // As for a new connection: the answer to the request below starts the handshake whatever else is queued.
+            c.signon = 0;
             c.snapshot_tick = None;
             c.signon_rec = None;
             c.frames.clear();
@@ -304,6 +321,9 @@ impl Server {
             c.table_acked = 0;
             c.sent_stamps.clear();
             c.last_full = 0;
+            c.unreliable.clear();
+            c.snd_q.clear();
+            c.te_q.clear();
             c.queue_reliable(&[proto::msg::Msg::SignonState { state: 2, spawn_count: -1 }]);
             c.transmit(&net, None);
         }

@@ -521,6 +521,11 @@ struct All {
 
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 
+/// Forgets every bot: their state is keyed by entity index, which the next map reuses.
+pub fn reset() {
+    *ALL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn geti(g: &Game, idx: usize, n: &str) -> i32 {
     match g.world.get(idx, n) {
         Some(Value::Int(x)) => *x,
@@ -1421,7 +1426,7 @@ fn has_potential_gap(a: &All, g: &Game, me: u32, b: &Bot, from: V, desired_to: V
     let to = from + (desired_to - from) * frac;
     let mut fwd = to - from;
     let length = norm(&mut fwd);
-    let step = b.loco.hull_width() / 2.0;
+    let step = (b.loco.hull_width() / 2.0).max(1.0);
     let mut pos = from;
     let delta = fwd * step;
     let mut t = 0.0;
@@ -1819,7 +1824,7 @@ fn climbing(a: &All, c: &mut Ctx, b: &mut Bot, p: &mut PathF, forward: V, nav: &
         }
     }
     let mut ledge_h = min_ledge_h;
-    let inc = 0.5 * b.loco.step;
+    let inc = (0.5 * b.loco.step).max(1.0);
     let mut found_wall = false;
     let mut found_ledge = false;
     let mut top_look = ledge_look;

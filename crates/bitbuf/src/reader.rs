@@ -65,7 +65,7 @@ impl<'a> BitReader<'a> {
 
     #[inline]
     fn check(&self, n: usize) -> Result<()> {
-        if self.bit + n > self.end {
+        if n > self.end - self.bit {
             Err(BitError::Overflow { pos: self.bit, want: n, len: self.end })
         } else {
             Ok(())
@@ -164,6 +164,7 @@ impl<'a> BitReader<'a> {
     }
 
     pub fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>> {
+        self.check(n.saturating_mul(8))?;
         let mut v = vec![0u8; n];
         self.read_bytes_into(&mut v)?;
         Ok(v)

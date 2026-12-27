@@ -104,25 +104,32 @@ fn perform(agent: &ureq::Agent, job: Job) -> Outcome {
     for (k, v) in &job.headers {
         b = b.header(k.as_str(), v.as_str());
     }
-    let timeout = if job.timeout > 0.0 { Some(Duration::from_secs_f64(job.timeout)) } else { None };
+    let timeout = (job.timeout > 0.0).then(|| Duration::from_secs_f64(job.timeout.min(3600.0)));
     let result = if has_body {
         let req = match b.body(job.body.unwrap_or_default()) {
             Ok(r) => r,
             Err(_) => return Outcome::Err("invalid request".into()),
         };
-        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).build().run()
+        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).timeout_recv_body(timeout).build().run()
     } else {
         let req = match b.body(()) {
             Ok(r) => r,
             Err(_) => return Outcome::Err("invalid request".into()),
         };
-        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).build().run()
+        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).timeout_recv_body(timeout).build().run()
     };
     match result {
         Ok(mut resp) => {
             let code = resp.status().as_u16();
             let headers: Vec<(String, String)> = resp.headers().iter().map(|(k, v)| (title_case(k.as_str()), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect();
-            let body = if job.method.eq_ignore_ascii_case("HEAD") { Vec::new() } else { resp.body_mut().with_config().limit(BODY_LIMIT).read_to_vec().unwrap_or_default() };
+            let body = if job.method.eq_ignore_ascii_case("HEAD") {
+                Vec::new()
+            } else {
+                match resp.body_mut().with_config().limit(BODY_LIMIT).read_to_vec() {
+                    Ok(b) => b,
+                    Err(_) => return Outcome::Err("unsuccessful".into()),
+                }
+            };
             Outcome::Ok { code, body, headers }
         }
         Err(ureq::Error::Timeout(_)) => Outcome::Err("unsuccessful".into()),

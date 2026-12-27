@@ -198,7 +198,7 @@ impl Vpk {
 
     pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, VfsError> {
         let Some(e) = self.entries.get(&normalize(path)) else { return Ok(None) };
-        let mut out = Vec::with_capacity(e.size() as usize);
+        let mut out = Vec::with_capacity(e.size().min(1 << 26) as usize);
         out.extend_from_slice(&e.preload);
         if e.length > 0 {
             if e.archive == DIR_ARCHIVE {

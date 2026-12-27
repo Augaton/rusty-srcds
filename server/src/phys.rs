@@ -401,6 +401,7 @@ impl Game {
             if let Some((b, _)) = p.bodies.remove(&idx) {
                 p.world.remove_body(b);
             }
+            p.held.remove(&idx);
             p.player_collision.remove(&idx);
             p.ns_applied.remove(&idx);
             p.user_off.remove(&idx);

@@ -383,7 +383,7 @@ impl Registry {
                     out.push(Executed::CheatCmd(cmd.name.clone()));
                     continue;
                 }
-                let raw = stmt.trim_start()[name.len().min(stmt.trim_start().len())..].trim().to_string();
+                let raw = args_after_command(&stmt).to_string();
                 let c = CommandContext { caller: ctx.caller, raw_args: raw };
                 (cmd.func)(&c, &args[1..]);
                 out.push(Executed::Cmd);
@@ -396,8 +396,7 @@ impl Registry {
                     let value = if args.len() == 2 {
                         args[1].clone()
                     } else {
-                        let t = stmt.trim_start();
-                        t[name.len().min(t.len())..].trim().to_string()
+                        args_after_command(&stmt).to_string()
                     };
                     self.set(name, &value);
                     out.push(Executed::Var(v.name));
@@ -495,6 +494,22 @@ pub fn tokenize_engine(s: &str) -> (Vec<String>, TokenizeIssue) {
     (out, issue)
 }
 
+fn is_break_char(c: char) -> bool {
+    matches!(c, '{' | '}' | '(' | ')' | '\'' | ':')
+}
+
+/// Raw text after the first token of `s`, with that token delimited exactly as `tokenize` does.
+/// The token itself may be quoted, so its length says nothing about where it ends in `s`.
+pub fn args_after_command(s: &str) -> &str {
+    let s = s.trim_start();
+    let end = match s.chars().next() {
+        Some('"') => s[1..].find('"').map_or(s.len(), |i| i + 2),
+        Some(c) if is_break_char(c) => 1,
+        _ => s.find(|c: char| c.is_whitespace() || c == '"' || is_break_char(c)).unwrap_or(s.len()),
+    };
+    s[end..].trim()
+}
+
 pub fn tokenize(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut chars = s.chars().peekable();
@@ -522,13 +537,13 @@ pub fn tokenize(s: &str) -> Vec<String> {
             out.push(tok);
             continue;
         }
-        if matches!(c, '{' | '}' | '(' | ')' | '\'' | ':') {
+        if is_break_char(c) {
             chars.next();
             out.push(c.to_string());
             continue;
         }
         while let Some(&c) = chars.peek() {
-            if c.is_whitespace() || matches!(c, '"' | '{' | '}' | '(' | ')' | '\'' | ':') {
+            if c.is_whitespace() || c == '"' || is_break_char(c) {
                 break;
             }
             tok.push(c);
@@ -566,6 +581,18 @@ mod tests {
         assert_eq!(tokenize(r#"say "hello world" x // comment"#), vec!["say", "hello world", "x"]);
         assert_eq!(tokenize("bind k:v"), vec!["bind", "k", ":", "v"]);
         assert_eq!(split_statements(r#"a "b;c"; d"#), vec![r#"a "b;c""#.to_string(), " d".to_string()]);
+    }
+
+    #[test]
+    fn args_after_command_follows_the_tokenizer() {
+        assert_eq!(args_after_command("say hello  world "), "hello  world");
+        assert_eq!(args_after_command(r#"  "kick" "some one""#), r#""some one""#);
+        assert_eq!(args_after_command(r#"say"hi""#), r#""hi""#);
+        assert_eq!(args_after_command("(x y"), "x y");
+        for unclosed in ["\"é", "\"", "é", "", "   ", "\"éé\"é"] {
+            let toks = tokenize(unclosed);
+            assert_eq!(tokenize(args_after_command(unclosed)), toks.get(1..).unwrap_or(&[]), "{unclosed:?}");
+        }
     }
 
     #[test]

@@ -472,8 +472,28 @@ fn decode_clc(t: u32, r: &mut BitReader) -> Result<Msg, MsgError> {
     })
 }
 
+/// Size of the payload and width of the field that announces it, for messages where the two can disagree.
+fn sized_payload(m: &Msg) -> Option<(usize, u32)> {
+    Some(match m {
+        Msg::UserMessage { data, .. } => (data.bits, USER_MESSAGE_LENGTH_BITS),
+        Msg::EntityMessage { data, .. } => (data.bits, ENTITY_MESSAGE_LENGTH_BITS),
+        Msg::GameEvent(data) => (data.bits, GAME_EVENT_LENGTH_BITS),
+        Msg::UpdateStringTable { data, .. } => (data.bits, UPDATE_STRINGTABLE_LENGTH_BITS),
+        Msg::GModServerToClient(data) | Msg::GModClientToServer(data) => (data.bits, GMOD_LENGTH_BITS),
+        _ => return None,
+    })
+}
+
 pub fn encode(m: &Msg, w: &mut BitWriter) {
     use id::*;
+    // With a length cut to fit its field, the receiver would read the rest of the payload as new messages and
+    // disconnect. Stock refuses these as well.
+    if let Some((bits, field)) = sized_payload(m) {
+        if bits >> field != 0 {
+            tracing::warn!("not sending a {} of {} bytes, the limit is {}", name(m), bits / 8, (1usize << field) / 8 - 1);
+            return;
+        }
+    }
     let ty = |w: &mut BitWriter, t: u32| w.write_ubits(t, NETMSG_TYPE_BITS);
     match m {
         Msg::Nop => ty(w, NOP),
@@ -504,12 +524,14 @@ pub fn encode(m: &Msg, w: &mut BitWriter) {
             w.write_cstr(s);
         }
         Msg::SetConVar(v) => {
-            ty(w, SET_CONVAR);
-            let n = v.len().min(255);
-            w.write_u8(n as u8);
-            for (k, val) in v.iter().take(n) {
-                w.write_cstr(k);
-                w.write_cstr(val);
+            // The count is one byte: a longer list goes out as several messages.
+            for part in v.chunks(255).chain(v.is_empty().then_some(&v[..])) {
+                ty(w, SET_CONVAR);
+                w.write_u8(part.len() as u8);
+                for (k, val) in part {
+                    w.write_cstr(k);
+                    w.write_cstr(val);
+                }
             }
         }
         Msg::SignonState { state, spawn_count } => {
@@ -846,5 +868,40 @@ pub fn name(m: &Msg) -> &'static str {
         Msg::FileMd5Check(_) => "clc_FileMD5Check",
         Msg::ClcCmdKeyValues(_) => "clc_CmdKeyValues",
         Msg::GModClientToServer(_) => "clc_GMod_ClientToServer",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roundtrip(m: &Msg) -> Vec<Msg> {
+        let mut w = BitWriter::new();
+        encode(m, &mut w);
+        let mut r = BitReader::with_bits(w.as_bytes(), w.bits_written());
+        let mut out = Vec::new();
+        while r.remaining() >= NETMSG_TYPE_BITS as usize {
+            out.push(decode(&mut r, Dir::ServerToClient).unwrap());
+        }
+        out
+    }
+
+    #[test]
+    fn oversized_payloads_are_not_sent() {
+        let msg = |n: usize| Msg::UserMessage { msg_type: 3, data: Bits::from_bytes(vec![7; n]) };
+        assert_eq!(roundtrip(&msg(255)), [msg(255)]);
+        assert_eq!(roundtrip(&msg(256)), []);
+        assert_eq!(roundtrip(&Msg::GameEvent(Bits::from_bytes(vec![0; 300]))), []);
+    }
+
+    #[test]
+    fn long_cvar_lists_are_split() {
+        let vars: Vec<(String, String)> = (0..600).map(|i| (format!("cvar{i}"), i.to_string())).collect();
+        let back: Vec<_> = roundtrip(&Msg::SetConVar(vars.clone())).into_iter().flat_map(|m| match m {
+            Msg::SetConVar(v) => v,
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(back, vars);
+        assert_eq!(roundtrip(&Msg::SetConVar(vec![])), [Msg::SetConVar(vec![])]);
     }
 }

@@ -250,6 +250,12 @@ pub struct DispHit {
     pub texinfo: i32,
 }
 
+/// False for a flat triangle, and for one so far away that the grid could not be allocated.
+fn usable(v: &[[f32; 3]; 3]) -> bool {
+    let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
+    dot(n, n).sqrt() >= 1e-9 && v.iter().flatten().all(|c| c.abs() <= 65536.0)
+}
+
 impl DispCollision {
     pub fn build(b: &bsp::Bsp) -> Option<Self> {
         Self::build_with(b, &[])
@@ -273,8 +279,7 @@ impl DispCollision {
             }
             for (ti, t) in d.indices.iter().enumerate() {
                 let v = [d.vertices[t[0] as usize], d.vertices[t[2] as usize], d.vertices[t[1] as usize]];
-                let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
-                if dot(n, n).sqrt() >= 1e-9 {
+                if usable(&v) {
                     dfl.push(((d.flags & physics::DISP_NO_HULL != 0) as u8) | (((d.flags & physics::DISP_NO_RAY != 0) as u8) << 1));
                     dcont.push(if d.contents == 0 { bsp::CONTENTS_SOLID } else { d.contents });
                     let q = ti / 2;
@@ -306,8 +311,7 @@ impl DispCollision {
                 for &c in counts {
                     let a = kept;
                     for v in &extra[si..si + c] {
-                        let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
-                        if dot(n, n).sqrt() >= 1e-9 {
+                        if usable(v) {
                             kept += 1;
                         }
                     }
@@ -350,12 +354,12 @@ impl DispCollision {
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for (si, v) in src.iter().enumerate() {
+            if !usable(v) {
+                continue;
+            }
             let v = *v;
             let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
             let len = dot(n, n).sqrt();
-            if len < 1e-9 {
-                continue;
-            }
             let n = [n[0] / len, n[1] / len, n[2] / len];
             let mut tlo = [f32::MAX; 3];
             let mut thi = [f32::MIN; 3];

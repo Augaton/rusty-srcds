@@ -204,24 +204,35 @@ pub fn run(tx: crossbeam_channel::Sender<String>) -> bool {
 }
 
 #[cfg(unix)]
+static ORIG: std::sync::OnceLock<libc::termios> = std::sync::OnceLock::new();
+
+/// Remembers the terminal settings, so that `restore` can put them back.
+#[cfg(unix)]
+pub fn save() -> Option<&'static libc::termios> {
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        (libc::tcgetattr(0, &mut t) == 0).then(|| ORIG.get_or_init(|| t))
+    }
+}
+
+#[cfg(unix)]
+pub extern "C" fn restore() {
+    let Some(o) = ORIG.get() else { return };
+    unsafe {
+        // A process in the background is stopped when it changes the terminal, unless it ignores this signal.
+        let old = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+        libc::tcsetattr(0, libc::TCSANOW, o);
+        libc::signal(libc::SIGTTOU, old);
+    }
+}
+
+#[cfg(unix)]
 pub fn run(tx: crossbeam_channel::Sender<String>) -> bool {
     use std::io::Read;
     unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(0, &mut t) != 0 {
-            return false;
-        }
-        static mut ORIG: Option<libc::termios> = None;
-        ORIG = Some(t);
-        extern "C" fn restore() {
-            unsafe {
-                if let Some(o) = ORIG {
-                    libc::tcsetattr(0, libc::TCSANOW, &o);
-                }
-            }
-        }
+        let Some(t) = save() else { return false };
         libc::atexit(restore);
-        let mut raw = t;
+        let mut raw = *t;
         raw.c_lflag &= !(libc::ICANON | libc::ECHO);
         raw.c_cc[libc::VMIN] = 1;
         raw.c_cc[libc::VTIME] = 0;
@@ -240,7 +251,9 @@ pub fn run(tx: crossbeam_channel::Sender<String>) -> bool {
         if !esc.is_empty() {
             esc.push(c);
             let key = match esc.as_slice() {
-                [0x1b, b'['] | [0x1b, b'O'] | [0x1b, b'[', b'3'] | [0x1b, b'[', b'1'] | [0x1b, b'[', b'4'] => continue,
+                [0x1b, b'['] | [0x1b, b'O'] => continue,
+                // A sequence such as Ctrl+Right (ESC [ 1 ; 5 C) goes on until a letter or a tilde.
+                [0x1b, b'[', .., l] if !(0x40..=0x7e).contains(l) && esc.len() < 16 => continue,
                 [0x1b, _, b'A'] => Some(Key::Up),
                 [0x1b, _, b'B'] => Some(Key::Down),
                 [0x1b, _, b'C'] => Some(Key::Right),

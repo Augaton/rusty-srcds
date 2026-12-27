@@ -2341,7 +2341,6 @@ function EntityMeta:Remove()
 	drop_manips(self)
 	if f and E.serial(f.idx) == f.serial then E.remove(f.idx) end
 	EFLAMES[self] = nil
-	DISSOLVING[self] = nil
 	SCALE_ANIM[self] = nil
 	if FOLLOWERS[self] then self:DestroyBoneFollowers() end
 	MOTION[self] = nil

@@ -20,7 +20,7 @@ enum Tok {
 impl Lexer<'_> {
     fn next(&mut self) -> Option<Tok> {
         loop {
-            while self.p < self.s.len() && (self.s[self.p] as char).is_whitespace() {
+            while self.p < self.s.len() && self.s[self.p].is_ascii_whitespace() {
                 self.p += 1;
             }
             if self.p + 1 < self.s.len() && self.s[self.p] == b'/' && self.s[self.p + 1] == b'/' {
@@ -65,7 +65,7 @@ impl Lexer<'_> {
             }
             _ => {
                 let start = self.p;
-                while self.p < self.s.len() && !(self.s[self.p] as char).is_whitespace() && !matches!(self.s[self.p], b'{' | b'}' | b'"') {
+                while self.p < self.s.len() && !self.s[self.p].is_ascii_whitespace() && !matches!(self.s[self.p], b'{' | b'}' | b'"') {
                     self.p += 1;
                 }
                 Some(Tok::Str(String::from_utf8_lossy(&self.s[start..self.p]).into_owned()))

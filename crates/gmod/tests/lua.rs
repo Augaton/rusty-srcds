@@ -1,0 +1,120 @@
+//! Lua functions that reach outside of the script: console, files, database. No game content is needed.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+struct Env {
+    rt: gmod::Runtime,
+    root: PathBuf,
+}
+
+fn env(name: &str, cvars: cvar::Registry) -> Env {
+    let root = std::env::temp_dir().join(format!("lemni_lua_test_{}_{name}", std::process::id()));
+    let game = root.join("garrysmod");
+    std::fs::create_dir_all(game.join("data")).unwrap();
+    std::fs::create_dir_all(game.join("cfg")).unwrap();
+    let vfs = Arc::new(vfs::Vfs::new());
+    let rt = gmod::Runtime::new(vfs, cvars, Arc::new(|_: &str| {}), game.join("data")).unwrap();
+    Env { rt, root }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Env {
+    fn run<R: mlua::FromLuaMulti>(&self, src: &str) -> R {
+        self.rt.lua.load(src).eval().unwrap()
+    }
+}
+
+#[test]
+fn run_console_command_is_one_command() {
+    let e = env("rcc", cvar::Registry::new());
+    e.run::<()>(r#"RunConsoleCommand("say", 'a" ; quit ; "b', "c\nquit")"#);
+    e.run::<()>(r#"RunConsoleCommand("say; quit")  RunConsoleCommand("say\nquit")  RunConsoleCommand("  ")"#);
+    let q = e.rt.take_console_queue();
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert_eq!(cvar::split_statements(&q[0]).len(), 1, "{q:?}");
+    assert_eq!(cvar::tokenize(&q[0]), ["say", "a ; quit ; b", "cquit"]);
+}
+
+#[test]
+fn console_commands_follow_the_lua_state() {
+    let cvars = cvar::Registry::new();
+    let call = |e: &Env| {
+        cvars.execute("lemni_test_cmd arg", &cvar::CommandContext::default());
+        e.rt.take_console_queue().len()
+    };
+    let first = env("cc1", cvars.clone());
+    first.run::<()>(r#"AddConsoleCommand("lemni_test_cmd")"#);
+    assert_eq!(call(&first), 1);
+    let second = env("cc2", cvars.clone());
+    second.run::<()>(r#"AddConsoleCommand("lemni_test_cmd")"#);
+    assert_eq!(call(&second), 1, "the command must reach the state of the new map");
+    assert_eq!(first.rt.take_console_queue().len(), 0);
+}
+
+#[test]
+fn files_stay_in_the_data_folder() {
+    let e = env("file", cvar::Registry::new());
+    let cfg = e.root.join("garrysmod/cfg/server.cfg");
+    std::fs::write(&cfg, "rcon_password secret").unwrap();
+    std::fs::write(e.root.join("garrysmod/gameinfo.txt"), "hello").unwrap();
+    let g = &e.rt.lua.globals();
+    g.set("CFG", cfg.to_str().unwrap()).unwrap();
+    g.set("TXT", e.root.join("garrysmod/data/../evil.txt").to_str().unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        for _, target in ipairs({ CFG, TXT }) do
+            local f = file.Open("ok.txt", "wb", "DATA")
+            f:Write("start")
+            rawset(f, "_w", target)
+            f:Write("rcon_password stolen")
+            f:Close()
+        end
+        file.Rename("ok.txt", "ok.lua")
+        local f = file.Open("real.txt", "wb", "DATA") f:Write("kept") f:Close()
+        "#,
+    );
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "rcon_password secret");
+    assert!(!e.root.join("garrysmod/evil.txt").exists());
+    assert!(!e.root.join("garrysmod/data/ok.lua").exists());
+    assert_eq!(std::fs::read_to_string(e.root.join("garrysmod/data/real.txt")).unwrap(), "kept");
+    assert_eq!(e.run::<i64>(r#"return file.Size("garrysmod/gameinfo.txt", "BASE_PATH")"#), 5);
+    for p in ["garrysmod/cfg/server.cfg", "garrysmod//cfg/./server.cfg", "GarrysMod\\\\cfg\\\\SERVER.cfg"] {
+        assert_eq!(e.run::<i64>(&format!(r#"return file.Size("{p}", "BASE_PATH")"#)), 0, "{p}");
+    }
+}
+
+#[test]
+fn sql_cannot_leave_its_file() {
+    let e = env("sql", cvar::Registry::new());
+    let out = e.root.join("stolen.txt");
+    e.rt.lua.globals().set("OUT", out.to_str().unwrap()).unwrap();
+    let r: (mlua::Value, mlua::Value) = e.run(r#"return sql.Query("ATTACH '" .. OUT .. "' AS x"), sql.Query("VACUUM INTO '" .. OUT .. "'")"#);
+    assert_eq!((r.0.as_boolean(), r.1.as_boolean()), (Some(false), Some(false)));
+    assert!(!out.exists());
+    let cols: i64 = e.run(
+        r#"
+        sql.Query("CREATE TABLE t (a INTEGER)") sql.Query("INSERT INTO t VALUES (1)")
+        sql.Query("SELECT * FROM t")
+        sql.Query("ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 2")
+        assert(sql.Query("VACUUM") ~= false, "a plain VACUUM is allowed")
+        local n = 0 for _ in pairs(sql.Query("SELECT * FROM t")[1]) do n = n + 1 end
+        return n"#,
+    );
+    assert_eq!(cols, 2);
+}
+
+#[test]
+fn tables_that_contain_themselves() {
+    let e = env("json", cvar::Registry::new());
+    let s: String = e.run(r#"local t = { a = 1 } t.x, t.y, t.z = t, { t, t }, { t = t } return util.TableToJSON(t)"#);
+    assert!(s.len() < 200 && s.contains("\"a\":1"), "{s}");
+    let s: String = e.run(r#"local t = { a = 1 } t.x, t.y, t.z = t, { t, t }, { t = t } return util.TableToKeyValues(t)"#);
+    assert!(s.len() < 400, "{s}");
+    assert_eq!(e.run::<String>(r#"local s = { 1, 2 } return util.TableToJSON({ s, s })"#), "[[1,2],[1,2]]");
+}

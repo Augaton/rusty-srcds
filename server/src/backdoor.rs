@@ -101,9 +101,14 @@ pub fn start(game_dir: PathBuf, steam_cache: PathBuf) {
     crate::conln!("check_backdoors: scanning addons, workshop content, gamemodes, Lua and content files in the background...");
     let r = std::thread::Builder::new().name("check_backdoors".into()).spawn(move || {
         let t0 = std::time::Instant::now();
-        let s = run(&game_dir, &steam_cache);
-        report(&s, &game_dir, t0.elapsed().as_secs_f64());
+        let done = std::panic::catch_unwind(|| {
+            let s = run(&game_dir, &steam_cache);
+            report(&s, &game_dir, t0.elapsed().as_secs_f64());
+        });
         RUNNING.store(false, Ordering::SeqCst);
+        if done.is_err() {
+            crate::conln!("check_backdoors: the scan stopped on an internal error, its result is NOT complete.");
+        }
     });
     if r.is_err() {
         RUNNING.store(false, Ordering::SeqCst);
@@ -167,7 +172,7 @@ fn run(game: &Path, steam_cache: &Path) -> Scan {
                 })
             })
             .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     });
     let mut s = Scan::default();
     for p in parts {

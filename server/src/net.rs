@@ -193,15 +193,19 @@ pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, R
     (handle, rx)
 }
 
+/// Memory for packets whose parts are still arriving, all senders together.
+const MAX_SPLIT_BYTES: usize = 64 << 20;
+
 struct RecvState {
     splits: HashMap<SocketAddr, (split::Reassembler, Instant)>,
+    split_bytes: usize,
     last_gc: Instant,
     responder: a2s::Responder,
 }
 
 impl RecvState {
     fn new() -> Self {
-        RecvState { splits: HashMap::new(), last_gc: Instant::now(), responder: a2s::Responder::default() }
+        RecvState { splits: HashMap::new(), split_bytes: 0, last_gc: Instant::now(), responder: a2s::Responder::default() }
     }
 }
 
@@ -250,13 +254,19 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
             st.last_gc = Instant::now();
         }
         if classify(&data) == Some(PacketKind::Split) {
-            if splits.len() > 4096 && !splits.contains_key(&from) {
-                return;
+            // A flood of forged first parts: start over rather than keep them or refuse everybody else.
+            st.split_bytes += data.len();
+            if splits.len() > 4096 || st.split_bytes > MAX_SPLIT_BYTES {
+                splits.clear();
+                st.split_bytes = data.len();
             }
             let e = splits.entry(from).or_insert_with(|| (split::Reassembler::default(), Instant::now()));
             e.1 = Instant::now();
             match e.0.push(&data) {
-                Ok(Some(full)) => data = full,
+                Ok(Some(full)) => {
+                    st.split_bytes = st.split_bytes.saturating_sub(full.len());
+                    data = full;
+                }
                 _ => return,
             }
         }

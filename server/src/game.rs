@@ -13,6 +13,34 @@ pub const TABLE_NETWORKSTRING: usize = 16;
 pub const TABLE_CLIENT_LUA_FILES: usize = 18;
 pub const EHANDLE_INVALID: i64 = 0x7f_ffff;
 
+/// Limits how many movement commands a client gets simulated, as `sv_maxusrcmdprocessticks` does on a stock
+/// server: one per tick, and up to the cvar in one go to absorb packet loss. Without it a client that sends
+/// more commands than time allows simply moves faster.
+#[derive(Default)]
+pub struct CmdBudget {
+    left: f32,
+    last: Option<(i32, std::time::Instant)>,
+}
+
+impl CmdBudget {
+    /// Real time counts as well as ticks, so honest players are not slowed down while the server lags.
+    pub fn refill(&mut self, max: i32, tick: i32, now: std::time::Instant, interval: f32) {
+        let gained = match self.last.replace((tick, now)) {
+            Some((t, at)) => (tick.wrapping_sub(t) as f32).max(now.duration_since(at).as_secs_f32() / interval),
+            None => f32::INFINITY,
+        };
+        self.left = if max <= 0 { f32::INFINITY } else { (self.left + gained.max(0.0)).min(max as f32) };
+    }
+
+    pub fn take(&mut self) -> bool {
+        let ok = self.left >= 1.0;
+        if ok {
+            self.left -= 1.0;
+        }
+        ok
+    }
+}
+
 pub struct PlayerSlot {
     pub data: PlayerData,
     pub convars: HashMap<String, String>,
@@ -36,6 +64,7 @@ pub struct PlayerSlot {
     pub vel_impulse: bool,
     pub last_ucmd: Option<proto::usercmd::UserCmd>,
     pub fixangle: bool,
+    pub cmd_budget: CmdBudget,
 }
 
 impl PlayerSlot {
@@ -62,6 +91,7 @@ impl PlayerSlot {
             engine_bot: false,
             vel_impulse: false,
             last_ucmd: None,
+            cmd_budget: CmdBudget::default(),
             armor: 0,
         }
     }
@@ -510,6 +540,16 @@ impl GameEngine {
         let mut g = self.0.lock();
         let idx = index as usize;
         if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+            return false;
+        }
+        // One 0/0 in an addon must not reach movement, physics or the snapshot: those never recover from NaN.
+        // Network variables are only data for the scripts, which may use an infinite value on purpose.
+        let broken = match &v {
+            EVal::Vec(a) => !key.starts_with("nw2:") && !key.starts_with("dt:") && a.iter().any(|x| !x.is_finite()),
+            EVal::Float(f) => key.starts_with("phys_") && !f.is_finite(),
+            _ => false,
+        };
+        if broken {
             return false;
         }
         if let Some(name) = key.strip_prefix("prop:") {
@@ -1928,6 +1968,37 @@ impl Game {
         self.anim.bone_cache.lock().remove(&idx);
     }
 
+    /// Forgets what is still stored under the index of entities that no longer exist, so that the next entity
+    /// to reuse an index starts clean. Returns how many indices were stale.
+    pub fn drop_stale_entity_state(&mut self) -> usize {
+        let stale: std::collections::BTreeSet<usize> = self
+            .brush_solidity
+            .keys()
+            .chain(self.brush_faces.keys())
+            .chain(self.anim.ents.keys())
+            .chain(self.anim.pstate.keys())
+            .chain(self.classnames.keys())
+            .chain(self.ent_fields.keys())
+            .chain(self.ent_pos.keys())
+            .chain(self.loop_sounds.keys())
+            .copied()
+            .filter(|&i| self.world.ents.get(i).is_none_or(|e| e.is_none()))
+            .collect();
+        for &i in &stale {
+            self.forget_entity_caches(i);
+            self.anim.ents.remove(&i);
+            self.anim.pstate.remove(&i);
+            self.classnames.remove(&i);
+            self.ent_fields.remove(&i);
+            self.ent_pos.remove(&i);
+            self.loop_sounds.remove(&i);
+            self.patch_waves.retain(|k, _| k.0 != i as i32);
+        }
+        self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        stale.len()
+    }
+
     pub fn purge(&mut self) -> PurgeStats {
         let mut st = PurgeStats::default();
         let live = |g: &Game, i: usize| g.world.ents.get(i).is_some_and(|e| e.is_some());
@@ -1940,34 +2011,7 @@ impl Game {
                 used.insert(m.to_ascii_lowercase().replace('\\', "/"));
             }
         }
-        let stale: Vec<usize> = self
-            .brush_solidity
-            .keys()
-            .chain(self.brush_faces.keys())
-            .chain(self.anim.ents.keys())
-            .chain(self.anim.pstate.keys())
-            .chain(self.classnames.keys())
-            .chain(self.ent_fields.keys())
-            .chain(self.ent_pos.keys())
-            .chain(self.loop_sounds.keys())
-            .copied()
-            .filter(|&i| !live(self, i))
-            .collect::<std::collections::BTreeSet<usize>>()
-            .into_iter()
-            .collect();
-        st.stale = stale.len();
-        for i in stale {
-            self.forget_entity_caches(i);
-            self.anim.ents.remove(&i);
-            self.anim.pstate.remove(&i);
-            self.classnames.remove(&i);
-            self.ent_fields.remove(&i);
-            self.ent_pos.remove(&i);
-            self.loop_sounds.remove(&i);
-            self.patch_waves.retain(|k, _| k.0 != i as i32);
-        }
-        self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
-        self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        st.stale = self.drop_stale_entity_state();
         self.solid_ent_cache.lock().unwrap().shrink_to_fit();
         self.solid_cache = None;
         {
@@ -2067,6 +2111,10 @@ fn player_set(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
         }
         "parent" => {
             let parent = target.filter(|&t| t != idx && g.world.ents.get(t).map(|e| e.is_some()).unwrap_or(false));
+            // Parenting to one of our own children would close a loop, and walking up it never ends.
+            if parent.is_some_and(|t| std::iter::successors(Some(t), |&i| g.move_parent(i)).take(world::MAX_EDICTS).any(|i| i == idx)) {
+                return false;
+            }
             let vec = |g: &Game, i: usize, n: &str| match g.world.get(i, n) {
                 Some(Value::Vector(v)) => *v,
                 _ => [0.0; 3],
@@ -2234,6 +2282,8 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
             g.world.set(idx, "m_usSolidFlags", Value::Int(sf & !crate::mapsim::FSOLID_NOT_SOLID));
             g.world.set(idx, "m_takedamage", Value::Int(2));
             g.world.set(idx, "m_iHideHUD", Value::Int(0));
+            g.world.set(idx, "m_iFOV", Value::Int(0));
+            g.world.set(idx, "m_hZoomOwner", Value::Int(EHANDLE_INVALID as i32));
             if let Some(Some(p)) = g.players.get_mut(slot) {
                 p.mv.dead = false;
                 p.mv.fall_velocity = 0.0;
@@ -2592,4 +2642,24 @@ fn rotated_aabb(o: [f64; 3], mn: [f64; 3], mx: [f64; 3], ang: [f32; 3]) -> ([f64
 fn ammo_prop(n: usize) -> Option<&'static str> {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| (0..=u8::MAX).map(|i| format!("m_iAmmo.{i:03}")).collect()).get(n).map(|s| s.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn command_budget() {
+        let t0 = Instant::now();
+        let mut b = CmdBudget::default();
+        b.refill(24, 100, t0, 0.015);
+        assert_eq!((0..100).filter(|_| b.take()).count(), 24, "a new player has a full reserve, not more");
+        b.refill(24, 101, t0, 0.015);
+        assert_eq!((0..100).filter(|_| b.take()).count(), 1, "then one command for each tick");
+        b.refill(24, 102, t0 + Duration::from_millis(151), 0.015);
+        assert_eq!((0..100).filter(|_| b.take()).count(), 10, "a server that lags does not slow players down");
+        b.refill(0, 103, t0, 0.015);
+        assert_eq!((0..1000).filter(|_| b.take()).count(), 1000, "0 turns the limit off");
+    }
 }

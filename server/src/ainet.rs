@@ -138,7 +138,7 @@ pub fn load_for_map(g: &mut Game, vfs: &vfs::Vfs, map: &str, b: &bsp::Bsp, game_
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                match std::fs::write(p, n.save()) {
+                match vfs::write_atomic(p, n.save()) {
                     Ok(()) => info!("saved AI node graph to {}", p.display()),
                     Err(e) => warn!("failed to save {}: {e}", p.display()),
                 }
@@ -202,7 +202,7 @@ pub fn command(g: &mut Game, b: Option<&bsp::Bsp>, cmd: &str) -> String {
                         if let Some(dir) = p.parent() {
                             let _ = std::fs::create_dir_all(dir);
                         }
-                        match std::fs::write(p, n.save()) {
+                        match vfs::write_atomic(p, n.save()) {
                             Ok(()) => msg.push_str(&format!("saved {}", p.display())),
                             Err(e) => msg.push_str(&format!("failed to save {}: {e}", p.display())),
                         }

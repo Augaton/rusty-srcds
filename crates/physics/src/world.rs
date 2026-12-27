@@ -1701,7 +1701,9 @@ impl PhysWorld {
         let h = self.world.insert_collider(c, Some(parent));
         if let Some(co) = self.world.colliders.get(h) {
             let aabb = co.compute_aabb();
-            self.world.broad_phase.set_aabb(&self.world.integration_parameters, h, aabb);
+            if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                self.world.broad_phase.set_aabb(&self.world.integration_parameters, h, aabb);
+            }
         }
         h
     }

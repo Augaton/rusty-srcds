@@ -24,9 +24,11 @@ pub const NETWORK_VERSION_KEYWORD: &str = "ver:261112";
 
 pub use crate::session::Client;
 
-struct PendingChallenge {
-    server_challenge: u32,
-    issued: Instant,
+/// Longest text that fits a chat or HUD user message next to its other fields (255 bytes in all).
+const MAX_USER_TEXT: usize = 249;
+
+fn fit_user_text(s: &str) -> &str {
+    &s[..s.floor_char_boundary(MAX_USER_TEXT)]
 }
 
 pub struct Server {
@@ -39,7 +41,7 @@ pub struct Server {
     pub map: String,
     pub tick: u64,
     pub steam_id: u64,
-    pending: HashMap<SocketAddr, PendingChallenge>,
+    challenges: a2s::ChallengeTable,
     pub console_rx: Receiver<String>,
     pub quit: bool,
     empty_ticks: u64,
@@ -237,7 +239,7 @@ impl Server {
             map: String::new(),
             tick: 0,
             steam_id,
-            pending: HashMap::new(),
+            challenges: Default::default(),
             console_rx,
             quit: false,
             empty_ticks: 0,
@@ -307,7 +309,7 @@ impl Server {
         q.info.map = self.map.clone();
         q.info.game = self.game_desc.clone().or_else(|| self.lua_gamemode_title()).unwrap_or_else(|| title_case(&gm));
         q.info.players = self.player_count().min(255) as u8;
-        q.info.max_players = if visible > 0 { visible as u8 } else { self.cfg.max_players.min(255) as u8 };
+        q.info.max_players = if visible > 0 { visible.min(255) as u8 } else { self.cfg.max_players.min(255) as u8 };
         q.info.password = !self.cvars.string("sv_password").is_empty();
         q.info.version = PRODUCT_VERSION.into();
         q.info.port = self.cfg.port;
@@ -419,19 +421,8 @@ impl Server {
         match data.get(4) {
             Some(&connless::A2S_GETCHALLENGE) => {
                 let Ok(q) = connless::parse_get_challenge(data) else { return };
-                if self.pending.len() > 16384 {
-                    self.pending.retain(|_, p| p.issued.elapsed() < Duration::from_secs(10));
-                }
-                let server_challenge = match self.pending.get(&from) {
-                    Some(p) if p.issued.elapsed() < Duration::from_secs(20) => p.server_challenge,
-                    _ => {
-                        let c = rand::random::<u32>() | 1;
-                        self.pending.insert(from, PendingChallenge { server_challenge: c, issued: Instant::now() });
-                        c
-                    }
-                };
                 let resp = connless::encode_challenge(&Challenge {
-                    server_challenge,
+                    server_challenge: self.challenges.issue(from.ip()),
                     client_challenge: q.client_challenge,
                     auth_protocol: PROTOCOL_STEAM,
                     server_steam_id: self.steam_id,
@@ -450,22 +441,22 @@ impl Server {
     }
 
     fn handle_connect(&mut self, from: SocketAddr, data: &[u8]) {
-        let c = match connless::parse_connect(data) {
+        let mut c = match connless::parse_connect(data) {
             Ok(c) => c,
             Err(e) => {
                 warn!("bad connect from {from}: {e}");
                 return;
             }
         };
-        if self.clients.iter().flatten().any(|cl| cl.addr == from && cl.challenge == c.server_challenge && cl.signon < crate::session::SIGNON_FULL) {
-            self.net.send(from, &connless::encode_connection(c.client_challenge));
+        c.name = crate::session::clean_name(&c.name);
+        // The client picks a new challenge for every attempt, so the same one again is a repeated packet.
+        if let Some(cl) = self.clients.iter().flatten().find(|cl| cl.addr == from && cl.challenge == c.server_challenge && cl.client_challenge == c.client_challenge) {
+            if cl.signon < crate::session::SIGNON_FULL {
+                self.net.send(from, &connless::encode_connection(c.client_challenge));
+            }
             return;
         }
-        let Some(p) = self.pending.get(&from) else {
-            self.reject(from, c.client_challenge, "#GameUI_ServerRejectBadChallenge");
-            return;
-        };
-        if p.server_challenge != c.server_challenge || p.issued.elapsed() > Duration::from_secs(30) {
+        if !self.challenges.check(from.ip(), c.server_challenge) {
             self.reject(from, c.client_challenge, "#GameUI_ServerRejectBadChallenge");
             return;
         }
@@ -505,11 +496,9 @@ impl Server {
                 return;
             }
         };
-        let mut c = c;
         if lan_id {
             c.steam_id = steam::LAN_ID;
         }
-        self.pending.remove(&from);
         info!("client \"{}\" connected from {from} slot {slot} steamid {}", c.name, c.steam_id);
         if crate::settings::get().console_show_ip {
             crate::conln!("Client \"{}\" connected ({from}).", c.name);
@@ -529,6 +518,7 @@ impl Server {
         self.log_printf(&format!("\"{}<{}><STEAM_ID_PENDING><>\" connected, address \"{}\"", c.name, new_uid, from));
         let mut client = Client::new(slot, from, c.name.clone(), c.steam_id, c.server_challenge);
         client.user_id = new_uid;
+        client.client_challenge = c.client_challenge;
         let pd = PlayerData {
             index: slot as u32 + 1,
             user_id: client.user_id,
@@ -563,7 +553,7 @@ impl Server {
     }
 
     pub fn drop_client(&mut self, slot: usize, reason: &str) {
-        let Some(c) = self.clients[slot].take() else {
+        let Some(c) = self.clients.get_mut(slot).and_then(|c| c.take()) else {
             self.drop_bot(slot, reason);
             return;
         };
@@ -620,7 +610,12 @@ impl Server {
             }
             gmod::userinfo_changed(slot + 1);
         }
+        let user = self.clients[slot].as_ref().map(|c| c.user_id);
         for ev in events {
+            // One of these events may have disconnected the client: the rest must not run on an empty slot.
+            if user.is_none() || self.clients[slot].as_ref().map(|c| c.user_id) != user {
+                break;
+            }
             self.handle_client_event(slot, ev);
         }
     }
@@ -1137,9 +1132,9 @@ Server Number: {}
                         return None;
                     }
                     let since = c.tables_tick;
-                    let msgs: Vec<Msg> = g.tables.tables.iter().enumerate().filter_map(|(i, t)| {
+                    let msgs: Vec<Msg> = g.tables.tables.iter().enumerate().flat_map(|(i, t)| {
                         let t = if c.nopack && i == TABLE_CLIENT_LUA_FILES { g.lua_plain.as_ref().unwrap_or(t) } else { t };
-                        t.update_message(&t.changed_since(since))
+                        t.update_messages(&t.changed_since(since))
                     }).collect();
                     if msgs.is_empty() {
                         None
@@ -1341,14 +1336,15 @@ Server Number: {}
                 stopspeed: self.cvars.float("sv_stopspeed"),
                 accelerate: self.cvars.float("sv_accelerate"),
                 airaccelerate: self.cvars.float("sv_airaccelerate"),
-                maxvelocity: self.cvars.float("sv_maxvelocity"),
+                maxvelocity: self.cvars.float("sv_maxvelocity").max(0.0),
                 stepsize: self.cvars.float("sv_stepsize"),
                 noclipspeed: self.cvars.float("sv_noclipspeed"),
                 noclipaccelerate: self.cvars.float("sv_noclipaccelerate"),
                 stick_to_ground: self.cvars.get("sv_sticktoground").map(|v| v.value.trim() != "0").unwrap_or(true),
                 ..Default::default()
             },
-            max_move: self.cvars.float("sv_max_usercmd_move_magnitude"),
+            max_move: self.cvars.float("sv_max_usercmd_move_magnitude").max(0.0),
+            max_cmds: self.cvars.int("sv_maxusrcmdprocessticks"),
             spec: (
                 { let m = self.cvars.float("sv_maxspeed"); if m > 0.0 { m } else { 320.0 } },
                 self.cvars.float("sv_friction"),
@@ -1400,6 +1396,7 @@ Server Number: {}
             let mut g = self.game.lock();
             g.load_duck_params(slot);
             if let Some(Some(p)) = g.players.get_mut(slot) {
+                p.cmd_budget.refill(cc.max_cmds, tick, Instant::now(), ft);
                 let sim = cmds.iter().filter(|c| c.command_number > p.last_cmd).count() as i32;
                 if sim > 0 {
                     let ideal = tick + corr;
@@ -1420,6 +1417,9 @@ Server Number: {}
                     continue;
                 }
                 p.last_cmd = c.command_number;
+                if !is_fake && !p.cmd_budget.take() {
+                    continue;
+                }
                 p.last_ucmd = Some(c);
                 if p.engine_bot {
                     c.command_number = 0;
@@ -1523,14 +1523,21 @@ Server Number: {}
                             eye_angles = Some(eye);
                         }
                         c.buttons = n(1) as i32;
-                        c.forwardmove = (n(2) as f32).clamp(-max_move, max_move);
-                        c.sidemove = (n(3) as f32).clamp(-max_move, max_move);
-                        c.upmove = (n(4) as f32).clamp(-max_move, max_move);
-                        c.viewangles = [n(5) as f32, n(6) as f32, n(7) as f32];
+                        // A hook can leave NaN here (0/0 in an addon); keep the player's own value then.
+                        for (v, i) in [(&mut c.forwardmove, 2), (&mut c.sidemove, 3), (&mut c.upmove, 4)] {
+                            let x = n(i) as f32;
+                            if x.is_finite() {
+                                *v = x.clamp(-max_move, max_move);
+                            }
+                        }
+                        let va = [n(5) as f32, n(6) as f32, n(7) as f32];
+                        if va.iter().all(|a| a.is_finite()) {
+                            c.viewangles = va;
+                        }
                         c.impulse = n(8) as u8;
                         c.weaponselect = n(22).max(0.0) as u32;
                         skip = flags & 1 != 0;
-                        if flags & 2 != 0 {
+                        if flags & 2 != 0 && (14..=20).all(|i| (n(i) as f32).is_finite()) {
                             mv_override = Some(([n(14) as f32, n(15) as f32, n(16) as f32], [n(17) as f32, n(18) as f32, n(19) as f32], n(20) as f32));
                         }
                     }
@@ -1751,8 +1758,9 @@ Server Number: {}
                     } else if ratio == 0.0 {
                         ratio = 1.0;
                     }
-                    let r = ratio / upd as f32;
-                    if amount <= r { r } else { amount }
+                    let r = ratio / upd.max(1) as f32;
+                    let l = if amount <= r { r } else { amount };
+                    if l.is_finite() { l } else { 0.0 }
                 } else {
                     0.0
                 };
@@ -1833,7 +1841,12 @@ Server Number: {}
         match ev {
             ClientEvent::NameChange(old, new) => self.player_name_change(slot, old, new),
             ClientEvent::Voice(data) => self.handle_voice(slot, data),
-            ClientEvent::Signon(state) => {
+            ClientEvent::Signon(state, spawn_count) => {
+                let Some(c) = self.clients[slot].as_ref() else { return };
+                if !crate::session::signon_allowed(c.signon, state, spawn_count == self.spawn_count, !c.chan.has_pending_reliable()) {
+                    tracing::debug!("{}: ignoring signon state {state} (map {spawn_count}) in state {}", c.name, c.signon);
+                    return;
+                }
                 self.luasend_signon(slot, state);
                 let name = self.clients[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
                 info!("{name} signon state {state}");
@@ -1902,9 +1915,7 @@ Server Number: {}
                     let nopack = self.clients[slot].as_ref().is_some_and(|c| c.nopack);
                     for (i, t) in g.tables.tables.iter().enumerate() {
                         let t = if nopack && i == TABLE_CLIENT_LUA_FILES { g.lua_plain.as_ref().unwrap_or(t) } else { t };
-                        if let Some(m) = t.update_message(&t.changed_since(since)) {
-                            msgs.push(m);
-                        }
+                        msgs.extend(t.update_messages(&t.changed_since(since)));
                     }
                     let tx = g.transmit_info();
                     let eye = {
@@ -1979,6 +1990,10 @@ Server Number: {}
             }
             ClientEvent::GMod(b) => {
                 let ty = b.data.first().copied().unwrap_or(255);
+                // Before it has a player, Lua would see this client as NULL.
+                if ty == 0 && self.clients[slot].as_ref().is_none_or(|c| c.signon < SIGNON_SPAWN) {
+                    return;
+                }
                 match ty {
                     0 => {
                         if self.net_rate_ok(slot, &b.data, b.bits) {
@@ -2023,7 +2038,12 @@ Server Number: {}
             cvar::TokenizeIssue::None => {}
         }
         let Some(cmd) = toks.first().map(|s| s.to_ascii_lowercase()) else { return };
-        let args_str = line.trim_start()[toks[0].len().min(line.trim_start().len())..].trim().to_string();
+        // Without a player entity Lua receives NULL as the caller, which addons take for the server console.
+        if cmd != "lemni_nopack" && self.clients[slot].as_ref().is_none_or(|c| c.signon < SIGNON_SPAWN) {
+            tracing::debug!("client {slot} is not in the game yet, ignoring command: {line}");
+            return;
+        }
+        let args_str = cvar::args_after_command(line).to_string();
         match cmd.as_str() {
             "lemni_nopack" => {
                 let has_plain = self.game.lock().lua_plain.is_some();
@@ -2131,7 +2151,7 @@ Server Number: {}
             }
             let mut w = bitbuf::BitWriter::with_capacity(64);
             w.write_u8(slot as u8 + 1);
-            w.write_cstr(&out);
+            w.write_cstr(fit_user_text(&out));
             w.write_u8(1);
             w.write_u8(team as u8);
             w.write_u8(0);
@@ -2204,7 +2224,7 @@ Server Number: {}
                 EngineCmd::Print { target, kind, text } => {
                     let mut w = bitbuf::BitWriter::with_capacity(64);
                     w.write_u8(kind.clamp(1, 4));
-                    w.write_cstr(&text);
+                    w.write_cstr(fit_user_text(&text));
                     for _ in 0..4 {
                         w.write_cstr("");
                     }
@@ -2214,13 +2234,9 @@ Server Number: {}
                     self.send_to(&target, &[Msg::UserMessage { msg_type: id, data: Bits { data, bits } }]);
                 }
                 EngineCmd::Kick { index, reason } => {
-                    let slot = index as usize - 1;
-                    if let Some(c) = self.clients.get_mut(slot).and_then(|c| c.as_mut()) {
-                        c.queue_reliable(&[Msg::Disconnect(reason.clone())]);
-                        let net = self.net.clone();
-                        c.transmit(&net, None);
+                    if let Some(slot) = (index as usize).checked_sub(1) {
+                        self.kick_slot(slot, &reason);
                     }
-                    self.drop_client(slot, &reason);
                 }
                 EngineCmd::SendLua { target, code } => {
                     let mut w = bitbuf::BitWriter::new();
@@ -2393,7 +2409,7 @@ Server Number: {}
                     }
                 }
                 "lua_run" => {
-                    let code = stmt.trim_start()[7.min(stmt.trim_start().len())..].trim().to_string();
+                    let code = cvar::args_after_command(&stmt).to_string();
                     crate::conln!("> {code}...");
                     if let Some(rt) = &self.lua {
                         rt.run_chunk("lua_run", &code);
@@ -2472,11 +2488,11 @@ Server Number: {}
                     }
                 }
                 "say" => {
-                    let text = stmt.trim_start()[3..].trim().trim_matches('"').to_string();
+                    let text = cvar::args_after_command(&stmt).trim_matches('"').to_string();
                     self.log_printf(&format!("\"Console<0><Console><Console>\" say \"{text}\""));
                     let mut w = bitbuf::BitWriter::with_capacity(64);
                     w.write_u8(0);
-                    w.write_cstr(&format!("Console: {text}"));
+                    w.write_cstr(fit_user_text(&format!("Console: {text}")));
                     w.write_u8(1);
                     w.write_u8(0);
                     w.write_u8(0);
@@ -2605,11 +2621,10 @@ Server Number: {}
         }
     }
 
-    pub fn change_level(&mut self, map: &str) {
-        crate::luawatch::disarm();
+    pub fn open_map(&self, map: &str) -> bsp::Result<bsp::Bsp> {
         let path = self.cfg.game_dir.join("maps").join(format!("{map}.bsp"));
         let vpath = format!("maps/{map}.bsp");
-        let opened = if path.is_file() {
+        if path.is_file() {
             bsp::Bsp::open(&path)
         } else if let Some(p) = self.vfs.disk_path(&vpath, vfs::PathId::Game) {
             bsp::Bsp::open(&p)
@@ -2618,7 +2633,18 @@ Server Number: {}
         } else {
             warn!("map {} not found at {} or in any mounted content", map, path.display());
             bsp::Bsp::open(&path)
-        };
+        }
+    }
+
+    pub fn change_level(&mut self, map: &str) {
+        let opened = self.open_map(map);
+        self.enter_level(map, opened);
+    }
+
+    pub fn enter_level(&mut self, map: &str, opened: bsp::Result<bsp::Bsp>) {
+        crate::luawatch::disarm();
+        let path = self.cfg.game_dir.join("maps").join(format!("{map}.bsp"));
+        let vpath = format!("maps/{map}.bsp");
         if self.workshop_map.is_some_and(|ws| self.vfs.workshop_id_of(&vpath, vfs::PathId::Game) != Some(ws)) {
             self.workshop_map = None;
         }
@@ -2945,7 +2971,7 @@ Server Number: {}
                     if stamp_now > c.table_acked {
                         for (i, t) in tables.tables.iter().enumerate() {
                             let t = if c.nopack && i == TABLE_CLIENT_LUA_FILES { lua_plain.unwrap_or(t) } else { t };
-                            if let Some(m) = t.update_message(&t.changed_since(c.table_acked)) {
+                            for m in t.update_messages(&t.changed_since(c.table_acked)) {
                                 proto::msg::encode(&m, &mut w);
                             }
                         }
@@ -3119,11 +3145,13 @@ Server Number: {}
 
     pub fn load_lua_archive(&mut self) {
         let mut m = std::collections::HashMap::new();
-        if let Ok(text) = std::fs::read_to_string(self.cfg.game_dir.join("cfg").join("server.vdf")) {
-            let toks: Vec<String> = cvar::tokenize(&text.replace(['{', '}'], " "));
-            let mut it = toks.into_iter().skip(1);
-            while let (Some(k), Some(v)) = (it.next(), it.next()) {
-                m.insert(k.to_ascii_lowercase(), v);
+        if let Ok(text) = std::fs::read(self.cfg.game_dir.join("cfg").join("server.vdf")) {
+            if let Some((_, gmod::kv::KvValue::Block(items))) = gmod::kv::parse(&String::from_utf8_lossy(&text), false) {
+                for (k, v) in items {
+                    if let gmod::kv::KvValue::Str(v) = v {
+                        m.insert(k.to_ascii_lowercase(), v);
+                    }
+                }
             }
         }
         gmod::set_lua_archive_saved(m);
@@ -3144,8 +3172,11 @@ Server Number: {}
         if self.lua_archive_written.as_deref() == Some(out.as_str()) {
             return;
         }
-        let _ = std::fs::write(self.cfg.game_dir.join("cfg").join("server.vdf"), &out);
-        self.lua_archive_written = Some(out);
+        let path = self.cfg.game_dir.join("cfg").join("server.vdf");
+        match vfs::write_atomic(&path, &out) {
+            Ok(()) => self.lua_archive_written = Some(out),
+            Err(e) => warn!("cannot save {}: {e}", path.display()),
+        }
     }
 
     pub fn boot_lua(&mut self) {
@@ -3241,6 +3272,9 @@ Server Number: {}
                     body.truncate(cut);
                 }
                 self.exec(&body);
+                if req.internal {
+                    self.bans.keep_in_memory(req.from.ip());
+                }
                 self.process_lua_console();
                 self.process_outbox();
                 if !req.internal && self.cvars.float("sv_rcon_log") >= 0.5 {
@@ -3434,7 +3468,7 @@ Server Number: {}
                     self.empty_ticks += 66;
                     if self.empty_ticks >= 66 * 30 {
                         tracing::info!("Server is empty, restarting into the downloaded Lemni SRCDS update");
-                        crate::updater::RESTART_FOR_UPDATE.store(true, std::sync::atomic::Ordering::Relaxed);
+                        crate::updater::RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
                         self.quit = true;
                     }
                 } else {
@@ -3568,6 +3602,7 @@ impl CmdIo {
 struct CmdCv {
     settings: movement::Settings,
     max_move: f32,
+    max_cmds: i32,
     spec: (f32, f32, f32, f32, bool),
     corr: i32,
 }

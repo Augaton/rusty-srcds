@@ -1342,7 +1342,7 @@ local function do_melee_hit(st, a)
 		local force = fwd * amt * 300
 		local d = make_dmg(st, amt, md.dmgtype, target_pos(victim), force, st.weapon)
 		victim:TakeDamageInfo(d)
-		if md.knock and victim:IsPlayer() then victim:SetVelocity(victim:GetVelocity() + fwd * md.knock + V(0, 0, md.knockup or 100)) end
+		if md.knock and victim:IsPlayer() then victim:SetVelocity(fwd * md.knock + V(0, 0, md.knockup or 100)) end
 		local ph = victim:GetPhysicsObject()
 		if IsValid(ph) and not victim:IsPlayer() and not victim:IsNPC() then ph:ApplyForceCenter(force) end
 		if victim:IsPlayer() and victim.ViewPunch then pcall(victim.ViewPunch, victim, A(-10 + random() * 4, random(-6, 6), 0)) end
@@ -1615,6 +1615,7 @@ local function fire_tick(st, now)
 	if now < (st.next_shot or 0) then return end
 	if st.brain ~= "turret" and not facing(st, t:GetPos(), 25) then return end
 	local wd = st.wdef
+	if not wd then st.firing = false return end
 	shoot_once(st, t, now)
 	st.clip = (st.clip or wd.clip or 30) - 1
 	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
@@ -2036,7 +2037,7 @@ BRAINS.roller = function(st, now)
 			local amt = melee_amount(st.melee)
 			local dir = (tp - pos):GetNormalized()
 			en:TakeDamageInfo(make_dmg(st, amt, DMG_SHOCK, target_pos(en), dir * amt * 100))
-			if en:IsPlayer() then en:SetVelocity(en:GetVelocity() + dir * (st.melee.knock or 300) + V(0, 0, st.melee.knockup or 150)) end
+			if en:IsPlayer() then en:SetVelocity(dir * (st.melee.knock or 300) + V(0, 0, st.melee.knockup or 150)) end
 			emit(st, st.melee.hit, 80)
 		end
 	else
@@ -2781,7 +2782,10 @@ local function lua_npc_think(st, now)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
 	elseif not st.sched then
 		local sel = t and t.SelectSchedule
-		if type(sel) == "function" then pcall(sel, e) end
+		if type(sel) == "function" then
+			local ok, err = pcall(sel, e)
+			if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		end
 	end
 	if st.task then task_tick(st, now) end
 	if st.moving and not st.attack and not st.firing then
@@ -2795,6 +2799,10 @@ end
 
 local function think(st, now)
 	st.thinkn = (st.thinkn or 0) + 1
+	if st.weapon and not IsValid(st.weapon) then
+		st.weapon = nil
+		st.wdef, st.melee = st.def.gun, st.def.melee
+	end
 	if st.npcstate == 0 and not st.def.nostate then st.npcstate = 1 end
 	if st.scene_until and now < st.scene_until then
 		sense(st, now)
@@ -2999,8 +3007,11 @@ function EntityMeta:TakeDamageInfo(dmg)
 		if st.npc then
 			if st.dead then return false end
 			if st.scripted then
+				local hp = self:Health()
 				local r = call_ent(self, "OnTakeDamage", dmg)
 				if r == true then return false end
+				-- The script has applied the damage itself, as most of them do.
+				if st.dead or not valid(self) or self:Health() ~= hp then return true end
 			end
 			return npc_damage(st, dmg)
 		end
@@ -3135,9 +3146,9 @@ local function npc_st(self) local i = IDX[self] local st = i and NPCS[i] if st a
 
 function NPCMeta:IsNPC() return true end
 function NPCMeta:Classify() local st = npc_st(self) if st then return st.cls end return class_of(self) end
-function NPCMeta:GetEnemy() local st = npc_st(self) if st and IsValid(st.enemy) then return st.enemy end end
+function NPCMeta:GetEnemy() local st = npc_st(self) if st and IsValid(st.enemy) then return st.enemy end return NULL end
 function NPCMeta:SetEnemy(e, newenemy) local st = npc_st(self) if not st then return end if IsValid(e) then set_enemy(st, e, CurTime()) else st.enemy = NULL end end
-function NPCMeta:GetTarget() local st = npc_st(self) if st and IsValid(st.target) then return st.target end end
+function NPCMeta:GetTarget() local st = npc_st(self) if st and IsValid(st.target) then return st.target end return NULL end
 function NPCMeta:SetTarget(e) local st = npc_st(self) if st then st.target = e end end
 function NPCMeta:UpdateEnemyMemory(e, pos) local st = npc_st(self) if st and IsValid(e) then local m = remember(st, e, CurTime()) if pos then m.pos = pos end end end
 function NPCMeta:ClearEnemyMemory(e) local st = npc_st(self) if not st then return end if IsValid(e) then st.mem[e] = nil if st.enemy == e then st.enemy = NULL end else st.mem = setmetatable({}, { __mode = "k" }) st.enemy = NULL end end

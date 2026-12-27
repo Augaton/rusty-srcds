@@ -142,7 +142,7 @@ pub fn model_meshes(mdl: &[u8], vvd: &[u8], vtx: &[u8], lod: usize, body: i32) -
                 let io = off(g, x.i32(g + 12)?)?;
                 let ns = x.i32(g + 16)?.max(0) as usize;
                 let so = off(g, x.i32(g + 20)?)?;
-                let mut local = Vec::with_capacity(nv);
+                let mut local = Vec::new();
                 for v in 0..nv {
                     let orig = x.u16(vo + v * 9 + 4)? as usize;
                     let vert = verts.get(model_vert_base + mesh_vert_off + orig)?.clone();

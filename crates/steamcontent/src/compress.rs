@@ -15,7 +15,7 @@ fn lzma_raw(props: &[u8], data: &[u8], size: usize) -> Result<Vec<u8>> {
     }
     let dict = u32::from_le_bytes(props[1..5].try_into().unwrap()).max(4096);
     let mut r = lzma_rust2::LzmaReader::new_with_props(data, size as u64, props[0], dict, None)?;
-    let mut out = Vec::with_capacity(size);
+    let mut out = Vec::with_capacity(size.min(1 << 26));
     r.read_to_end(&mut out)?;
     if out.len() != size {
         bail!("LZMA size mismatch {} != {size}", out.len());
@@ -80,7 +80,7 @@ fn zip(data: &[u8]) -> Result<Vec<u8>> {
     match method {
         0 => Ok(comp.to_vec()),
         8 => {
-            let mut out = Vec::with_capacity(usize_);
+            let mut out = Vec::with_capacity(usize_.min(1 << 26));
             flate2::read::DeflateDecoder::new(comp).read_to_end(&mut out)?;
             Ok(out)
         }

@@ -1,6 +1,5 @@
 use crate::server::{Server, PRODUCT_VERSION};
 use proto::connless::{Connect, PROTOCOL_STEAM};
-use proto::msg::Msg;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -414,13 +413,7 @@ pub fn frame(srv: &mut Server) {
     if retry {
         let pending: Vec<usize> = state().sessions.iter().filter(|s| !s.validated).map(|s| s.slot).collect();
         for slot in pending {
-            let reason = "Steam connection restarted, please reconnect";
-            if let Some(c) = srv.clients[slot].as_mut() {
-                c.queue_reliable(&[Msg::Disconnect(reason.to_string())]);
-                let net = srv.net.clone();
-                c.transmit(&net, None);
-            }
-            srv.drop_client(slot, reason);
+            srv.kick_slot(slot, "Steam connection restarted, please reconnect");
         }
         *GS.write().unwrap_or_else(|e| e.into_inner()) = None;
         {
@@ -604,12 +597,7 @@ fn on_validate(srv: &mut Server, steam_id: u64, response: AuthResponse, owner: u
         return;
     }
     let reason = if client_sid != steam_id { "Client dropped by server" } else { deny_reason(response) };
-    if let Some(c) = srv.clients[slot].as_mut() {
-        c.queue_reliable(&[Msg::Disconnect(reason.to_string())]);
-        let net = srv.net.clone();
-        c.transmit(&net, None);
-    }
-    srv.drop_client(slot, reason);
+    srv.kick_slot(slot, reason);
 }
 
 pub fn begin_auth(srv: &Server, slot: usize, from: SocketAddr, c: &Connect) -> Result<bool, String> {

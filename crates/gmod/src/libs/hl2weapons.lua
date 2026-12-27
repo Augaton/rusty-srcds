@@ -1535,6 +1535,13 @@ local function rpg_laser(W)
 		E.setint(IDX[S.dot], "prop:m_bIsOn", 1)
 	end
 end
+local DOTS = setmetatable({}, { __mode = "k" })
+__lemni_ihook_add("EntityRemoved", function(e)
+	local d = DOTS[e]
+	if not d then return end
+	DOTS[e] = nil
+	if IsValid(d) then d:Remove() end
+end)
 local function rpg_create_dot(W)
 	local S = W.s
 	if IsValid(S.dot) then return end
@@ -1545,6 +1552,7 @@ local function rpg_create_dot(W)
 		d:SetOwner(W.ply)
 		d:Spawn()
 		S.dot = d
+		DOTS[W.e] = d
 	end
 end
 local function rpg_start_guiding(W)
@@ -2330,8 +2338,8 @@ end
 local STEP = {}
 STEP.bolt = function(p, dt, t)
 	local e = p.e
-	if p.stuck then return t < p.stuck end
-	if t > p.die then return false end
+	if t > (p.stuck or p.die) then e:Remove() return false end
+	if p.stuck then return true end
 	local tr, to = proj_move(p, dt, { e, p.ply })
 	if tr.Hit then
 		local ent = tr.Entity
@@ -2346,6 +2354,7 @@ STEP.bolt = function(p, dt, t)
 			d:SetDamageForce(dir * p.dmg * 300)
 			ent:TakeDamageInfo(d)
 			e:EmitSound("Weapon_Crossbow.BoltHitBody")
+			e:Remove()
 			return false
 		end
 		e:EmitSound("Weapon_Crossbow.BoltHitWorld")
@@ -2426,7 +2435,8 @@ STEP.cball = function(p, dt, t)
 	if t > p.die then boom() return false end
 	local from = e:GetPos()
 	local to = from + p.vel * dt
-	local tr = util.TraceHull({ start = from, endpos = to, mins = Vector(-10, -10, -10), maxs = Vector(10, 10, 10), filter = { e, p.ply }, mask = MASK_SHOT_ })
+	p.skip = p.skip or { e, p.ply }
+	local tr = util.TraceHull({ start = from, endpos = to, mins = Vector(-10, -10, -10), maxs = Vector(10, 10, 10), filter = p.skip, mask = MASK_SHOT_ })
 	if tr.Hit then
 		local ent = tr.Entity
 		if IsValid(ent) and (ent:IsPlayer() or ent:IsNPC()) then
@@ -2438,6 +2448,7 @@ STEP.cball = function(p, dt, t)
 			d:SetDamagePosition(tr.HitPos)
 			d:SetDamageForce(p.vel * 100)
 			ent:TakeDamageInfo(d)
+			p.skip[#p.skip + 1] = ent
 			e:SetPos(tr.HitPos)
 			return true
 		end

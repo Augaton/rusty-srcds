@@ -114,14 +114,18 @@ impl Parser {
             true
         }
     }
-    fn block(&mut self) -> Vec<(String, KvValue)> {
+    fn block(&mut self, depth: usize) -> Vec<(String, KvValue)> {
         let mut out = Vec::new();
+        if depth > 64 {
+            self.pos = self.toks.len();
+            return out;
+        }
         loop {
             let key = match self.next() {
                 None | Some(Tok::Close) => return out,
                 Some(Tok::Str(s)) => s,
                 Some(Tok::Open) => {
-                    self.block();
+                    self.block(depth + 1);
                     continue;
                 }
                 Some(Tok::Cond(_)) => continue,
@@ -129,7 +133,7 @@ impl Parser {
             let keep_key = self.cond();
             match self.next() {
                 Some(Tok::Open) => {
-                    let b = self.block();
+                    let b = self.block(depth + 1);
                     let keep = self.cond() && keep_key;
                     if keep {
                         out.push((key, KvValue::Block(b)));
@@ -150,7 +154,7 @@ impl Parser {
 
 pub fn parse(src: &str) -> Vec<(String, KvValue)> {
     let mut p = Parser { toks: tokenize(src), pos: 0 };
-    p.block()
+    p.block(0)
 }
 
 #[cfg(test)]

@@ -197,9 +197,11 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
             let EVal::Vec(b) = v else { return Some(false) };
             if idx >= 1 {
                 if let Some(Some(p)) = g.players.get_mut(idx - 1) {
-                    p.mv.base_velocity = *b;
+                    // Several impulses can reach a player before their next command: they add up.
+                    let sum = if p.vel_impulse { std::array::from_fn(|i| p.mv.base_velocity[i] + b[i]) } else { *b };
+                    p.mv.base_velocity = sum;
                     p.vel_impulse = true;
-                    g.world.set(idx, "m_vecBaseVelocity", Value::Vector(*b));
+                    g.world.set(idx, "m_vecBaseVelocity", Value::Vector(sum));
                     return Some(true);
                 }
             }

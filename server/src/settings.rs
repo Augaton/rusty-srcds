@@ -366,17 +366,27 @@ impl Settings {
 
     pub fn load_or_create(dir: &Path) -> Self {
         let path = dir.join("lemni.ini");
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
+        match std::fs::read(&path) {
+            // Saved in another encoding: use what can be read and leave the file as it is.
+            Ok(raw) if std::str::from_utf8(&raw).is_err() => {
+                eprintln!("[Lemni] {} is not UTF-8 text, accented characters may be read wrongly", path.display());
+                Self::parse(&String::from_utf8_lossy(&raw), path)
+            }
+            Ok(raw) => {
+                let text = String::from_utf8_lossy(&raw).into_owned();
                 let cleaned = upgrade_old(&text);
                 let changed = cleaned != text;
                 let text = cleaned;
                 if let Some(merged) = merge_missing(&text) {
-                    let _ = std::fs::write(&path, merged);
+                    let _ = vfs::write_atomic(&path, merged);
                 } else if changed {
-                    let _ = std::fs::write(&path, &text);
+                    let _ = vfs::write_atomic(&path, &text);
                 }
                 Self::parse(&text, path)
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("[Lemni] cannot read {}: {e}, using the default settings", path.display());
+                Settings { path, ..Settings::default() }
             }
             Err(_) => {
                 let _ = std::fs::write(&path, TEMPLATE.replace('\n', if cfg!(windows) { "\r\n" } else { "\n" }));

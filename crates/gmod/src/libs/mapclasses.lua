@@ -778,6 +778,11 @@ PHYSBOX.init = function(e, s, kv)
 		end
 	end)
 end
+PHYSBOX.damage = function(e, s, dmg)
+	local ph, f = e:GetPhysicsObject(), dmg:GetDamageForce()
+	if IsValid(ph) and f:LengthSqr() > 0 and band(dmg:GetDamageType(), 2048) == 0 then ph:ApplyForceOffset(f, dmg:GetDamagePosition()) end
+	return BREAKABLE.damage(e, s, dmg)
+end
 PHYSBOX.input.wake = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:Wake() end end
 PHYSBOX.input.sleep = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:Sleep() end end
 PHYSBOX.input.enablemotion = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:EnableMotion(true) ph:Wake() end end
@@ -992,10 +997,6 @@ local function tt_pass(e, s, node, reverse)
 	if nsp ~= 0 then tt_set_speed(e, s, (s.spd < 0) and -nsp or nsp) end
 	if hasf(ns, 2) then ns.outputs = ns.outputs and ns.outputs or nil end
 	if hasf(ns, 8) then tt_set_speed(e, s, 0) end
-	if hasf(ns, 16) then
-		local nx = path_next(node, false)
-		if nx then e:SetPos(nx:GetPos() + Vector(0, 0, s.height)) fire(nx, "OnTeleport", e) end
-	end
 end
 TT.cont = function(e, s, t, dt)
 	if s.spd == 0 then M.CONT[e] = nil return end
@@ -1015,6 +1016,10 @@ TT.cont = function(e, s, t, dt)
 		local tp = tgt:GetPos() + Vector(0, 0, s.height)
 		local d = tp - pos
 		local dist = d:Length()
+		-- Spawnflag 16 of a node is "teleport to this path track".
+		local tn = STATE[reverse and s.node or tgt]
+		local tele = tn and hasf(tn, 16)
+		if tele then dist = 0 end
 		if not s.fixed and dist > 0.01 then
 			local a = (reverse and -d or d):Angle()
 			ang = Angle(s.nopitch and 0 or a.p, a.y, 0)
@@ -1024,6 +1029,7 @@ TT.cont = function(e, s, t, dt)
 			remaining = remaining - dist
 			if reverse then s.target = s.node s.node = tgt else s.node = tgt s.target = path_next(tgt, false) end
 			tt_pass(e, s, tgt, reverse)
+			if tele then fire(tgt, "OnTeleport", e) end
 			if s.spd == 0 then break end
 			reverse = s.spd < 0
 		else
@@ -1212,7 +1218,7 @@ PUSH.touch = function(e, s, o)
 		if mt == MOVETYPE_LADDER and not hasf(s, 256) then return end
 		local push = dir * s.speed
 		if hasf(s, 128) then
-			o:SetVelocity(o:GetVelocity() + push)
+			o:SetVelocity(push)
 			if push.z > 0 then E.setint(IDX[o], "groundentity_clear", 1) end
 			e:Remove()
 			return

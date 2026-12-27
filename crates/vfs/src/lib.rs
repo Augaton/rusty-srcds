@@ -45,6 +45,24 @@ pub enum VfsError {
     Corrupt(&'static str),
 }
 
+/// Replaces a file in one step, so that a crash or a full disk while saving leaves the previous version.
+pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if let Err(e) = std::fs::write(&tmp, &data) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        // The target cannot be replaced, for example when a container mounts that single file.
+        let r = std::fs::write(path, &data);
+        let _ = std::fs::remove_file(&tmp);
+        return r;
+    }
+    Ok(())
+}
+
 pub fn normalize(p: &str) -> String {
     let mut out = String::with_capacity(p.len());
     let mut prev_slash = true;
@@ -696,6 +714,18 @@ impl GameLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_write_replaces_the_file() {
+        let dir = std::env::temp_dir().join(format!("lemni_vfs_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("banned_user.cfg");
+        write_atomic(&file, "old and longer").unwrap();
+        write_atomic(&file, "new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn normalize_paths() {

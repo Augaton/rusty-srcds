@@ -1,6 +1,6 @@
 use bitbuf::{BitReader, BitWriter};
 use proto::lzss;
-use proto::msg::{Bits, CreateStringTable, Msg};
+use proto::msg::{Bits, CreateStringTable, Msg, UPDATE_STRINGTABLE_LENGTH_BITS};
 use std::collections::HashMap;
 
 pub const SUBSTRING_BITS: u32 = 5;
@@ -144,8 +144,8 @@ impl StringTable {
                 if r.read_bit()? {
                     let h = r.read_ubits(5)? as usize;
                     let n = r.read_ubits(SUBSTRING_BITS)? as usize;
-                    let base = history.get(h).cloned().unwrap_or_default();
-                    let mut s: String = base.chars().take(n).collect();
+                    let base = history.get(h).map(String::as_str).unwrap_or_default();
+                    let mut s = base[..base.floor_char_boundary(n)].to_string();
                     s.push_str(&r.read_cstr(MAX_STRING_LEN)?);
                     Some(s)
                 } else {
@@ -214,6 +214,8 @@ impl StringTable {
             let mut best: Option<(usize, usize)> = None;
             for (hi, h) in history.iter().enumerate() {
                 let common = h.bytes().zip(e.string.bytes()).take_while(|(a, b)| a == b).count().min((1 << SUBSTRING_BITS) - 1);
+                // Two names may differ, or reach the limit, in the middle of an accented letter.
+                let common = e.string.floor_char_boundary(common);
                 if common >= 3 && best.is_none_or(|(_, c)| common > c) {
                     best = Some((hi, common));
                 }
@@ -281,13 +283,20 @@ impl StringTable {
         }))
     }
 
-    pub fn update_message(&self, indices: &[usize]) -> Option<Msg> {
+    /// Usually one message; several when the changes do not fit the length field of a single one.
+    pub fn update_messages(&self, indices: &[usize]) -> Vec<Msg> {
         if indices.is_empty() {
-            return None;
+            return Vec::new();
         }
         let mut w = BitWriter::new();
         self.write_update(&mut w, indices);
-        Some(Msg::UpdateStringTable { table_id: self.id as u32, changed: indices.len() as u32, data: Bits::from_writer(&w) })
+        if w.bits_written() >> UPDATE_STRINGTABLE_LENGTH_BITS != 0 && indices.len() > 1 {
+            let (a, b) = indices.split_at(indices.len() / 2);
+            let mut msgs = self.update_messages(a);
+            msgs.extend(self.update_messages(b));
+            return msgs;
+        }
+        vec![Msg::UpdateStringTable { table_id: self.id as u32, changed: indices.len() as u32, data: Bits::from_writer(&w) }]
     }
 
     pub fn from_create(id: usize, c: &CreateStringTable) -> Result<Self, TableError> {
@@ -343,6 +352,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_that_differ_inside_an_accented_letter() {
+        let mut t = StringTable::new(1, "networkstring", 4096, None);
+        let long = "a".repeat(30);
+        let names = ["chaîné".to_string(), "chaînè".to_string(), format!("{long}é1"), format!("{long}é2")];
+        for n in &names {
+            t.add(n, None, 1).unwrap();
+        }
+        let Msg::CreateStringTable(c) = t.create_message() else { panic!() };
+        let back = StringTable::from_create(1, &c).unwrap();
+        assert_eq!(back.entries.iter().map(|e| e.string.clone()).collect::<Vec<_>>(), names);
+    }
+
+    #[test]
+    fn large_updates_are_split() {
+        let mut t = StringTable::new(1, "client_lua_files", 8192, None);
+        for i in 0..5000 {
+            t.add(&format!("{i}/file.lua"), Some(vec![i as u8; 32]), 2).unwrap();
+        }
+        let msgs = t.update_messages(&t.changed_since(1));
+        assert!(msgs.len() > 1);
+        let mut mirror = StringTable::new(1, "client_lua_files", 8192, None);
+        for m in &msgs {
+            let mut w = BitWriter::new();
+            proto::msg::encode(m, &mut w);
+            let Ok(Msg::UpdateStringTable { changed, data, .. }) = proto::msg::decode(&mut BitReader::new(w.as_bytes()), proto::msg::Dir::ServerToClient) else { panic!() };
+            mirror.parse_update(&mut data.reader(), changed as usize).unwrap();
+        }
+        assert_eq!(mirror.entries, t.entries);
+    }
+
+    #[test]
     fn roundtrip_create_and_update() {
         let mut t = StringTable::new(1, "modelprecache", 8192, Some((1, 2)));
         for i in 0..300 {
@@ -364,7 +404,7 @@ mod tests {
         t2.add("c", Some(vec![9; 5000]), 2).unwrap();
         let ch = t2.changed_since(1);
         assert_eq!(ch, vec![2]);
-        let up = t2.update_message(&ch).unwrap();
+        let up = t2.update_messages(&ch).remove(0);
         let mut mirror = StringTable::new(2, "userinfo", 256, None);
         mirror.add("a", Some(vec![1, 2, 3]), 1).unwrap();
         mirror.add("b", None, 1).unwrap();

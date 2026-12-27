@@ -101,6 +101,10 @@ pub struct BanStore {
     order: Vec<Key>,
     pub seen: HashMap<u64, Seen>,
     dirty: bool,
+    /// The file exists but could not be read: saving would replace every ban with an empty list.
+    unreadable: bool,
+    /// Bans the server made by itself, forgotten when it stops, as srcds does.
+    memory_only: HashSet<u64>,
 }
 
 const MAX_SEEN_IPS: usize = 16;
@@ -136,8 +140,15 @@ pub fn valid_token(t: &str) -> bool {
 impl BanStore {
     pub fn load(path: &Path) -> Self {
         let mut s = BanStore { path: path.to_path_buf(), next_gid: 1, ..Default::default() };
-        if let Ok(text) = std::fs::read_to_string(path) {
-            for line in text.lines() {
+        let raw = std::fs::read(path).unwrap_or_else(|e| {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::error!("cannot read the ban list {}: {e}. Bans made now are not saved until this is fixed and the server restarted.", path.display());
+                s.unreadable = true;
+            }
+            Vec::new()
+        });
+        {
+            for line in String::from_utf8_lossy(&raw).lines() {
                 let f: Vec<&str> = line.split('\t').collect();
                 match f.first().copied() {
                     Some("G") if f.len() >= 7 => {
@@ -181,16 +192,16 @@ impl BanStore {
     }
 
     pub fn save_if_dirty(&mut self) {
-        if !self.dirty {
+        if !self.dirty || self.unreadable {
             return;
         }
         self.dirty = false;
         let mut out = String::new();
-        for (gid, g) in &self.groups {
+        for (gid, g) in self.groups.iter().filter(|(gid, _)| !self.memory_only.contains(gid)) {
             out.push_str(&format!("G\t{gid}\t{}\t{}\t{}\t{}\t{}\n", g.expires, g.created, if g.kind == Kind::Ip { "ip" } else { "id" }, esc(&g.by), esc(&g.reason)));
         }
         for k in &self.order {
-            let Some(gid) = self.keys.get(k) else { continue };
+            let Some(gid) = self.keys.get(k).filter(|gid| !self.memory_only.contains(gid)) else { continue };
             match k {
                 Key::Id(s) => out.push_str(&format!("K\t{gid}\tid\t{s}\n")),
                 Key::Ip(ip) => out.push_str(&format!("K\t{gid}\tip\t{ip}\n")),
@@ -204,9 +215,8 @@ impl BanStore {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let tmp = self.path.with_extension("tmp");
-        if std::fs::write(&tmp, out).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.path);
+        if let Err(e) = vfs::write_atomic(&self.path, out) {
+            tracing::error!("cannot save the ban list {}: {e}", self.path.display());
         }
     }
 
@@ -253,7 +263,7 @@ impl BanStore {
         let gid = self.next_gid;
         self.next_gid += 1;
         let t = now();
-        let expires = if minutes > 0.0 { t + (minutes * 60.0).round().max(1.0) as u64 } else { 0 };
+        let expires = if minutes > 0.0 { t.saturating_add((minutes * 60.0).round().max(1.0) as u64) } else { 0 };
         self.groups.insert(gid, Group { kind, expires, created: t, by: by.to_string(), reason: reason.to_string() });
         self.dirty = true;
         gid
@@ -282,7 +292,7 @@ impl BanStore {
             if let Some(g) = self.groups.get_mut(&old) {
                 if g.kind == Kind::Id {
                     let t = now();
-                    g.expires = if minutes > 0.0 { t + (minutes * 60.0).round().max(1.0) as u64 } else { 0 };
+                    g.expires = if minutes > 0.0 { t.saturating_add((minutes * 60.0).round().max(1.0) as u64) } else { 0 };
                     g.created = t;
                     g.by = by.to_string();
                     if !reason.is_empty() {
@@ -344,9 +354,10 @@ impl BanStore {
             if self.groups.get(&old).map(|g| g.kind) == Some(Kind::Ip) {
                 let t = now();
                 if let Some(g) = self.groups.get_mut(&old) {
-                    g.expires = if minutes > 0.0 { t + (minutes * 60.0).round().max(1.0) as u64 } else { 0 };
+                    g.expires = if minutes > 0.0 { t.saturating_add((minutes * 60.0).round().max(1.0) as u64) } else { 0 };
                     g.created = t;
                 }
+                self.memory_only.remove(&old);
                 self.dirty = true;
                 self.refresh_filter();
                 return old;
@@ -358,6 +369,16 @@ impl BanStore {
         self.attach(Key::Ip(ip), gid);
         self.refresh_filter();
         gid
+    }
+
+    /// A scanner that hits the RCON port through a proxy or a NAT gets the address of the gateway banned, and
+    /// every player with it: a restart must be enough to undo that.
+    pub fn keep_in_memory(&mut self, ip: IpAddr) {
+        if let Some(gid) = self.keys.get(&Key::Ip(ip)).copied() {
+            if self.groups.get(&gid).map(|g| g.kind) == Some(Kind::Ip) {
+                self.memory_only.insert(gid);
+            }
+        }
     }
 
     pub fn unban_ip(&mut self, ip: IpAddr) -> bool {
@@ -485,5 +506,33 @@ impl BanStore {
 
     pub fn group_keys(&self, gid: u64) -> Vec<Key> {
         self.order.iter().filter(|k| self.keys.get(*k) == Some(&gid)).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_bans_end_with_the_server() {
+        let dir = std::env::temp_dir().join(format!("lemni-bans-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bans.db");
+        let (gateway, player): (IpAddr, IpAddr) = ("172.18.0.1".parse().unwrap(), "203.0.113.9".parse().unwrap());
+        let mut b = BanStore::load(&path);
+        b.ban_ip(player, 0.0, "Console");
+        b.ban_ip(gateway, 0.0, "Console");
+        b.keep_in_memory(gateway);
+        assert_eq!(b.ip_list().len(), 2);
+        b.save_if_dirty();
+        let mut b = BanStore::load(&path);
+        assert_eq!(b.ip_list().iter().map(|x| x.0).collect::<Vec<_>>(), [player]);
+        // An administrator who bans the same address afterwards means it.
+        b.ban_ip(gateway, 0.0, "Console");
+        b.keep_in_memory(gateway);
+        b.ban_ip(gateway, 0.0, "Console");
+        b.save_if_dirty();
+        assert_eq!(BanStore::load(&path).ip_list().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -265,6 +265,8 @@ pub struct Hit {
     pub at: usize,
 }
 
+/// Longest text the evaluator builds, so that a script cannot make the scanner fill the memory.
+const MAX_VALUE: usize = 1 << 22;
 const HIGH: u8 = 0;
 const MEDIUM: u8 = 1;
 
@@ -489,7 +491,7 @@ impl<'a> Ctx<'a> {
             cv.pieces += c2.pieces;
             cv.plain.extend(c2.plain);
             j = j2;
-            if cv.v.len() > 1 << 22 {
+            if cv.v.len() > MAX_VALUE {
                 return None;
             }
         }
@@ -603,6 +605,9 @@ impl<'a> Ctx<'a> {
                                 cv.v.extend_from_slice(&sep);
                             }
                             cv.v.extend_from_slice(&it.v);
+                            if cv.v.len() > MAX_VALUE {
+                                return None;
+                            }
                             cv.hard |= it.hard;
                             cv.pieces += it.pieces;
                             cv.plain.extend(it.plain);
@@ -623,6 +628,9 @@ impl<'a> Ctx<'a> {
                                     b's' => {
                                         let x = it.next()?;
                                         v.extend_from_slice(&x.v);
+                                        if v.len() > MAX_VALUE {
+                                            return None;
+                                        }
                                         pieces += 1;
                                     }
                                     _ => return None,

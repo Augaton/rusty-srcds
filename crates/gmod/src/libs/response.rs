@@ -832,9 +832,12 @@ impl System {
                 }
                 continue;
             }
+            t.unget = true;
+            if t.is_root() {
+                break;
+            }
             self.instanced += 1;
             let sz = format!("[{}{:03}]", name, self.instanced);
-            t.unget = true;
             if let Some(i) = self.parse_one_criterion(t, &sz) {
                 rule.criteria.push(i);
             }

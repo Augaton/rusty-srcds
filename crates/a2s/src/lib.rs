@@ -1,4 +1,6 @@
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -186,15 +188,16 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     }
 }
 
+/// Challenges derived from the address and a secret, so that a flood of spoofed requests stores nothing.
 pub struct ChallengeTable {
-    secret: u64,
+    secret: RandomState,
     window: Duration,
     epoch: Instant,
 }
 
 impl Default for ChallengeTable {
     fn default() -> Self {
-        Self { secret: rand::random(), window: Duration::from_secs(30), epoch: Instant::now() }
+        Self { secret: RandomState::new(), window: Duration::from_secs(30), epoch: Instant::now() }
     }
 }
 
@@ -204,17 +207,7 @@ impl ChallengeTable {
     }
 
     fn make(&self, ip: IpAddr, bucket: u64) -> u32 {
-        let mut h: u64 = self.secret ^ bucket.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let bytes: Vec<u8> = match ip {
-            IpAddr::V4(a) => a.octets().to_vec(),
-            IpAddr::V6(a) => a.octets().to_vec(),
-        };
-        for b in bytes {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100_0000_01B3);
-        }
-        h ^= h >> 29;
-        let v = (h ^ (h >> 32)) as u32;
+        let v = self.secret.hash_one((ip, bucket)) as u32;
         if v == u32::MAX || v == 0 {
             1
         } else {
@@ -253,8 +246,9 @@ pub trait InfoSource {
 impl Responder {
     fn allow(&mut self, ip: IpAddr) -> bool {
         let now = Instant::now();
+        // Counters only cover one second: dropping them all is cheap, scanning them on every packet is not.
         if self.rate.len() > 65536 {
-            self.rate.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(2));
+            self.rate.clear();
         }
         let e = self.rate.entry(ip).or_insert((now, 0));
         if now.duration_since(e.0) >= Duration::from_secs(1) {
@@ -315,6 +309,15 @@ mod tests {
         };
         let stock: &[u8] = b"\xff\xff\xff\xffI\x11My Garry's Mod Server\x00gm_flatgrass\x00garrysmod\x00Sandbox\x00\xa0\x0f\x00\x04\x00dw\x00\x002026.04.29\x00\xb1\x87i\x01\xec\xc0\x1c\xc4\xcd@\x01gm:sandbox gmc:other ver:261112\x00\xa0\x0f\x00\x00\x00\x00\x00\x00";
         assert_eq!(encode_info(&info), stock);
+    }
+
+    #[test]
+    fn challenges_belong_to_one_address() {
+        let t = ChallengeTable::default();
+        let (a, b): (IpAddr, IpAddr) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
+        assert!(t.check(a, t.issue(a)));
+        assert!(!t.check(b, t.issue(a)));
+        assert!(!t.check(a, 0) && !t.check(a, u32::MAX));
     }
 
     #[test]

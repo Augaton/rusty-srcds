@@ -218,7 +218,12 @@ fn main() -> Result<()> {
                 return;
             }
             let stdin = std::io::stdin();
-            for line in stdin.lock().lines().map_while(Result::ok) {
+            let mut stdin = stdin.lock();
+            let mut buf = Vec::new();
+            // Bytes, not `lines()`: that one stops for good at the first line that is not UTF-8.
+            while matches!(stdin.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+                let line = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
+                buf.clear();
                 if console_tx.send(line).is_err() {
                     break;
                 }
@@ -265,9 +270,9 @@ fn main() -> Result<()> {
     }
     stockcmds::apply_engine_startup(&mut srv);
     let server_cfg = srv.cfg.game_dir.join("cfg").join("server.cfg");
-    if let Ok(text) = std::fs::read_to_string(&server_cfg) {
+    if server_cfg.is_file() {
         tracing::info!("executing {}", server_cfg.display());
-        srv.guard_ini(|s| s.exec(&text));
+        srv.guard_ini(|s| s.exec_file("server.cfg"));
     }
     let is_level_cmd = |c: &String| {
         let first = cvar::tokenize(c).first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
@@ -286,19 +291,23 @@ fn main() -> Result<()> {
         srv.change_level("gm_flatgrass");
     }
     srv.boot_lua();
-    if let Ok(text) = std::fs::read_to_string(&server_cfg) {
-        srv.guard_ini(|s| s.exec(&text));
+    if server_cfg.is_file() {
+        srv.guard_ini(|s| s.exec_file("server.cfg"));
     }
     srv.refresh_query();
     updater::spawn_background(lemni);
+    watchdog::stop_cleanly_on_signal();
     srv.run();
     srv.shutdown_lua();
+    srv.save_lua_archive();
+    srv.bans.save_if_dirty();
     console::flush_output();
     steam::shutdown();
-    let restart = updater::RESTART_FOR_UPDATE.load(std::sync::atomic::Ordering::Relaxed);
+    let restart = updater::RESTART.load(std::sync::atomic::Ordering::Relaxed) && !watchdog::close_requested();
     console::flush_output();
     if restart {
         updater::apply_staged_and_relaunch();
+        updater::relaunch(None);
     }
     watchdog::exit_now(0);
 }

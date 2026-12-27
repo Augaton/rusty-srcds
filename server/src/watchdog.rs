@@ -71,6 +71,13 @@ pub fn child_setup() {
     win::close_handler();
 }
 
+/// From here on, a stop signal ends the main loop instead of the process, so that the ShutDown hook runs and
+/// everything is saved. Not earlier: nothing looks at the request while the server is still starting.
+pub fn stop_cleanly_on_signal() {
+    #[cfg(unix)]
+    unix::catch_stop();
+}
+
 pub fn run_if_enabled(enabled: bool) {
     if !wanted(enabled) {
         return;
@@ -80,7 +87,10 @@ pub fn run_if_enabled(enabled: bool) {
     #[cfg(windows)]
     let job = win::setup();
     #[cfg(unix)]
-    unix::setup();
+    {
+        unix::setup();
+        crate::lineedit::save();
+    }
     let mut delay = 5u64;
     loop {
         let started = Instant::now();
@@ -104,6 +114,9 @@ pub fn run_if_enabled(enabled: bool) {
                 std::process::exit(1);
             }
         };
+        // A server that crashed leaves the terminal without echo.
+        #[cfg(unix)]
+        crate::lineedit::restore();
         if clean_exit(&status) {
             std::process::exit(status.code().unwrap_or(0));
         }
@@ -113,10 +126,12 @@ pub fn run_if_enabled(enabled: bool) {
             delay = 5;
         }
         eprintln!("[Lemni] Server stopped unexpectedly ({}), restarting in {delay} seconds", describe(&status));
-        std::thread::sleep(Duration::from_secs(delay));
-        #[cfg(unix)]
-        if unix::stopping() {
-            std::process::exit(0);
+        for _ in 0..delay * 5 {
+            #[cfg(unix)]
+            if unix::stopping() {
+                std::process::exit(0);
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 }
@@ -191,6 +206,8 @@ mod unix {
     unsafe extern "C" {
         fn signal(signum: c_int, handler: usize) -> usize;
         fn kill(pid: c_int, sig: c_int) -> c_int;
+        fn alarm(seconds: u32) -> u32;
+        fn getpid() -> c_int;
         #[cfg(target_os = "linux")]
         fn prctl(option: c_int, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> c_int;
     }
@@ -200,11 +217,35 @@ mod unix {
 
     extern "C" fn on_signal(sig: c_int) {
         STOPPING.store(true, Ordering::SeqCst);
-        if sig != 2 {
-            let pid = CHILD.load(Ordering::SeqCst);
-            if pid > 0 {
-                unsafe { kill(pid, sig) };
+        let pid = CHILD.load(Ordering::SeqCst);
+        if pid > 0 {
+            unsafe { kill(pid, sig) };
+        }
+    }
+
+    const STOP_WAIT_SECONDS: u32 = 15;
+
+    extern "C" fn on_stop(sig: c_int) {
+        super::CLOSE_REQUESTED.store(true, Ordering::Relaxed);
+        unsafe {
+            // A shutdown that takes too long ends with the alarm.
+            let left = alarm(STOP_WAIT_SECONDS);
+            if left == 0 {
+                return;
             }
+            alarm(left);
+            // systemd and a terminal signal the whole group, so the same request arrives twice: directly and
+            // through the supervisor. Only a second signal more than a second later ends the process at once.
+            if left < STOP_WAIT_SECONDS - 1 {
+                signal(sig, 0);
+                kill(getpid(), sig);
+            }
+        }
+    }
+
+    pub fn catch_stop() {
+        for sig in [1, 2, 15] {
+            unsafe { signal(sig, on_stop as usize) };
         }
     }
 

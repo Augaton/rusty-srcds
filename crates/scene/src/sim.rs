@@ -311,15 +311,14 @@ impl Runner {
                 pending.push((i, d));
             }
         }
-        pending.sort_by(|a, b| {
-            if event_less(sc, a.0, b.0) {
-                Ordering::Less
-            } else if event_less(sc, b.0, a.0) {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
+        // Not `sort_by`: `event_less` is not a total order, and the standard sort panics when it notices.
+        for i in 1..pending.len() {
+            let mut j = i;
+            while j > 0 && event_less(sc, pending[j].0, pending[j - 1].0) {
+                pending.swap(j, j - 1);
+                j -= 1;
             }
-        });
+        }
         for (i, d) in pending {
             self.process(sc, i, d, out);
         }

@@ -168,10 +168,7 @@ impl Server {
     }
 
     pub fn engine_command(&mut self, cmd: &str, toks: &[String], stmt: &str) -> bool {
-        let rest = {
-            let t = stmt.trim_start();
-            t[toks.first().map(|s| s.len()).unwrap_or(0).min(t.len())..].trim().to_string()
-        };
+        let rest = cvar::args_after_command(stmt).to_string();
         match cmd {
             "stats" => self.cmd_stats(),
             "tps" => self.cmd_tps(),
@@ -970,21 +967,14 @@ impl Server {
     }
 
     fn cmd_restart(&mut self) {
-        let exe = std::env::current_exe();
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        if let Ok(exe) = exe {
-            let slots: Vec<usize> = self.clients.iter().flatten().map(|c| c.slot).collect();
-            for s in slots {
-                if let Some(c) = self.clients.get_mut(s).and_then(|c| c.as_mut()) {
-                    c.queue_reliable(&[proto::msg::Msg::StringCmd("retry".to_string())]);
-                    let net = self.net.clone();
-                    c.transmit(&net, None);
-                }
-            }
-            if std::process::Command::new(exe).args(args).spawn().is_ok() {
-                self.quit = true;
-            }
+        let net = self.net.clone();
+        for c in self.clients.iter_mut().flatten() {
+            c.queue_reliable(&[proto::msg::Msg::StringCmd("retry".to_string())]);
+            c.transmit(&net, None);
         }
+        // Not started from here: this process still holds the port, and its children end with it.
+        crate::updater::RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.quit = true;
     }
 
     fn cmd_writeconfig(&mut self, toks: &[String]) {

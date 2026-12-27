@@ -554,6 +554,7 @@ local function pickup_shutdown(ply, thrown)
 	if ply.SetUseEntity then ply:SetUseEntity(NULL) end
 	carry_hide_weapon(ply, false)
 end
+__lemni_ihook_add("PlayerDisconnected", function(ply) pickup_shutdown(ply, false) end)
 function PlayerMeta:PickupObject(ent)
 	if not IsValid(ent) or ent:IsPlayer() then return end
 	if CARRY[self] then return end

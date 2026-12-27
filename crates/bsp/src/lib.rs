@@ -28,6 +28,8 @@ pub enum BspError {
     LumpSize(usize),
     #[error("lzma: {0}")]
     Lzma(String),
+    #[error("lump {0} refers to data that does not exist")]
+    LumpIndex(usize),
 }
 
 pub type Result<T> = std::result::Result<T, BspError>;
@@ -87,7 +89,31 @@ impl Bsp {
                 bsp.decompressed[i] = Some(d);
             }
         }
+        bsp.check_tree()?;
         Ok(bsp)
+    }
+
+    /// The traces walk the node tree without checking it: a damaged file would crash them, or make them run forever.
+    fn check_tree(&self) -> Result<()> {
+        const MAX_DEPTH: u32 = 4096;
+        let nodes = self.nodes()?;
+        let planes = self.lump(LUMP_PLANES).len() / 20;
+        let mut seen = vec![0u32; nodes.len()];
+        for (m, model) in (1u32..).zip(self.models()?) {
+            let mut stack = vec![(model.head_node, 0u32)];
+            while let Some((n, depth)) = stack.pop() {
+                if n < 0 {
+                    continue;
+                }
+                let nd = nodes.get(n as usize).ok_or(BspError::LumpIndex(LUMP_NODES))?;
+                if depth > MAX_DEPTH || seen[n as usize] == m || nd.plane < 0 || nd.plane as usize >= planes {
+                    return Err(BspError::LumpIndex(LUMP_NODES));
+                }
+                seen[n as usize] = m;
+                stack.extend(nd.children.map(|c| (c, depth + 1)));
+            }
+        }
+        Ok(())
     }
 
     pub fn file_bytes(&self) -> &[u8] {
@@ -138,8 +164,8 @@ impl Bsp {
             if o + 16 > raw.len() {
                 break;
             }
-            let fileofs = i(raw, o + 8) as usize;
-            let filelen = i(raw, o + 12) as usize;
+            let fileofs = i(raw, o + 8).max(0) as usize;
+            let filelen = i(raw, o + 12).max(0) as usize;
             let start = if fileofs >= self.gl_orig { fileofs - self.gl_orig + base } else { base + fileofs };
             out.push((start, start + filelen));
         }
@@ -333,7 +359,14 @@ impl Bsp {
 
     pub fn static_props(&self) -> Vec<StaticProp> {
         let Some(g) = self.game_lumps().into_iter().find(|g| g.id == u32::from_be_bytes(*b"sprp")) else { return Vec::new() };
-        let d = g.data;
+        let unpacked;
+        let d = if g.data.starts_with(&LZMA_ID.to_le_bytes()) {
+            let Ok(u) = decompress_valve_lzma(g.data) else { return Vec::new() };
+            unpacked = u;
+            unpacked.as_slice()
+        } else {
+            g.data
+        };
         let rd = |o: usize| -> Option<i32> { d.get(o..o + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap())) };
         let mut o = 0usize;
         let Some(nd) = rd(o).filter(|n| (0..65536).contains(n)) else { return Vec::new() };
@@ -354,7 +387,7 @@ impl Bsp {
             return Vec::new();
         }
         let f = |b: usize| f32::from_le_bytes(d[b..b + 4].try_into().unwrap());
-        let mut out = Vec::with_capacity(np as usize);
+        let mut out = Vec::new();
         for k in 0..np as usize {
             let b = o + k * size;
             if b + 31 > d.len() {
@@ -374,7 +407,7 @@ impl Bsp {
             return Vec::new();
         }
         let n = i(raw, 0).max(0) as usize;
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::new();
         for k in 0..n {
             let o = 4 + k * 16;
             if o + 16 > raw.len() {
@@ -383,12 +416,13 @@ impl Bsp {
             let id = u32::from_le_bytes(raw[o..o + 4].try_into().unwrap());
             let flags = u16le(raw, o + 4);
             let version = u16le(raw, o + 6);
-            let fileofs = i(raw, o + 8) as usize;
-            let filelen = i(raw, o + 12) as usize;
+            let fileofs = i(raw, o + 8).max(0) as usize;
+            let filelen = i(raw, o + 12).max(0) as usize;
             let start = if fileofs >= self.gl_orig { fileofs - self.gl_orig + base } else { base + fileofs };
-            let end = start + filelen;
-            if end <= self.data.len() {
-                out.push(GameLump { id, flags, version, data: &self.data[start..end] });
+            // A compressed lump announces its real size, which can go past the end of the file.
+            let end = if flags & 1 != 0 { (start + filelen).min(self.data.len()) } else { start + filelen };
+            if let Some(data) = self.data.get(start..end) {
+                out.push(GameLump { id, flags, version, data });
             }
         }
         out
@@ -432,7 +466,7 @@ pub fn decompress_valve_lzma(raw: &[u8]) -> Result<Vec<u8>> {
     stream.extend_from_slice(props);
     stream.extend_from_slice(&actual.to_le_bytes());
     stream.extend_from_slice(body);
-    let mut out = Vec::with_capacity(actual as usize);
+    let mut out = Vec::with_capacity(actual.min(1 << 26) as usize);
     lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).map_err(|e| BspError::Lzma(e.to_string()))?;
     Ok(out)
 }

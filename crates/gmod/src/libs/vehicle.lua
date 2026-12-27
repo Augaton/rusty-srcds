@@ -1137,7 +1137,11 @@ local function airboat_gun(veh, d)
 	if not s or not s.veh_gun then E.setint(i, "prop:m_nAmmoCount", -1) return end
 	airboat_recharge(veh, d, i)
 	local ply = veh:GetDriver()
-	if not IsValid(ply) then return end
+	if not IsValid(ply) then
+		if d.gunloop then veh:StopSound("Airboat.FireGunLoop") d.gunloop = false end
+		d.gunstate = 0
+		return
+	end
 	local ref = veh:GetAttachment(veh:LookupAttachment("gun_ref"))
 	local eye = ply:EyePos()
 	local aimv = ply:GetAimVector()
@@ -1202,7 +1206,7 @@ local function gun_think(veh, d)
 	if not s or not s.veh_gun then return end
 	local ply = veh:GetDriver()
 	local i = eidx(veh)
-	if not IsValid(ply) or not i then return end
+	if not IsValid(ply) or not i then d.charge_start = nil return end
 	local eye = ply:EyePos()
 	local aim = ply:GetAimVector()
 	local tr = util.TraceLine({ start = eye, endpos = eye + aim * 16384, filter = { veh, ply }, mask = MASK_SOLID_N })
@@ -1365,6 +1369,9 @@ local function send_smoothcam(p)
 	p:SendLua("RunString(__lemni_sc,'lemni_smoothcam') __lemni_sc=nil")
 end
 if __lemni_ihook_add then
+	__lemni_ihook_add("PlayerDisconnected", function(p)
+		if DRIVER[p] then do_leave(p, DRIVER[p], nil, nil) end
+	end)
 	__lemni_ihook_add("PlayerInitialSpawn", function(p)
 		if not __lemni_smooth_vehicles then return end
 		timer.Simple(2, function() send_smoothcam(p) end)

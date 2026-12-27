@@ -151,7 +151,7 @@ fn resolve(srv: &mut Server, gs: &GameServer, root_ids: &[u64]) -> Option<Vec<(u
             }
         }
     }
-    any.then_some(items)
+    (any && !items.is_empty()).then_some(items)
 }
 
 fn collection_cache_file(srv: &Server, id: u64) -> PathBuf {
@@ -175,7 +175,7 @@ fn save_cached_collection(srv: &Server, id: u64, items: &[(u64, String)]) {
     let path = collection_cache_file(srv, id);
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let text: String = items.iter().map(|(i, t)| format!("{i}\t{}\n", t.replace(['\t', '\n', '\r'], " "))).collect();
-    let _ = std::fs::write(path, text);
+    let _ = vfs::write_atomic(&path, text);
 }
 
 fn download(srv: &mut Server, gs: &GameServer, items: &[(u64, String)], update: bool) {
@@ -252,21 +252,21 @@ fn find_content(folder: &Path) -> Option<PathBuf> {
 fn decompress_legacy(src: &Path, dst: &Path) -> std::io::Result<()> {
     use std::io::Read;
     let data = std::fs::read(src)?;
-    if data.starts_with(b"GMAD") {
-        return std::fs::write(dst, &data);
-    }
-    let mut r = lzma_rust2::LzmaReader::new_mem_limit(&data[..], u32::MAX, None).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    let mut out = Vec::new();
-    r.read_to_end(&mut out)?;
+    let out = if data.starts_with(b"GMAD") {
+        data
+    } else {
+        let mut r = lzma_rust2::LzmaReader::new_mem_limit(&data[..], u32::MAX, None).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+        let mut out = Vec::new();
+        r.read_to_end(&mut out)?;
+        out
+    };
     if !out.starts_with(b"GMAD") {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "decompressed data is not a GMA"));
     }
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let tmp = dst.with_extension("tmp");
-    std::fs::write(&tmp, &out)?;
-    std::fs::rename(&tmp, dst)
+    vfs::write_atomic(dst, &out)
 }
 
 fn gma_for(srv: &Server, id: u64, folder: &Path) -> Option<PathBuf> {
@@ -424,6 +424,11 @@ pub fn host_map(srv: &mut Server, arg: &str) {
     };
     info!("host_workshop_map: {id} \"{title}\" -> {map}");
     srv.workshop_map = Some(id);
-    srv.exec(&format!("map {map}"));
+    // Not through the console: the name comes from the addon and could carry another command.
+    if srv.lua.is_some() {
+        srv.restart_level(&map);
+    } else {
+        srv.change_level(&map);
+    }
     srv.workshop_map = Some(id);
 }

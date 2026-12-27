@@ -121,9 +121,12 @@ impl Server {
 
     pub fn kick_slot(&mut self, slot: usize, reason: &str) {
         if let Some(c) = self.clients.get_mut(slot).and_then(|c| c.as_mut()) {
-            c.queue_reliable(&[proto::msg::Msg::Disconnect(reason.to_string())]);
+            // Unreliable, like stock: the channel dies with this packet, so behind a reliable backlog
+            // (a player still downloading) the reason would never leave the queue.
+            let mut w = bitbuf::BitWriter::with_capacity(64);
+            proto::msg::encode(&proto::msg::Msg::Disconnect(reason.to_string()), &mut w);
             let net = self.net.clone();
-            c.transmit(&net, None);
+            c.transmit(&net, Some(&w));
         }
         self.drop_client(slot, reason);
     }
@@ -137,10 +140,7 @@ impl Server {
     }
 
     pub fn admin_command(&mut self, cmd: &str, toks: &[String], stmt: &str) -> bool {
-        let rest = {
-            let t = stmt.trim_start();
-            t[toks.first().map(|s| s.len()).unwrap_or(0).min(t.len())..].trim().to_string()
-        };
+        let rest = cvar::args_after_command(stmt).to_string();
         match cmd {
             "kick" => self.cmd_kick(&rest),
             "kickid" => self.cmd_kickid(toks, &rest),
@@ -359,7 +359,7 @@ impl Server {
             }
         }
         crate::conln!("Writing {}.", "cfg/banned_user.cfg");
-        if std::fs::write(&path, out).is_err() {
+        if vfs::write_atomic(&path, out).is_err() {
             crate::conln!("Couldn't open {}", "cfg/banned_user.cfg");
         }
     }
@@ -443,7 +443,7 @@ impl Server {
             }
         }
         crate::conln!("Writing {}.", "cfg/banned_ip.cfg");
-        if std::fs::write(&path, out).is_err() {
+        if vfs::write_atomic(&path, out).is_err() {
             crate::conln!("Couldn't open {}", "cfg/banned_ip.cfg");
         }
     }

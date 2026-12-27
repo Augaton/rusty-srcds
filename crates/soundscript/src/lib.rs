@@ -180,7 +180,7 @@ pub fn parse_pitch(s: &str) -> Interval {
 
 pub fn parse_soundlevel(s: &str) -> Interval {
     let t = s.trim();
-    if t.len() >= 7 && t[..7].eq_ignore_ascii_case("SNDLVL_") && !t.contains(',') {
+    if t.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("SNDLVL_")) && !t.contains(',') {
         Interval::fixed(sndlvl::from_name(t).unwrap_or(sndlvl::NORM) as f32)
     } else {
         read_interval(t)
@@ -193,10 +193,10 @@ fn attn_to_sndlvl(a: f32) -> f32 {
 
 pub fn parse_attenuation(s: &str) -> Option<Interval> {
     let t = s.trim();
-    if t.len() >= 7 && t[..7].eq_ignore_ascii_case("SNDLVL_") {
+    if t.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("SNDLVL_")) {
         return None;
     }
-    if t.len() >= 5 && t[..5].eq_ignore_ascii_case("ATTN_") {
+    if t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("ATTN_")) {
         return Some(Interval::fixed(attn_to_sndlvl(attn::from_name(t).unwrap_or(attn::NORM))));
     }
     let i = read_interval(t);

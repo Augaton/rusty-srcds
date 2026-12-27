@@ -81,6 +81,9 @@ mod imp {
 
     extern "C" fn handler(sig: c_int, info: *mut libc::siginfo_t, ctx: *mut c_void) {
         unsafe {
+            // The crash may have left a lock held: without this, a report that blocks would keep the server from restarting.
+            libc::signal(libc::SIGALRM, libc::SIG_DFL);
+            libc::alarm(10);
             let uc = ctx as *const libc::ucontext_t;
             let rip = (*uc).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
             let rsp = (*uc).uc_mcontext.gregs[libc::REG_RSP as usize] as usize;

@@ -3246,7 +3246,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		local hp = self:Health() - whole
 		if hp < 1 and self.__lemni_buddha then hp = 1 end
 		E.setint(i, "health", hp)
-		self:SetVelocity(self:GetVelocity() + dmg:GetDamageForce() / math.max(1, 200 + whole * 4))
+		self:SetVelocity(dmg:GetDamageForce() / math.max(1, 200 + whole * 4))
 		__lemni_hrun("PlayerHurt", self, IsValid(attacker) and attacker or game.GetWorld(), hp, taken)
 		if hp <= 0 then player_die(self, dmg) end
 		return IsValid(attacker) or attacker == game.GetWorld()
@@ -3382,6 +3382,7 @@ function PlayerMeta:SnapEyeAngles(a) self:SetEyeAngles(a) end
 function PlayerMeta:Spawn()
 	local i = IDX[self]
 	if not i or i <= 0 then return end
+	if self:InVehicle() then self:ExitVehicle() end
 	local r = E.get(i, "ragdoll")
 	if r and r >= 0 then local rag = wrap(r) if IsValid(rag) then rag:Remove() end E.setint(i, "clearragdoll", 1) end
 	E.setint(i, "respawn", 1)
@@ -4148,6 +4149,7 @@ local function physgun_drop(ply, throw)
 	end
 end
 __lemni_physgun_drop = physgun_drop
+__lemni_ihook_add("PlayerDisconnected", function(ply) physgun_drop(ply, false) end)
 
 local function eye_trace(ply, range)
 	local eye = ply:EyePos()

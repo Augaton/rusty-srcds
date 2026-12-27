@@ -13,10 +13,9 @@ fn translated(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.first() == Some(&0x1b) {
         return None;
     }
-    let s = std::str::from_utf8(bytes).ok()?;
-    match glua::syntax::translate(s) {
+    match glua::syntax::translate_bytes(bytes) {
         std::borrow::Cow::Borrowed(_) => None,
-        std::borrow::Cow::Owned(t) => Some(t.into_bytes()),
+        std::borrow::Cow::Owned(t) => Some(t),
     }
 }
 

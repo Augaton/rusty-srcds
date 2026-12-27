@@ -380,7 +380,7 @@ POINTPUSH.cont = function(e, s, t, dt)
 		local push = dir * mag * scale * dt
 		if isply then
 			if push.z > 0 and o:IsOnGround() then E.setint(IDX[o], "groundentity_clear", 1) o:SetPos(o:GetPos() + Vector(0, 0, 1)) end
-			o:SetVelocity(o:GetVelocity() + push)
+			o:SetVelocity(push)
 		else
 			local ph = o:GetPhysicsObject()
 			if IsValid(ph) then ph:ApplyForceCenter(push * ph:GetMass()) ph:Wake() end
@@ -440,7 +440,7 @@ local function spawn_template(e, s, origin, ang)
 				elseif lk == "parentname" or lk == "target" or lk == "filtername" then ne:SetKeyValue(k, fix(v))
 				elseif M.looks_output(k, v) then
 					local o = M.parse_output(v)
-					if o then ne:SetKeyValue(k, table.concat({ fix(o.target), o.input, o.param, tostring(o.delay), tostring(o.times) }, ",")) end
+					if o then ne:SetKeyValue(k, table.concat({ fix(o.target), o.input, o.param, tostring(o.delay), tostring(o.times) }, "\27")) end
 				else ne:SetKeyValue(k, v) end
 			end
 			if origin then
@@ -1287,7 +1287,7 @@ MC.env_physexplosion = { brushphys = false, input = { explode = function(e, s, p
 		local dist = d:Length()
 		local scale = 1 - dist / radius
 		if scale > 0 then
-			if o:IsPlayer() and hasf(s, 2) then o:SetVelocity(o:GetVelocity() + d:GetNormalized() * mag * scale)
+			if o:IsPlayer() and hasf(s, 2) then o:SetVelocity(d:GetNormalized() * mag * scale)
 			elseif o:GetMoveType() == MOVETYPE_VPHYSICS then local ph = o:GetPhysicsObject() if IsValid(ph) then ph:ApplyForceCenter(d:GetNormalized() * mag * scale * 100) ph:Wake() end end
 		end
 	end

@@ -262,7 +262,6 @@ fn kv_to_params(p: &mut VehicleParams, src: &str) {
         let Some((k, v)) = line.split_once('=') else { continue };
         let parts: Vec<&str> = k.split('.').collect();
         match parts.as_slice() {
-            ["wheelsPerAxle"] => p.wheels_per_axle = (f(v) as i32).max(1),
             ["body", n] => {
                 let b = &mut p.body;
                 match *n {

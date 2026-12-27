@@ -158,7 +158,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 _ => 0,
             };
             let reg = c.shared.lock().cvars.clone();
-            if reg.command(&name).is_some() || reg.get(&name).is_some() {
+            // A command left by the Lua state of the previous map must be bound to this one again.
+            if reg.get(&name).is_some() || reg.command(&name).is_some_and(|c| c.flags & cvar::flags::LUA_SERVER == 0) {
                 return Ok(());
             }
             let queue = c.shared.clone();

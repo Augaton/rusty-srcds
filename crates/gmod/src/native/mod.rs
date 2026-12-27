@@ -46,7 +46,8 @@ pub fn prepare(_lua: &Lua) {}
 
 #[cfg(any(windows, target_os = "linux"))]
 pub fn shutdown(lua: &Lua) {
-    imp::shutdown(lua)
+    imp::shutdown(lua);
+    api::clear();
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

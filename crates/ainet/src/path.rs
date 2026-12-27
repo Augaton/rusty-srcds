@@ -214,8 +214,7 @@ impl<'a> Pathfinder<'a> {
         let mut cache_pos = None;
         if let Some(c) = self.cache.as_deref() {
             if let Some((cp, node)) = c.get(pos, hull, now) {
-                if node >= 0 {
-                    let nd = &self.net.nodes[node as usize];
+                if let Some(nd) = usize::try_from(node).ok().and_then(|n| self.net.nodes.get(n)) {
                     if self.node_filter_valid(nd, node as usize) && self.can_fit_at_node(node as usize, MASK_NPCSOLID_BRUSHONLY) {
                         cached = node;
                         cache_pos = Some(cp);

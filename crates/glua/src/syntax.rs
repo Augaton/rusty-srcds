@@ -94,7 +94,9 @@ fn safe_long_level(content: &[u8]) -> usize {
     let mut level = 0;
     loop {
         let close: Vec<u8> = std::iter::once(b']').chain(std::iter::repeat_n(b'=', level)).chain(std::iter::once(b']')).collect();
-        if !content.windows(close.len()).any(|w| w == close.as_slice()) {
+        // The end of the content can also form a closing bracket with the start of the real one.
+        let joined = [content, &close[..close.len() - 1]].concat();
+        if !joined.windows(close.len()).any(|w| w == close.as_slice()) {
             return level;
         }
         level += 1;
@@ -104,6 +106,21 @@ fn safe_long_level(content: &[u8]) -> usize {
 pub fn needs_translation(src: &str) -> bool {
     let b = src.as_bytes();
     b.windows(2).any(|w| w == b"!=" || w == b"&&" || w == b"||" || w == b"//" || w == b"/*") || b.contains(&b'!') || src.contains("continue") || src.contains("DEFINE_BASECLASS")
+}
+
+/// `translate` for a source that may not be UTF-8: the bytes that are not translated are kept as they are.
+pub fn translate_bytes(src: &[u8]) -> Cow<'_, [u8]> {
+    if let Ok(s) = std::str::from_utf8(src) {
+        return match translate(s) {
+            Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+            Cow::Owned(s) => Cow::Owned(s.into_bytes()),
+        };
+    }
+    let wide: String = src.iter().map(|&b| b as char).collect();
+    match translate(&wide) {
+        Cow::Borrowed(_) => Cow::Borrowed(src),
+        Cow::Owned(t) => Cow::Owned(t.chars().map(|c| c as u8).collect()),
+    }
 }
 
 pub fn translate(src: &str) -> Cow<'_, str> {
@@ -121,7 +138,10 @@ pub fn translate(src: &str) -> Cow<'_, str> {
     let mut last_word: &str = "";
     let mut i = 0usize;
     let n = s.len();
-    if s.starts_with(b"#") {
+    if src.starts_with('\u{feff}') {
+        i = 3;
+    }
+    if s.get(i) == Some(&b'#') {
         while i < n && s[i] != b'\n' {
             i += 1;
         }
@@ -148,7 +168,8 @@ pub fn translate(src: &str) -> Cow<'_, str> {
                 }
                 let body = &src[start + 2..i];
                 let body_b = body.as_bytes();
-                let text = if body_b.first() == Some(&b'[') && long_bracket_level(body_b, 0).is_some() { format!("-- {body}") } else { format!("--{body}") };
+                let lead = if start > 0 && s[start - 1] == b'-' { " " } else { "" };
+                let text = if body_b.first() == Some(&b'[') && long_bracket_level(body_b, 0).is_some() { format!("{lead}-- {body}") } else { format!("{lead}--{body}") };
                 edits.push(Edit { start, end: i, text });
             }
             b'/' if s.get(i + 1) == Some(&b'*') => {
@@ -162,7 +183,8 @@ pub fn translate(src: &str) -> Cow<'_, str> {
                 let content = &s[start + 2..content_end];
                 let level = safe_long_level(content);
                 let eq = "=".repeat(level);
-                let text = format!("--[{eq}[{}]{eq}]", &src[start + 2..content_end]);
+                let lead = if start > 0 && s[start - 1] == b'-' { " " } else { "" };
+                let text = format!("{lead}--[{eq}[{}]{eq}]", &src[start + 2..content_end]);
                 edits.push(Edit { start, end, text });
                 i = end;
             }
@@ -174,7 +196,13 @@ pub fn translate(src: &str) -> Cow<'_, str> {
                         i += 1;
                         if s.get(i) == Some(&b'z') {
                             i += 1;
+                            while i < n && s[i].is_ascii_whitespace() {
+                                i += 1;
+                            }
                             continue;
+                        }
+                        if s.get(i) == Some(&b'\r') && s.get(i + 1) == Some(&b'\n') {
+                            i += 1;
                         }
                     } else if s[i] == b'\n' {
                         break;
@@ -408,6 +436,31 @@ mod tests {
         assert_eq!(run(src).unwrap(), "4");
         let src2 = "local s = 0 for i = 1, 3 do if i == 2 then goto continue end s = s + i ::continue:: end return s";
         assert_eq!(run(src2).unwrap(), "4");
+    }
+
+    #[test]
+    fn comments_next_to_brackets_and_minus() {
+        assert_eq!(run("local t = {1} /* t[1]*/ return t[1] != 2").unwrap(), "true");
+        assert_eq!(run("local a = 5 -/* minus */ 2 return a").unwrap(), "3");
+        assert_eq!(run("local a = 5 -// minus\n 2 return a").unwrap(), "3");
+    }
+
+    #[test]
+    fn strings_over_several_lines() {
+        assert_eq!(run("local a = 'x\\\r\ny && z' return a").unwrap(), "x\ny && z");
+        assert_eq!(run("local a = 'x\\z\n   y && z' return a").unwrap(), "xy && z");
+    }
+
+    #[test]
+    fn byte_order_mark_then_keyword() {
+        assert_eq!(run("\u{feff}for i = 1, 2 do if i == 1 then continue end return i end").unwrap(), "2");
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_are_kept() {
+        let lua = mlua::Lua::new();
+        let v: mlua::String = lua.load(translate_bytes(b"local a = '\xe9' if a != nil then return a end").as_ref()).eval().unwrap();
+        assert_eq!(&*v.as_bytes(), b"\xe9");
     }
 
     #[test]

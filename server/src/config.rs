@@ -99,7 +99,7 @@ pub fn parse(args: &[String]) -> LaunchConfig {
                 "branch" | "beta" => c.branch = Some(take()),
                 "downloadworkers" => c.download_workers = take().parse().ok(),
                 "maxplayers" => c.max_players = take().parse().unwrap_or(c.max_players),
-                "tickrate" => c.tickrate = take().parse().unwrap_or(c.tickrate),
+                "tickrate" => c.tickrate = take().parse().ok().filter(|t: &f32| t.is_finite()).map_or(c.tickrate, |t| t.clamp(10.0, 1000.0)),
                 "insecure" => c.insecure = true,
                 "p2p" => c.p2p = true,
                 "noworkshop" => c.no_workshop = true,

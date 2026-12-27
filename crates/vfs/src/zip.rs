@@ -109,7 +109,7 @@ impl Zip {
                 stream.extend_from_slice(&props[..5]);
                 stream.extend_from_slice(&(e.size as u64).to_le_bytes());
                 stream.extend_from_slice(raw.get(4 + psize..)?);
-                let mut out = Vec::with_capacity(e.size as usize);
+                let mut out = Vec::with_capacity(e.size.min(1 << 26) as usize);
                 lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).ok()?;
                 out.truncate(e.size as usize);
                 Some(out)

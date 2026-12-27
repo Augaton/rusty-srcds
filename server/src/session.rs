@@ -13,10 +13,36 @@ pub const SIGNON_PRESPAWN: u8 = 4;
 pub const SIGNON_SPAWN: u8 = 5;
 pub const SIGNON_FULL: u8 = 6;
 
+/// Client settings kept per player. A stock client sends about 100; the rest is somebody filling our memory.
+const MAX_USERINFO_KEYS: usize = 512;
+
+/// Names reach the console, the logs, RCON and server queries, where a control character would forge output.
+/// 127 bytes is what the userinfo string table can carry.
+pub fn clean_name(s: &str) -> String {
+    let mut n: String = s.chars().filter(|c| !c.is_control()).collect();
+    n.truncate(n.floor_char_boundary(127));
+    if n.is_empty() {
+        n.push_str("unnamed");
+    }
+    n
+}
+
+/// Whether a client in signon state `current` may announce `state`. The client drives the handshake, so without
+/// this it could skip the steps that create its player or run the spawn hooks again and again.
+/// `idle` is true when everything queued for it was delivered: only then is a restarted handshake honoured.
+pub fn signon_allowed(current: u8, state: u8, same_map: bool, idle: bool) -> bool {
+    match state {
+        SIGNON_CONNECTED => current < SIGNON_CONNECTED || current < SIGNON_SPAWN && idle,
+        SIGNON_NEW..=SIGNON_FULL => state == current + 1 && same_map,
+        _ => false,
+    }
+}
+
 pub struct Client {
     pub slot: usize,
     pub addr: SocketAddr,
     pub challenge: u32,
+    pub client_challenge: u32,
     pub name: String,
     pub steam_id: u64,
     pub chan: NetChannel,
@@ -65,7 +91,7 @@ pub struct Client {
 
 #[derive(Debug, Clone)]
 pub enum ClientEvent {
-    Signon(u8),
+    Signon(u8, i32),
     StringCmd(String),
     Disconnect(String),
     UserCmds { new: u32, backup: u32, data: Bits },
@@ -87,6 +113,7 @@ impl Client {
             slot,
             addr,
             challenge,
+            client_challenge: 0,
             name,
             steam_id,
             chan,
@@ -175,8 +202,12 @@ impl Client {
                 Msg::ListenEvents(mask) => self.listen_events = mask,
                 Msg::SetConVar(vars) => {
                     self.userinfo_dirty = true;
-                    for (k, v) in vars {
+                    for (k, mut v) in vars {
+                        if self.userinfo.len() >= MAX_USERINFO_KEYS && !self.userinfo.contains_key(&k) {
+                            continue;
+                        }
                         if k.eq_ignore_ascii_case("name") {
+                            v = clean_name(&v);
                             if !self.name.is_empty() && self.name != *v {
                                 self.pending_events.push(ClientEvent::NameChange(self.name.clone(), v.clone()));
                             }
@@ -196,7 +227,7 @@ impl Client {
                         self.userinfo_gen += 1;
                     }
                 }
-                Msg::SignonState { state, .. } => self.pending_events.push(ClientEvent::Signon(state)),
+                Msg::SignonState { state, spawn_count } => self.pending_events.push(ClientEvent::Signon(state, spawn_count)),
                 Msg::Tick { tick, .. } => self.acked_tick = tick,
                 Msg::StringCmd(s) => self.pending_events.push(ClientEvent::StringCmd(s)),
                 Msg::Disconnect(s) => self.pending_events.push(ClientEvent::Disconnect(s)),
@@ -247,5 +278,32 @@ pub fn send_framed(net: &NetHandle, to: SocketAddr, pkt: &[u8], split_seq: &mut 
     match split::split(&body, *split_seq, split::DEFAULT_SPLIT_SIZE) {
         Ok(parts) => net.send_split(to, parts),
         Err(_) => tracing::warn!("packet to {to} too large to split: {} bytes ({} raw)", body.len(), pkt.len()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_cannot_forge_output() {
+        assert_eq!(clean_name("Bob\n\"x\" entered\u{7f}"), "Bob\"x\" entered");
+        assert_eq!(clean_name("\u{1}"), "unnamed");
+        let long = clean_name(&"é".repeat(200));
+        assert_eq!(long.len(), 126);
+        assert!(long.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn signon_follows_the_handshake() {
+        for (from, to) in [(0, 2), (2, 3), (3, 4), (4, 5), (5, 6)] {
+            assert!(signon_allowed(from, to, true, false), "{from} -> {to}");
+        }
+        assert!(signon_allowed(4, 2, false, true));
+        assert!(!signon_allowed(2, 2, false, false));
+        for (from, to) in [(0, 3), (2, 5), (5, 5), (6, 5), (6, 2), (5, 2), (6, 7), (0, 0), (2, 255)] {
+            assert!(!signon_allowed(from, to, true, true), "{from} -> {to}");
+        }
+        assert!(!signon_allowed(4, 5, false, true));
     }
 }

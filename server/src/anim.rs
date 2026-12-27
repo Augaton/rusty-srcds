@@ -439,6 +439,8 @@ impl ModelCache {
             let mut src = Src { vfs, cache: &mut self.hdrs };
             Arc::new(Studio::build(root, &mut src))
         });
+        // Every lookup falls back to sequence 0: a model without any cannot be animated.
+        let st = st.filter(|st| !st.seq.is_empty() && !st.anim.is_empty());
         self.studios.insert(key, st.clone());
         st
     }

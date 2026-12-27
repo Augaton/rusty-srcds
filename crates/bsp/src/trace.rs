@@ -74,9 +74,24 @@ fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 
 impl CollisionModel {
     pub fn from_bsp(b: &Bsp) -> Result<Self> {
-        let brushes = b.brushes()?;
+        let mut brushes = b.brushes()?;
         let planes = b.planes()?;
         let sides = b.brush_sides()?;
+        let mut leafs = b.leafs()?;
+        let leaf_brushes = b.leaf_brushes()?;
+        // Some map protection tools leave entries that point outside of the tables: they become empty.
+        for br in &mut brushes {
+            let ok = usize::try_from(br.first_side).ok().zip(usize::try_from(br.num_sides).ok()).and_then(|(f, n)| sides.get(f..f.checked_add(n)?)).is_some_and(|s| s.iter().all(|s| (s.plane as usize) < planes.len()));
+            if !ok {
+                *br = Brush { first_side: 0, num_sides: 0, contents: 0 };
+            }
+        }
+        for l in &mut leafs {
+            let first = l.first_leaf_brush as usize;
+            if !leaf_brushes.get(first..first + l.num_leaf_brushes as usize).is_some_and(|s| s.iter().all(|&i| (i as usize) < brushes.len())) {
+                l.num_leaf_brushes = 0;
+            }
+        }
         let bbox = brushes
             .iter()
             .map(|br| {
@@ -128,8 +143,8 @@ impl CollisionModel {
             boxb,
             planes,
             nodes: b.nodes()?,
-            leafs: b.leafs()?,
-            leaf_brushes: b.leaf_brushes()?,
+            leafs,
+            leaf_brushes,
             brushes,
             bbox,
             sides,

@@ -173,7 +173,7 @@ fn parse_flex(t: &mut Tok, e: &mut Event) {
         realtime = true;
         t.get();
     }
-    if t.cur.len() >= 16 && t.cur[..16].eq_ignore_ascii_case("defaultcurvetype") {
+    if t.cur.get(..16).is_some_and(|p| p.eq_ignore_ascii_case("defaultcurvetype")) {
         let mut rest = t.cur[16..].to_string();
         if rest.is_empty() {
             t.get();

@@ -79,6 +79,14 @@ struct Db {
 
 unsafe impl Send for Db {}
 
+/// ATTACH and VACUUM INTO would let a script write a file anywhere. A plain VACUUM attaches an empty name.
+unsafe extern "C" fn deny_attach(_: *mut std::ffi::c_void, action: c_int, file: *const c_char, _: *const c_char, _: *const c_char, _: *const c_char) -> c_int {
+    if action == ffi::SQLITE_ATTACH && (file.is_null() || *file != 0) {
+        return ffi::SQLITE_DENY;
+    }
+    ffi::SQLITE_OK
+}
+
 unsafe fn errmsg(db: *mut ffi::sqlite3) -> String {
     let p = ffi::sqlite3_errmsg(db);
     if p.is_null() {
@@ -183,20 +191,22 @@ unsafe fn exec_stmt(db: *mut ffi::sqlite3, stmt: *mut ffi::sqlite3_stmt, params:
             }
         }
     }
-    let ncol = ffi::sqlite3_column_count(stmt);
-    let names: Vec<String> = (0..ncol)
-        .map(|i| {
-            let p = ffi::sqlite3_column_name(stmt, i);
-            if p.is_null() {
-                String::new()
-            } else {
-                std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
-            }
-        })
-        .collect();
+    let mut names: Vec<String> = Vec::new();
     loop {
         let rc = ffi::sqlite3_step(stmt);
         if rc == ffi::SQLITE_ROW {
+            // The first step recompiles a cached statement when the schema changed, and its columns with it.
+            let ncol = ffi::sqlite3_column_count(stmt);
+            if names.is_empty() {
+                names.extend((0..ncol).map(|i| {
+                    let p = ffi::sqlite3_column_name(stmt, i);
+                    if p.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+                    }
+                }));
+            }
             let mut row: Row = Vec::with_capacity(ncol as usize);
             for i in 0..ncol {
                 let ty = ffi::sqlite3_column_type(stmt, i);
@@ -247,64 +257,9 @@ unsafe fn run(db: *mut ffi::sqlite3, sql: &[u8], params: Option<&[Param]>) -> Re
             cur = next;
             continue;
         }
-        if let Some(ps) = params {
-            let want = ffi::sqlite3_bind_parameter_count(stmt);
-            if want as usize != ps.len() {
-                ffi::sqlite3_finalize(stmt);
-                return Err(format!("wrong number of parameters: query expects {want}, got {}", ps.len()));
-            }
-            for (i, p) in ps.iter().enumerate() {
-                let idx = (i + 1) as c_int;
-                let r = match p {
-                    Param::Null => ffi::sqlite3_bind_null(stmt, idx),
-                    Param::Int(v) => ffi::sqlite3_bind_int64(stmt, idx, *v),
-                    Param::Real(v) => ffi::sqlite3_bind_double(stmt, idx, *v),
-                    Param::Text(b) => ffi::sqlite3_bind_text(stmt, idx, b.as_ptr() as *const c_char, b.len() as c_int, ffi::SQLITE_TRANSIENT()),
-                };
-                if r != ffi::SQLITE_OK {
-                    let e = errmsg(db);
-                    ffi::sqlite3_finalize(stmt);
-                    return Err(e);
-                }
-            }
-        }
-        let ncol = ffi::sqlite3_column_count(stmt);
-        let names: Vec<String> = (0..ncol)
-            .map(|i| {
-                let p = ffi::sqlite3_column_name(stmt, i);
-                if p.is_null() {
-                    String::new()
-                } else {
-                    std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
-                }
-            })
-            .collect();
-        loop {
-            let rc = ffi::sqlite3_step(stmt);
-            if rc == ffi::SQLITE_ROW {
-                let mut row: Row = Vec::with_capacity(ncol as usize);
-                for i in 0..ncol {
-                    let ty = ffi::sqlite3_column_type(stmt, i);
-                    let cell = match ty {
-                        ffi::SQLITE_NULL => Cell::Null,
-                        ffi::SQLITE_INTEGER => Cell::Int(ffi::sqlite3_column_int64(stmt, i)),
-                        ffi::SQLITE_FLOAT => Cell::Real(ffi::sqlite3_column_double(stmt, i)),
-                        ffi::SQLITE_BLOB => Cell::Text(col_bytes(stmt, i, true)),
-                        _ => Cell::Text(col_bytes(stmt, i, false)),
-                    };
-                    let text = if matches!(cell, Cell::Null) { Vec::new() } else { col_bytes(stmt, i, false) };
-                    row.push((names[i as usize].clone(), cell, text));
-                }
-                rows.push(row);
-            } else if rc == ffi::SQLITE_DONE {
-                break;
-            } else {
-                let e = errmsg(db);
-                ffi::sqlite3_finalize(stmt);
-                return Err(e);
-            }
-        }
+        let r = exec_stmt(db, stmt, params);
         ffi::sqlite3_finalize(stmt);
+        rows.extend(r?);
         if params.is_some() || next <= cur {
             break;
         }
@@ -412,7 +367,13 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let sh = rt.shared.lock();
         sh.data_dir.parent().map(|p| p.join("sv.db")).unwrap_or_else(|| std::path::PathBuf::from("sv.db"))
     };
-    let conn = rusqlite::Connection::open(&db_path).or_else(|_| rusqlite::Connection::open_in_memory()).map_err(mlua::Error::external)?;
+    let conn = rusqlite::Connection::open(&db_path)
+        .or_else(|e| {
+            tracing::error!("cannot open {}: {e}. The sql library keeps its data in memory only, it will be lost on restart", db_path.display());
+            rusqlite::Connection::open_in_memory()
+        })
+        .map_err(mlua::Error::external)?;
+    unsafe { ffi::sqlite3_set_authorizer(conn.handle(), Some(deny_attach), std::ptr::null_mut()) };
     let _ = conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL;");
     let conn = Arc::new(Mutex::new(Db { cache: StmtCache::new(), conn }));
     let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));

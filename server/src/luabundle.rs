@@ -667,8 +667,9 @@ fn hex8(h: &[u8]) -> String {
 fn long_bracket(s: &str) -> usize {
     let mut n = 0;
     loop {
-        let close = format!("]{}]", "=".repeat(n));
-        if !s.contains(&close) {
+        // Counting the end of `s` as well: a file ending in `]` would close a level 0 string by itself.
+        let eq = "=".repeat(n);
+        if !format!("{s}]{eq}").contains(&format!("]{eq}]")) {
             return n;
         }
         n += 1;
@@ -837,7 +838,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
 
 pub fn input_key(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> String {
     let mut h = sha2::Sha256::new();
-    h.update(b"lemni-bundle-v4");
+    h.update(b"lemni-bundle-v5");
     h.update(level.to_le_bytes());
     h.update(pack_dir.unwrap_or("").as_bytes());
     h.update([0u8]);
@@ -875,9 +876,31 @@ pub fn save(path: &std::path::Path, b: &Bundle) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, &out)?;
-    std::fs::rename(&tmp, path)
+    vfs::write_atomic(path, &out)?;
+    if let Some(dir) = path.parent() {
+        prune(dir);
+    }
+    Ok(())
+}
+
+const MAX_CACHED: usize = 8;
+
+/// Each change of the clientside Lua makes a new file: only the latest are worth their disk space.
+fn prune(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n.starts_with("bundle_") && n.ends_with(".bin")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by(|a, b| b.cmp(a));
+    for (_, p) in files.iter().skip(MAX_CACHED) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 pub fn load(path: &std::path::Path) -> Option<Bundle> {
@@ -895,7 +918,7 @@ pub fn load(path: &std::path::Path) -> Option<Bundle> {
     let chunks = u(take(4)?);
     let bundled = u(take(4)?);
     let n = u(take(4)?);
-    let mut table = Vec::with_capacity(n);
+    let mut table = Vec::new();
     for _ in 0..n {
         let pl = u(take(4)?);
         let p = String::from_utf8(take(pl)?.to_vec()).ok()?;
@@ -915,4 +938,37 @@ pub fn load(path: &std::path::Path) -> Option<Bundle> {
 
 pub fn hash_of(data: &[u8]) -> Hash {
     sha2::Sha256::digest(data).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_latest_bundles_are_kept() {
+        let dir = std::env::temp_dir().join(format!("lemni-bundles-{}", std::process::id()));
+        let b = Bundle { table: Vec::new(), chunks: 0, bundled: 0, packs: Vec::new() };
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "kept").unwrap();
+        for i in 0..MAX_CACHED + 3 {
+            let path = dir.join(format!("bundle_{i}.bin"));
+            save(&path, &b).unwrap();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(1000 - i as u64);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
+        }
+        save(&dir.join("bundle_last.bin"), &b).unwrap();
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert!(dir.join("notes.txt").exists() && dir.join("bundle_last.bin").exists() && !dir.join("bundle_0.bin").exists());
+        assert_eq!(left, MAX_CACHED + 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn long_bracket_is_not_closed_early() {
+        for src in ["return 1", "return t[1]", "return t[t[1]]", "x = [[a]] y = b[c]", "return t[1]]=", "--]=]\nreturn t[1]"] {
+            let eq = "=".repeat(long_bracket(src));
+            let whole = format!("{src}]{eq}]");
+            assert_eq!(whole.find(&format!("]{eq}]")), Some(src.len()), "{src}");
+        }
+    }
 }

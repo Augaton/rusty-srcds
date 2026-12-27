@@ -100,7 +100,11 @@ fn root_path(lua: &Lua, name: &str, exe: bool) -> Option<PathBuf> {
     let data = std::path::absolute(&data).unwrap_or(data);
     let root = data.parent()?.parent()?.to_path_buf();
     let base = if exe { root.join("bin") } else { root };
-    Some(base.join(vfs::normalize(name)))
+    let n = vfs::normalize(name);
+    if n.split_once('/').is_some_and(|(_, rest)| blocked(rest, PathId::Game)) {
+        return None;
+    }
+    Some(base.join(n))
 }
 
 fn shown_path(p: &std::path::Path) -> String {
@@ -277,7 +281,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "Rename",
         lua.create_function(|lua, (a, b): (String, String)| {
             match (data_path(lua, &a), data_path(lua, &b.to_ascii_lowercase())) {
-                (Some(x), Some(y)) => {
+                (Some(x), Some(y)) if x.is_dir() || allowed_write_ext(&b) => {
                     data_invalidate(&x);
                     data_invalidate(&y);
                     if x.exists() && !y.exists() && std::fs::rename(&x, &y).is_ok() {
@@ -482,9 +486,14 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     f.set(
         "__WriteRaw",
-        lua.create_function(|_, (path, data, append): (String, mlua::String, bool)| {
+        lua.create_function(|lua, (path, data, append): (String, mlua::String, bool)| {
             use std::io::Write;
             let pb = std::path::PathBuf::from(&path);
+            // The path comes back from a field of the Lua file object, which any script can change.
+            let inside = pb.strip_prefix(&ctx(lua).shared.lock().data_dir).is_ok_and(|r| r.components().all(|c| matches!(c, std::path::Component::Normal(_))));
+            if !inside || !allowed_write_ext(&path) {
+                return Ok(());
+            }
             data_invalidate(&pb);
             let fh = if append { std::fs::OpenOptions::new().create(true).append(true).open(&path) } else { std::fs::File::create(&path) };
             if let Ok(mut fh) = fh {

@@ -27,6 +27,22 @@ struct Tracker {
     conns: HashMap<IpAddr, usize>,
 }
 
+/// Gives the connection slot back however the handler ends: after a panic it would stay taken for ever.
+struct ConnSlot(Arc<Shared>, IpAddr);
+
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Relaxed);
+        let mut t = self.0.tracker.lock();
+        if let Some(n) = t.conns.get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                t.conns.remove(&self.1);
+            }
+        }
+    }
+}
+
 struct Shared {
     cvars: cvar::Registry,
     tx: Sender<RconRequest>,
@@ -108,25 +124,9 @@ pub fn spawn(addr: SocketAddr, cvars: cvar::Registry) -> std::io::Result<Receive
                 *n += 1;
             }
             sh.active.fetch_add(1, Ordering::Relaxed);
-            let sh2 = sh.clone();
-            let spawned = std::thread::Builder::new().name("rcon-conn".into()).spawn(move || {
-                handle(stream, peer, &sh2);
-                sh2.active.fetch_sub(1, Ordering::Relaxed);
-                let mut t = sh2.tracker.lock();
-                if let Some(n) = t.conns.get_mut(&peer.ip()) {
-                    *n = n.saturating_sub(1);
-                    if *n == 0 {
-                        t.conns.remove(&peer.ip());
-                    }
-                }
-            });
-            if spawned.is_err() {
-                sh.active.fetch_sub(1, Ordering::Relaxed);
-                let mut t = sh.tracker.lock();
-                if let Some(n) = t.conns.get_mut(&peer.ip()) {
-                    *n = n.saturating_sub(1);
-                }
-            }
+            let slot = ConnSlot(sh.clone(), peer.ip());
+            // If the thread cannot start, its closure is dropped, and the slot with it.
+            let _ = std::thread::Builder::new().name("rcon-conn".into()).spawn(move || handle(stream, peer, &slot.0));
         }
     })?;
     Ok(rx)
@@ -142,7 +142,7 @@ fn ban(sh: &Shared, ip: IpAddr, why: &str) {
         return;
     }
     let minutes = sh.cvars.float("sv_rcon_banpenalty").max(0.0);
-    tracing::warn!("Banning {ip} for rcon hacking attempts ({why})");
+    tracing::warn!("Banning {ip} for rcon hacking attempts ({why}). To lift the ban: removeip {ip}");
     let (rtx, _rrx) = crossbeam_channel::bounded::<String>(1);
     let _ = sh.tx.send(RconRequest { command: format!("addip {} {ip}", cvar::format_float(minutes)), from: SocketAddr::new(ip, 0), reply: rtx, internal: true });
     sh.tracker.lock().failures.remove(&ip);
@@ -151,7 +151,7 @@ fn ban(sh: &Shared, ip: IpAddr, why: &str) {
 fn register_failure(sh: &Shared, ip: IpAddr) -> (bool, u32) {
     let min_fail = sh.cvars.int("sv_rcon_minfailures").max(1) as usize;
     let max_fail = sh.cvars.int("sv_rcon_maxfailures").max(1) as u32;
-    let window = Duration::from_secs_f32(sh.cvars.float("sv_rcon_minfailuretime").max(1.0));
+    let window = Duration::from_secs_f32(sh.cvars.float("sv_rcon_minfailuretime").clamp(1.0, 86400.0));
     let now = Instant::now();
     let mut t = sh.tracker.lock();
     let list = t.failures.entry(ip).or_default();

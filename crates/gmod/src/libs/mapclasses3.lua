@@ -302,6 +302,8 @@ local ITEM_DEFS = {
 	item_ammo_ar2_altfire = { ammo = "AR2AltFire", n = 1, mdl = "models/items/combine_rifle_ammo01.mdl" }, item_box_sniper_rounds = { ammo = "SniperRound", n = 10, mdl = "models/items/boxsniperrounds.mdl" },
 	item_suit = { suit = true, mdl = "models/items/hevsuit.mdl" },
 }
+local CLEANUPS = 0
+__lemni_ihook_add("PreCleanupMap", function() CLEANUPS = CLEANUPS + 1 end)
 local function item_respawn_time() local cv = GetConVar and GetConVar("sv_hl2mp_item_respawn_time") return cv and cv:GetFloat() or 30 end
 local function item_hide(e, s, respawn)
 	addfx(e, EF_NODRAW)
@@ -479,8 +481,9 @@ local function weapon_touch(w, p)
 	end
 	if not __lemni_pickup_weapon(p, w) then return end
 	if respawn then
-		local home, homeang = s.home, s.homeang
+		local home, homeang, round = s.home, s.homeang, CLEANUPS
 		timer.Simple(20, function()
+			if CLEANUPS ~= round then return end
 			local ne = ents.Create(cls)
 			if isvalid(ne) then ne:SetKeyValue("origin", format("%g %g %g", home.x, home.y, home.z)) ne:SetPos(home) ne:SetAngles(homeang) ne:Spawn() esound(ne, "Item.Materialize") end
 		end)
@@ -586,6 +589,7 @@ GUI.input.activate = function(e, s, p, act)
 	M.CONT[e] = true
 end
 GUI.input.deactivate = function(e, s) gui_off(e, s) end
+GUI.remove = function(e, s) gui_off(e, s) end
 GUI.cont = function(e, s, t)
 	local p = s.player
 	if not isvalid(p) or not p:Alive() then gui_off(e, s) return end
@@ -990,12 +994,12 @@ local base_tdi = EntityMeta.TakeDamageInfo
 local function inner_tdi(self, dmg)
 	local s = STATE[self]
 	local d = s and s.def
-	if d and d.damage and not SCRIPTED[IDX[self] or -1] then
-		if d.damage(self, s, dmg) then return true end
-	end
 	if s and s.damagefilter and s.damagefilter ~= "" then
 		local att = dmg:GetAttacker()
 		if not M.passes_filter(s.damagefilter, self, att) then return false end
+	end
+	if d and d.damage and not SCRIPTED[IDX[self] or -1] then
+		if d.damage(self, s, dmg) then return true end
 	end
 	return base_tdi(self, dmg) == true
 end

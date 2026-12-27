@@ -318,8 +318,7 @@ impl Ctx {
     }
 
     pub fn compile(&self, lua: &Lua, name: &str, src: &[u8]) -> mlua::Result<Function> {
-        let text = String::from_utf8_lossy(src);
-        let tr = glua::syntax::translate(&text);
+        let tr = glua::syntax::translate_bytes(src);
         let cn = self.chunk_name(name);
         lua.load(tr.as_ref()).set_name(format!("@{cn}")).set_mode(mlua::ChunkMode::Text).into_function()
     }

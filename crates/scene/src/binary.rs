@@ -63,7 +63,7 @@ fn decompress(raw: &[u8]) -> Option<Vec<u8>> {
         stream.extend_from_slice(props);
         stream.extend_from_slice(&actual.to_le_bytes());
         stream.extend_from_slice(body);
-        let mut out = Vec::with_capacity(actual as usize);
+        let mut out = Vec::with_capacity(actual.min(1 << 26) as usize);
         lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).ok()?;
         return Some(out);
     }
@@ -82,7 +82,7 @@ impl SceneImage {
         let num_scenes = rd_i32(&data, 8)?.max(0) as usize;
         let num_strings = rd_i32(&data, 12)?.max(0) as usize;
         let entry_offset = rd_i32(&data, 16)?.max(0) as usize;
-        let mut strings = Vec::with_capacity(num_strings);
+        let mut strings = Vec::with_capacity(num_strings.min(data.len() / 4));
         for i in 0..num_strings {
             let off = rd_u32(&data, 20 + i * 4)? as usize;
             let s = data.get(off..)?;
@@ -90,7 +90,7 @@ impl SceneImage {
             strings.push(String::from_utf8_lossy(&s[..end]).into_owned());
         }
         let stride = if version == 3 { 20 } else { 16 };
-        let mut entries = HashMap::with_capacity(num_scenes);
+        let mut entries = HashMap::with_capacity(num_scenes.min(data.len() / stride));
         for i in 0..num_scenes {
             let b = entry_offset + i * stride;
             let crc = rd_u32(&data, b)?;
@@ -130,7 +130,7 @@ impl SceneImage {
         let e = self.entries.get(&name_crc(name))?;
         let msecs = rd_u32(&self.data, e.summary)?;
         let n = rd_i32(&self.data, e.summary + 4)?.max(0) as usize;
-        let mut sounds = Vec::with_capacity(n);
+        let mut sounds = Vec::new();
         for k in 0..n {
             sounds.push(self.string(rd_i32(&self.data, e.summary + 8 + k * 4)?).to_string());
         }

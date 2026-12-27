@@ -89,10 +89,8 @@ fn num_json(n: f64) -> serde_json::Value {
     }
 }
 
-fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
-    if depth > 64 {
-        return serde_json::Value::Null;
-    }
+/// `path` holds the tables being written: a table that contains itself would otherwise be expanded without end.
+fn to_json(lua: &Lua, v: &Value, path: &mut Vec<usize>) -> serde_json::Value {
     match v {
         Value::Nil => serde_json::Value::Null,
         Value::Boolean(b) => serde_json::Value::Bool(*b),
@@ -100,6 +98,11 @@ fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
         Value::Number(n) => num_json(*n),
         Value::String(s) => serde_json::Value::String(s.to_string_lossy()),
         Value::Table(t) => {
+            let ptr = t.to_pointer() as usize;
+            if path.len() > 64 || path.contains(&ptr) {
+                return serde_json::Value::Null;
+            }
+            path.push(ptr);
             let len = t.raw_len();
             let mut count = 0usize;
             let mut all_seq = true;
@@ -111,11 +114,11 @@ fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
                     _ => all_seq = false,
                 }
             }
-            if all_seq && count == len {
+            let out = if all_seq && count == len {
                 let mut arr = Vec::with_capacity(len);
                 for i in 1..=len {
                     let item: Value = t.raw_get(i).unwrap_or(Value::Nil);
-                    arr.push(to_json(lua, &item, depth + 1));
+                    arr.push(to_json(lua, &item, path));
                 }
                 serde_json::Value::Array(arr)
             } else {
@@ -131,10 +134,12 @@ fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
                         Value::Boolean(b) => b.to_string(),
                         _ => continue,
                     };
-                    map.insert(key, to_json(lua, &val, depth + 1));
+                    map.insert(key, to_json(lua, &val, path));
                 }
                 serde_json::Value::Object(map)
-            }
+            };
+            path.pop();
+            out
         }
         other => match vec_parts(lua, other) {
             Some(('v', x, y, z)) => serde_json::Value::String(format!("[{} {} {}]", fmtn(x), fmtn(y), fmtn(z))),
@@ -229,14 +234,14 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     u.set(
         "TableToJSON",
         lua.create_function(|lua, (t, pretty): (Value, Option<bool>)| {
-            let j = to_json(lua, &t, 0);
+            let j = to_json(lua, &t, &mut Vec::new());
             Ok(if pretty.unwrap_or(false) { json_string(&j, PrettyFormatter::new()) } else { json_string(&j, CompactFormatter) })
         })?,
     )?;
     u.set(
         "JSONToTable",
-        lua.create_function(|lua, (s, _ignore_limits, ignore_conv): (String, Option<bool>, Option<bool>)| {
-            match serde_json::from_str::<serde_json::Value>(&s) {
+        lua.create_function(|lua, (s, _ignore_limits, ignore_conv): (mlua::String, Option<bool>, Option<bool>)| {
+            match serde_json::from_str::<serde_json::Value>(&s.to_string_lossy()) {
                 Ok(v @ serde_json::Value::Object(_)) | Ok(v @ serde_json::Value::Array(_)) => from_json(lua, &v, !ignore_conv.unwrap_or(false)),
                 _ => Ok(Value::Nil),
             }

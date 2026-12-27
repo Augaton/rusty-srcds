@@ -369,6 +369,13 @@ impl Bot {
                 Msg::SignonState { state, spawn_count } => {
                     self.spawn_count = spawn_count;
                     match state {
+                        // The server changed map: start over, as the game does.
+                        2 => {
+                            self.send_reliable(&[Msg::SignonState { state: 2, spawn_count: -1 }]);
+                            self.signon = 2;
+                            self.last_tick = 0;
+                            self.snap_tick = 0;
+                        }
                         3 => {
                             self.send_reliable(&[
                                 Msg::ClientInfo(Box::new(ClientInfo {

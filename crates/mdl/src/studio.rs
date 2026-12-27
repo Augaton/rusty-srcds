@@ -341,7 +341,7 @@ impl Hdr {
             let b = boneindex + i * 216;
             h.bones.push(Bone {
                 name: r.relstr(b, r.i32(b)),
-                parent: r.i32(b + 4),
+                parent: Some(r.i32(b + 4)).filter(|&p| p < i as i32).unwrap_or(-1),
                 pos: r.v3(b + 32),
                 quat: r.q(b + 44),
                 rot: r.v3(b + 60),
@@ -370,7 +370,7 @@ impl Hdr {
             let mut set = HitboxSet { name: r.relstr(so, r.i32(so)), boxes: Vec::with_capacity(n) };
             for i in 0..n {
                 let o = hb + i * 68;
-                set.boxes.push(HitBox { bone: r.i32(o), group: r.i32(o + 4), bbmin: r.v3(o + 8), bbmax: r.v3(o + 20), name: r.relstr(o, r.i32(o + 32)) });
+                set.boxes.push(HitBox { bone: r.i32(o).max(0), group: r.i32(o + 4), bbmin: r.v3(o + 8), bbmax: r.v3(o + 20), name: r.relstr(o, r.i32(o + 32)) });
             }
             h.hitbox_sets.push(set);
         }
@@ -383,12 +383,12 @@ impl Hdr {
                 name: r.relstr(a, r.i32(a + 4)),
                 fps: r.f32(a + 8),
                 flags: r.i32(a + 12),
-                numframes: r.i32(a + 16),
-                nummovements: r.i32(a + 20),
+                numframes: r.i32(a + 16).clamp(0, 1 << 20),
+                nummovements: r.i32(a + 20).clamp(0, 4096),
                 movementindex: r.i32(a + 24),
                 animblock: r.i32(a + 52),
                 animindex: r.i32(a + 56),
-                numlocalhierarchy: r.i32(a + 72),
+                numlocalhierarchy: r.i32(a + 72).clamp(0, 1024),
                 localhierarchyindex: r.i32(a + 76),
                 sectionindex: r.i32(a + 80),
                 sectionframes: r.i32(a + 84),
@@ -401,7 +401,7 @@ impl Hdr {
         let seqindex = r.i32(192).max(0) as usize;
         for i in 0..numseq {
             let s = seqindex + i * 212;
-            let groupsize = [r.i32(s + 68).max(1), r.i32(s + 72).max(1)];
+            let groupsize = [r.i32(s + 68).clamp(1, 64), r.i32(s + 72).clamp(1, 64)];
             let ng = (groupsize[0] * groupsize[1]).clamp(1, 4096) as usize;
             let aii = r.i32(s + 60);
             let anims = (0..ng).map(|k| if aii != 0 { r.i16(r.rel(s, aii) + k * 2) } else { 0 }).collect();
@@ -461,7 +461,9 @@ impl Hdr {
             let c = ikindex + i * 16;
             let nl = cnt(r.i32(c + 8), 8);
             let li = r.rel(c, r.i32(c + 12));
-            h.ikchains.push(IkChain { links: (0..nl).map(|k| (r.i32(li + k * 28), r.v3(li + k * 28 + 4))).collect() });
+            let links: Vec<_> = (0..nl).map(|k| (r.i32(li + k * 28), r.v3(li + k * 28 + 4))).collect();
+            // Sequences refer to a chain by its position: one with a bone that does not exist stays, but empty.
+            h.ikchains.push(IkChain { links: if links.iter().all(|l| (0..numbones as i32).contains(&l.0)) { links } else { Vec::new() } });
         }
         let numpose = cnt(r.i32(300), 64);
         let poseindex = r.i32(304).max(0) as usize;
@@ -1914,7 +1916,7 @@ impl<'a> BoneSetup<'a> {
         })
     }
 
-    fn add_sequence_layers(&self, pos: &mut [V3], q: &mut [Quat], sd: &SeqDesc, seq: i32, cycle: f32, weight: f32, time: f32) {
+    fn add_sequence_layers(&self, pos: &mut [V3], q: &mut [Quat], sd: &SeqDesc, seq: i32, cycle: f32, weight: f32, time: f32, depth: u32) {
         let st = self.st;
         for l in &sd.autolayers {
             if l.flags & STUDIO_AL_LOCAL != 0 {
@@ -1944,11 +1946,11 @@ impl<'a> BoneSetup<'a> {
                 }
             }
             let iseq = st.relative_seq(seq, l.seq);
-            self.accumulate_pose(pos, q, iseq, layer_cycle, layer_weight, time);
+            self.accumulate_layer(pos, q, iseq, layer_cycle, layer_weight, time, depth + 1);
         }
     }
 
-    fn add_local_layers(&self, pos: &mut [V3], q: &mut [Quat], sd: &SeqDesc, seq: i32, cycle: f32, weight: f32, time: f32) {
+    fn add_local_layers(&self, pos: &mut [V3], q: &mut [Quat], sd: &SeqDesc, seq: i32, cycle: f32, weight: f32, time: f32, depth: u32) {
         if sd.flags & STUDIO_LOCAL == 0 {
             return;
         }
@@ -1967,7 +1969,7 @@ impl<'a> BoneSetup<'a> {
                 layer_cycle = (cycle - l.start) / (l.end - l.start);
             }
             let iseq = st.relative_seq(seq, l.seq);
-            self.accumulate_pose(pos, q, iseq, layer_cycle, layer_weight, time);
+            self.accumulate_layer(pos, q, iseq, layer_cycle, layer_weight, time, depth + 1);
         }
     }
 
@@ -2040,8 +2042,14 @@ impl<'a> BoneSetup<'a> {
     }
 
     pub fn accumulate_pose(&self, pos: &mut [V3], q: &mut [Quat], seq: i32, cycle: f32, weight: f32, time: f32) {
+        self.accumulate_layer(pos, q, seq, cycle, weight, time, 0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_layer(&self, pos: &mut [V3], q: &mut [Quat], seq: i32, cycle: f32, weight: f32, time: f32, depth: u32) {
         let weight = weight.clamp(0.0, 1.0);
-        if seq < 0 {
+        // A sequence can name itself as one of its layers.
+        if seq < 0 || depth > 8 {
             return;
         }
         let st = self.st;
@@ -2058,10 +2066,10 @@ impl<'a> BoneSetup<'a> {
             self.init_pose(&mut pos2, &mut q2);
         }
         if self.calc_pose_single(&mut pos2, &mut q2, seq, cycle, time) {
-            self.add_local_layers(&mut pos2, &mut q2, sd, seq, cycle, 1.0, time);
+            self.add_local_layers(&mut pos2, &mut q2, sd, seq, cycle, 1.0, time, depth);
             self.slerp_bones(q, pos, sd, seq, &q2, &pos2, weight);
         }
-        self.add_sequence_layers(pos, q, sd, seq, cycle, weight, time);
+        self.add_sequence_layers(pos, q, sd, seq, cycle, weight, time, depth);
         if !locks.is_empty() {
             self.solve_sequence_locks(sd, &locks, pos, q);
         }

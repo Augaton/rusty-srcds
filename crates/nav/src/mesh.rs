@@ -49,6 +49,8 @@ impl Grid {
             max_x = max_x.max(a.se.x);
             max_y = max_y.max(a.se.y);
         }
+        // The world ends at 32768 units: a damaged file must not size the grid.
+        let [min_x, min_y, max_x, max_y] = [min_x, min_y, max_x, max_y].map(|v| v.clamp(-65536.0, 65536.0));
         let size_x = (((max_x - min_x) / GRID_CELL_SIZE) as usize).saturating_add(1).min(1 << 14);
         let size_y = (((max_y - min_y) / GRID_CELL_SIZE) as usize).saturating_add(1).min(1 << 14);
         let mut g = Grid { min_x, min_y, max_x, max_y, size_x, size_y, cells: vec![Vec::new(); size_x * size_y] };
@@ -218,7 +220,10 @@ impl NavMesh {
 
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), NavError> {
         let data = self.to_bytes()?;
-        std::fs::write(path, data)?;
+        let path = path.as_ref();
+        let tmp = path.with_extension("nav.tmp");
+        std::fs::write(&tmp, data)?;
+        std::fs::rename(&tmp, path)?;
         Ok(())
     }
 

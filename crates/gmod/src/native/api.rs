@@ -117,6 +117,20 @@ pub fn bind(lua: &mlua::Lua) {
     CTX.with(|x| *x.borrow_mut() = Some((c, lua.clone())));
 }
 
+/// Forgets what the modules of a closed Lua state registered: their callbacks still point into that state.
+pub fn clear() {
+    TICKS.lock().clear();
+    *VOICE_HOOK.lock() = None;
+    VOICE_HOOK_ON.store(false, std::sync::atomic::Ordering::Release);
+    let commands = std::mem::take(&mut *COMMANDS.lock());
+    if let Some((c, _lua)) = CTX.with(|x| x.borrow_mut().take()) {
+        let cvars = c.shared.lock().cvars.clone();
+        for (name, ..) in commands {
+            cvars.remove_command(&name);
+        }
+    }
+}
+
 pub fn version() -> String {
     VERSION.get().map(|v| v.to_string_lossy().into_owned()).unwrap_or_default()
 }

@@ -117,19 +117,22 @@ pub fn decompress(data: &[u8], max: Option<u64>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn kv_write(lua: &Lua, out: &mut String, name: &str, t: &Table, indent: usize, depth: usize) {
-    let tabs = "\t".repeat(indent);
+fn kv_write(lua: &Lua, out: &mut String, name: &str, t: &Table, path: &mut Vec<usize>) {
+    let tabs = "\t".repeat(path.len());
     out.push_str(&format!("{tabs}\"{name}\"\n{tabs}{{\n"));
-    if depth < 64 {
+    let ptr = t.to_pointer() as usize;
+    if path.len() < 64 && !path.contains(&ptr) {
+        path.push(ptr);
         for (k, v) in t.clone().pairs::<Value, Value>().flatten() {
             let key = lua_tostring(lua, &k);
             match &v {
-                Value::Table(sub) => kv_write(lua, out, &key, sub, indent + 1, depth + 1),
+                Value::Table(sub) => kv_write(lua, out, &key, sub, path),
                 Value::Boolean(b) => out.push_str(&format!("{tabs}\t\"{key}\"\t\t\"{}\"\n", if *b { 1 } else { 0 })),
                 Value::Function(_) | Value::Thread(_) | Value::Nil => {}
                 other => out.push_str(&format!("{tabs}\t\"{key}\"\t\t\"{}\"\n", lua_tostring(lua, other))),
             }
         }
+        path.pop();
     }
     out.push_str(&format!("{tabs}}}\n"));
 }
@@ -328,7 +331,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     })?)?;
     u.set("TableToKeyValues", lua.create_function(|lua, (t, root): (Table, Option<String>)| {
         let mut out = String::new();
-        kv_write(lua, &mut out, root.as_deref().unwrap_or("TableToKeyValues"), &t, 0, 0);
+        kv_write(lua, &mut out, root.as_deref().unwrap_or("TableToKeyValues"), &t, &mut Vec::new());
         Ok(out)
     })?)?;
     u.set("GetActivityIDByName", lua.create_function(|_, name: String| Ok(activity_id(&name)))?)?;

@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.pos + n > self.data.len() {
+        if n > self.data.len() - self.pos {
             bail!("truncated field");
         }
         let s = &self.data[self.pos..self.pos + n];

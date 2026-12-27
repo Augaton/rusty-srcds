@@ -745,14 +745,6 @@ local function ensure_hooks()
 		others_killed(ply, d)
 	end)
 
-	__lemni_ihook_add("OnNPCKilled", function(npc, attacker, inflictor)
-		if next(BOTS) == nil or not IsValid(npc) or npc:IsNextBot() then return end
-		local d = __lemni_newdmg()
-		d:SetAttacker(IsValid(attacker) and attacker or game.GetWorld())
-		d:SetInflictor(IsValid(inflictor) and inflictor or game.GetWorld())
-		others_killed(npc, d)
-	end)
-
 	__lemni_ihook_add("EntityRemoved", function(e)
 		local i = IDX[e]
 		if i and BOTS[i] == e then

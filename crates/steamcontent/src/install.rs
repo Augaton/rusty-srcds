@@ -285,6 +285,9 @@ pub fn install_depot(ctx: &InstallCtx, new: &Manifest, old: Option<&Manifest>) -
         }
         let same_record = old_entry.is_some_and(|o| o.sha_content == f.sha_content);
         let mode = match local_len {
+            // Written in place, an interrupted file already has its final size. With an older manifest listing
+            // it, the next run would take it for complete.
+            None if old.is_some() => Mode::Rebuild,
             None => Mode::Fresh,
             Some(n) if n == f.size && (old_entry.is_none() || same_record) => Mode::InPlace,
             Some(_) => Mode::Rebuild,
@@ -455,7 +458,9 @@ pub fn install_depot(ctx: &InstallCtx, new: &Manifest, old: Option<&Manifest>) -
                 }));
             }
             for h in handles {
-                let _ = h.join();
+                if h.join().is_err() {
+                    first_err.lock().get_or_insert_with(|| anyhow::anyhow!("a download worker crashed"));
+                }
             }
             finished.store(true, Ordering::Relaxed);
         });

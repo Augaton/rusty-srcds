@@ -89,6 +89,10 @@ pub unsafe fn to_string_lossy(L: *mut lua_State, idx: c_int) -> String {
     String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).into_owned()
 }
 
+/// Modules refer to this name to check at load time that they run on LuaJIT 2.1. The function of the library cannot
+/// be used: its real name ends with a build number taken from `.relver`, which changes at each release.
+unsafe extern "C" fn version_marker() {}
+
 macro_rules! api_exports {
     ($($name:ident),* $(,)?) => {
         mod raw {
@@ -104,6 +108,7 @@ macro_rules! api_exports {
                     e.1 = o.1;
                 }
             }
+            v.push(("luaJIT_version_2_1_ROLLING", version_marker as unsafe extern "C" fn() as usize));
             v
         }
     };
@@ -125,5 +130,5 @@ api_exports!(
     luaL_newstate, luaL_openlib, luaL_openlibs, luaL_optinteger, luaL_optlstring, luaL_optnumber, luaL_prepbuffer, luaL_pushmodule, luaL_pushresult,
     luaL_ref, luaL_register, luaL_setfuncs, luaL_setmetatable, luaL_testudata, luaL_traceback, luaL_typerror, luaL_unref, luaL_where, luaopen_base,
     luaopen_bit, luaopen_debug, luaopen_jit, luaopen_math, luaopen_os, luaopen_package, luaopen_string, luaopen_table, luaopen_io, luaopen_ffi,
-    luaJIT_setmode, luaJIT_profile_start, luaJIT_profile_stop, luaJIT_profile_dumpstack, luaJIT_version_2_1_ROLLING,
+    luaJIT_setmode, luaJIT_profile_start, luaJIT_profile_stop, luaJIT_profile_dumpstack,
 );

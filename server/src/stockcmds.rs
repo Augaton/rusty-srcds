@@ -112,7 +112,7 @@ impl Server {
             crate::conln!("exec: recursion limit reached executing {file}");
             return;
         }
-        let text = String::from_utf8_lossy(&text).into_owned();
+        let text = String::from_utf8_lossy(&text).trim_start_matches('\u{feff}').to_string();
         self.exec_depth += 1;
         self.exec(&text);
         self.exec_depth -= 1;
@@ -131,10 +131,7 @@ impl Server {
     }
 
     pub fn stock_command(&mut self, cmd: &str, toks: &[String], stmt: &str) -> bool {
-        let rest = {
-            let t = stmt.trim_start();
-            t[toks.first().map(|s| s.len()).unwrap_or(0).min(t.len())..].trim().to_string()
-        };
+        let rest = cvar::args_after_command(stmt).to_string();
         match cmd {
             "echo" => crate::conln!("{}", toks[1..].iter().map(|t| format!("{t} ")).collect::<String>()),
             "exec" => {
@@ -191,8 +188,7 @@ impl Server {
         }
         let body = {
             let t = rest.trim_start();
-            let after = &t[t.find(char::is_whitespace).unwrap_or(t.len())..];
-            let b = after.trim();
+            let b = cvar::args_after_command(t);
             if b.len() >= 2 && b.starts_with('"') && b.ends_with('"') { b[1..b.len() - 1].to_string() } else { b.to_string() }
         };
         if toks.len() == 2 {

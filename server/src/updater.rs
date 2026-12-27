@@ -7,7 +7,8 @@ use std::time::Duration;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub static UPDATE_READY: AtomicBool = AtomicBool::new(false);
-pub static RESTART_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
+/// Set with the request to quit: the server comes back once it has shut down.
+pub static RESTART: AtomicBool = AtomicBool::new(false);
 static STAGED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 
 pub fn platform_zip() -> &'static str {
@@ -184,10 +185,14 @@ fn place(target: &Path, data: &[u8]) -> Result<(), String> {
     let old = target.with_extension("lemni_old");
     let _ = std::fs::remove_file(&old);
     std::fs::rename(target, &old).map_err(|e| format!("{}: {e}", target.display()))?;
-    std::fs::rename(&tmp, target).map_err(|e| format!("{}: {e}", target.display()))
+    std::fs::rename(&tmp, target).map_err(|e| {
+        let _ = std::fs::rename(&old, target);
+        format!("{}: {e}", target.display())
+    })
 }
 
 pub fn install_zip(zip: &[u8], dir: &Path) -> Result<usize, String> {
+    exe_path();
     let entries = zip_entries(zip)?;
     let mut n = 0;
     for (name, data) in entries {
@@ -242,16 +247,29 @@ fn download_zip(base: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub fn relaunch(new_version: &str) -> ! {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(std::env::args().next().unwrap_or_default()));
+/// Path of the running executable, looked up before an update can replace it: afterwards Linux reports the
+/// old file as "... (deleted)", which cannot be started.
+fn exe_path() -> &'static Path {
+    static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from(std::env::args().next().unwrap_or_default())))
+}
+
+/// Replaces this process by a new one. `updated_to` names the update just installed.
+pub fn relaunch(updated_to: Option<&str>) -> ! {
+    let exe = exe_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(&args).env("LEMNI_UPDATED_TO", new_version);
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(&args);
+    match updated_to {
+        Some(v) => cmd.env("LEMNI_UPDATED_TO", v),
+        None => cmd.env_remove("LEMNI_UPDATED_TO"),
+    };
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
+        crate::lineedit::restore();
         let e = cmd.exec();
-        eprintln!("Lemni SRCDS: could not restart into the update: {e}");
+        eprintln!("Lemni SRCDS: could not restart: {e}");
         std::process::exit(1);
     }
     #[cfg(not(unix))]
@@ -259,7 +277,7 @@ pub fn relaunch(new_version: &str) -> ! {
         match cmd.status() {
             Ok(s) => std::process::exit(s.code().unwrap_or(0)),
             Err(e) => {
-                eprintln!("Lemni SRCDS: could not restart into the update: {e}");
+                eprintln!("Lemni SRCDS: could not restart: {e}");
                 std::process::exit(1);
             }
         }
@@ -296,7 +314,7 @@ pub fn startup_check(s: &crate::settings::Settings) {
     match download_verified(&s.update_url, &remote).and_then(|(z, _)| install_zip(&z, &dir)) {
         Ok(n) => {
             crate::banner::line(&format!("Installed {n} files, restarting into {remote}"));
-            relaunch(&remote);
+            relaunch(Some(&remote));
         }
         Err(e) => crate::banner::line(&format!("Update failed ({e}), starting {VERSION}")),
     }
@@ -346,9 +364,14 @@ pub fn apply_staged_and_relaunch() {
     match result {
         Ok(n) => {
             crate::banner::line(&format!("Installed {n} files, restarting into {ver}"));
-            relaunch(&ver);
+            relaunch(Some(&ver));
         }
-        Err(e) => crate::banner::line(&format!("Update {ver} failed: {e}")),
+        Err(e) => {
+            crate::banner::line(&format!("Update {ver} failed ({e}), restarting {VERSION}"));
+            // The server already stopped for this update, so it has to come back. Naming the failed version
+            // keeps the new process from trying it again.
+            relaunch(Some(&ver));
+        }
     }
 }
 

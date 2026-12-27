@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 unsafe extern "C" {
+    fn geteuid() -> u32;
     fn lemni_native_set_emit(emit: extern "C" fn(*const c_char, c_int));
     fn lemni_t0_msg();
     fn lemni_t0_warning();
@@ -117,12 +118,22 @@ pub fn wants_stub(name: &str) -> bool {
     n.starts_with("lua_shared") || n.starts_with("liblua_shared") || n.contains("tier0") || n.contains("vstdlib")
 }
 
+/// Libraries are loaded from this directory, and the temporary one is shared by every user of the machine.
+fn is_private(dir: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(dir);
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.mode() & 0o022 == 0 && m.uid() == unsafe { geteuid() })
+}
+
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(d) = std::env::var_os("LEMNI_SHIM_DIR") {
         v.push(PathBuf::from(d));
     }
-    v.push(std::env::temp_dir().join("lemni_native"));
+    let tmp = std::env::temp_dir().join("lemni_native");
+    if is_private(&tmp) {
+        v.push(tmp);
+    }
     if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("lemni_native"))) {
         v.push(d);
     }
