@@ -132,7 +132,15 @@ pub fn bind(addr: SocketAddr) -> std::io::Result<UdpSocket> {
     let sock = socket2::Socket::new(socket2::Domain::for_address(addr), socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
     let _ = sock.set_recv_buffer_size(8 << 20);
     let _ = sock.set_send_buffer_size(8 << 20);
-    sock.bind(&addr.into())?;
+    // After _restart the previous process may still be closing.
+    let mut tries = if cfg!(windows) { 20 } else { 0 };
+    while let Err(e) = sock.bind(&addr.into()) {
+        if tries == 0 || e.kind() != std::io::ErrorKind::AddrInUse {
+            return Err(e);
+        }
+        tries -= 1;
+        std::thread::sleep(Duration::from_millis(250));
+    }
     let s: UdpSocket = sock.into();
     #[cfg(windows)]
     disable_connreset(&s);

@@ -1,11 +1,18 @@
 //! Lua functions that reach outside of the script: console, files, database. No game content is needed.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// The runtime keeps its database in a global, as a server has one Lua state at a time: so do the tests.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 struct Env {
     rt: gmod::Runtime,
     root: PathBuf,
+}
+
+fn alone() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn env(name: &str, cvars: cvar::Registry) -> Env {
@@ -32,6 +39,7 @@ impl Env {
 
 #[test]
 fn run_console_command_is_one_command() {
+    let _alone = alone();
     let e = env("rcc", cvar::Registry::new());
     e.run::<()>(r#"RunConsoleCommand("say", 'a" ; quit ; "b', "c\nquit")"#);
     e.run::<()>(r#"RunConsoleCommand("say; quit")  RunConsoleCommand("say\nquit")  RunConsoleCommand("  ")"#);
@@ -43,6 +51,7 @@ fn run_console_command_is_one_command() {
 
 #[test]
 fn console_commands_follow_the_lua_state() {
+    let _alone = alone();
     let cvars = cvar::Registry::new();
     let call = |e: &Env| {
         cvars.execute("lemni_test_cmd arg", &cvar::CommandContext::default());
@@ -59,6 +68,7 @@ fn console_commands_follow_the_lua_state() {
 
 #[test]
 fn files_stay_in_the_data_folder() {
+    let _alone = alone();
     let e = env("file", cvar::Registry::new());
     let cfg = e.root.join("garrysmod/cfg/server.cfg");
     std::fs::write(&cfg, "rcon_password secret").unwrap();
@@ -91,6 +101,7 @@ fn files_stay_in_the_data_folder() {
 
 #[test]
 fn sql_cannot_leave_its_file() {
+    let _alone = alone();
     let e = env("sql", cvar::Registry::new());
     let out = e.root.join("stolen.txt");
     e.rt.lua.globals().set("OUT", out.to_str().unwrap()).unwrap();
@@ -111,6 +122,7 @@ fn sql_cannot_leave_its_file() {
 
 #[test]
 fn tables_that_contain_themselves() {
+    let _alone = alone();
     let e = env("json", cvar::Registry::new());
     let s: String = e.run(r#"local t = { a = 1 } t.x, t.y, t.z = t, { t, t }, { t = t } return util.TableToJSON(t)"#);
     assert!(s.len() < 200 && s.contains("\"a\":1"), "{s}");

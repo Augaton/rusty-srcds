@@ -4,6 +4,9 @@ use std::time::{Duration, Instant};
 const CHILD_ENV: &str = "LEMNI_WATCHDOG_CHILD";
 const QUICK_CRASH: Duration = Duration::from_secs(30);
 const MAX_DELAY: u64 = 60;
+/// Exit code of a server that asks its supervisor to start it again at once.
+#[cfg(not(unix))]
+pub const RESTART_CODE: i32 = 75;
 
 pub fn is_child() -> bool {
     std::env::var_os(CHILD_ENV).is_some()
@@ -117,6 +120,10 @@ pub fn run_if_enabled(enabled: bool) {
         // A server that crashed leaves the terminal without echo.
         #[cfg(unix)]
         crate::lineedit::restore();
+        #[cfg(not(unix))]
+        if status.code() == Some(RESTART_CODE) {
+            continue;
+        }
         if clean_exit(&status) {
             std::process::exit(status.code().unwrap_or(0));
         }

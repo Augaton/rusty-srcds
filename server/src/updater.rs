@@ -274,6 +274,19 @@ pub fn relaunch(updated_to: Option<&str>) -> ! {
     }
     #[cfg(not(unix))]
     {
+        // Nothing replaces a running process here, and this one holds the port until it ends: it leaves first.
+        if updated_to.is_none() {
+            if crate::watchdog::is_child() {
+                crate::watchdog::exit_now(crate::watchdog::RESTART_CODE);
+            }
+            match cmd.spawn() {
+                Ok(_) => crate::watchdog::exit_now(0),
+                Err(e) => {
+                    eprintln!("Lemni SRCDS: could not restart: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         match cmd.status() {
             Ok(s) => std::process::exit(s.code().unwrap_or(0)),
             Err(e) => {

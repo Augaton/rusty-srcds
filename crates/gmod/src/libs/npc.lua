@@ -3146,9 +3146,9 @@ local function npc_st(self) local i = IDX[self] local st = i and NPCS[i] if st a
 
 function NPCMeta:IsNPC() return true end
 function NPCMeta:Classify() local st = npc_st(self) if st then return st.cls end return class_of(self) end
-function NPCMeta:GetEnemy() local st = npc_st(self) if st and IsValid(st.enemy) then return st.enemy end return NULL end
+function NPCMeta:GetEnemy() local st = npc_st(self) if st and IsValid(st.enemy) then return st.enemy end end
 function NPCMeta:SetEnemy(e, newenemy) local st = npc_st(self) if not st then return end if IsValid(e) then set_enemy(st, e, CurTime()) else st.enemy = NULL end end
-function NPCMeta:GetTarget() local st = npc_st(self) if st and IsValid(st.target) then return st.target end return NULL end
+function NPCMeta:GetTarget() local st = npc_st(self) if st and IsValid(st.target) then return st.target end end
 function NPCMeta:SetTarget(e) local st = npc_st(self) if st then st.target = e end end
 function NPCMeta:UpdateEnemyMemory(e, pos) local st = npc_st(self) if st and IsValid(e) then local m = remember(st, e, CurTime()) if pos then m.pos = pos end end end
 function NPCMeta:ClearEnemyMemory(e) local st = npc_st(self) if not st then return end if IsValid(e) then st.mem[e] = nil if st.enemy == e then st.enemy = NULL end else st.mem = setmetatable({}, { __mode = "k" }) st.enemy = NULL end end
