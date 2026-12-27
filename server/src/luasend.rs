@@ -50,7 +50,9 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register_command("lemni_netprofile", 0, "Network profiler: lemni_netprofile on | off | report | reset. Bandwidth per net message, addon and player plus all traffic per player; off prints the report and saves data/lemni_netprofile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("lemni_leakprofile", 0, "Leak profiler: lemni_leakprofile on [seconds] | off | report | reset. Samples entities per creating addon, hooks, timers, net receivers, global tables and Lua memory over time and reports what keeps growing (data/lemni_leakprofile.txt).", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("cls", 0, "Clear the server console.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register_command("lemni", 0, "Lemni SRCDS: lemni -v (version), lemni help (all Lemni commands and options), lemni website.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    for name in ["rusty", "lemni"] {
+        r.register_command(name, 0, "Rusty SRCDS: rusty -v (version), rusty help (all commands and options), rusty website.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    }
     r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
 }

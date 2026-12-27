@@ -102,7 +102,7 @@ pub fn run_if_enabled(enabled: bool) {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[Lemni] Anti-crash could not start the server ({e}), running without it");
+                eprintln!("[Rusty] Anti-crash could not start the server ({e}), running without it");
                 return;
             }
         };
@@ -113,7 +113,7 @@ pub fn run_if_enabled(enabled: bool) {
         let status = match child.wait() {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("[Lemni] Anti-crash lost track of the server ({e})");
+                eprintln!("[Rusty] Anti-crash lost track of the server ({e})");
                 std::process::exit(1);
             }
         };
@@ -132,7 +132,7 @@ pub fn run_if_enabled(enabled: bool) {
         } else {
             delay = 5;
         }
-        eprintln!("[Lemni] Server stopped unexpectedly ({}), restarting in {delay} seconds", describe(&status));
+        eprintln!("[Rusty] Server stopped unexpectedly ({}), restarting in {delay} seconds", describe(&status));
         for _ in 0..delay * 5 {
             #[cfg(unix)]
             if unix::stopping() {

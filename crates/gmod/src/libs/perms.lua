@@ -8,7 +8,7 @@ pcall(function() PMODE = GCN("addon_permissions") or 0 end)
 local RULES, RULES_T, SEEN, CACHE = nil, -1, {}, {}
 local PATH = "cfg/lemni_permissions.txt"
 local TEMPLATE = [[
-; Lemni SRCDS addon permissions, used when addon_permissions is 1 (log) or 2 (enforce).
+; Rusty SRCDS addon permissions, used when addon_permissions is 1 (log) or 2 (enforce).
 ; One line per addon: <addon> http=<hosts> file=<write|none>
 ; <addon> is the addon folder name or the workshop addon title shown in
 ; data/lemni_permissions_log.txt. Hosts are separated by commas; * allows every host,

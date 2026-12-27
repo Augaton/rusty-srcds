@@ -107,7 +107,7 @@ function B.load()
 			local fn = text and compile(text, "lemni_luapack", false)
 			if type(fn) == "function" then
 				local ok, e = pcall(fn)
-				if not ok then report("Lemni Lua pack failed: " .. tostring(e)) B.packfail = true end
+				if not ok then report("Lua pack failed: " .. tostring(e)) B.packfail = true end
 			else
 				B.packfail = true
 			end

@@ -1,28 +1,24 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/oracleidt/cdn-lemni-srcds/main/logo.jpg" alt="Lemni SRCDS" width="320">
-</p>
-
-<h1 align="center">Lemni SRCDS</h1>
+<h1 align="center">Rusty SRCDS</h1>
 
 <p align="center">Un serveur dédié Garry's Mod haute performance, réécrit en Rust.</p>
 
+<p align="center">Rusty SRCDS est une version modifiée et indépendante de <a href="https://github.com/oracleidt/lemni-srcds">Lemni SRCDS</a>, créé par Oracle. Elle n'est ni publiée ni prise en charge par l'auteur de Lemni SRCDS.</p>
+
 <p align="center">
-  <a href="https://lemnisrcds.com/">Site web</a> |
-  <a href="https://discord.gg/8b3Skdhdtx">Discord</a> |
-  <a href="https://github.com/oracleidt/cdn-lemni-srcds">Téléchargements (CDN)</a> |
+  <a href="https://github.com/Augaton/rusty-srcds/releases/latest">Téléchargements</a> |
   <a href="../patch-notes/">Notes de mise à jour</a> |
   <a href="../benchmark/">Benchmarks</a> |
   <a href="../README.md">English</a> |
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><b><a href="../benchmark/">Benchmarks</a> : avec 100 joueurs, Lemni utilise moins de la moitié d'un cœur CPU là où le serveur d'origine a besoin d'un cœur entier, environ un quart du CPU pour la physique, et moins de RAM dans la plupart des tests. Tous les tests face au serveur d'origine sont dans le dossier <a href="../benchmark/">benchmark</a>.</b></p>
+<p align="center"><b><a href="../benchmark/">Benchmarks</a> : avec 100 joueurs, Lemni SRCDS 1.2.0, dont Rusty SRCDS est issu, utilise moins de la moitié d'un cœur CPU là où le serveur d'origine a besoin d'un cœur entier, environ un quart du CPU pour la physique, et moins de RAM dans la plupart des tests. Tous les tests face au serveur d'origine sont dans le dossier <a href="../benchmark/">benchmark</a>.</b></p>
 
 ---
 
 ## Sommaire
 
-- [Qu'est-ce que Lemni SRCDS](#quest-ce-que-lemni-srcds)
+- [Qu'est-ce que Rusty SRCDS](#quest-ce-que-rusty-srcds)
 - [Installation](#installation)
 - [Lancer le serveur](#lancer-le-serveur)
 - [Configuration : lemni.ini](#configuration--lemniini)
@@ -33,7 +29,7 @@
 - [Superadmins comme hôte](#superadmins-comme-hôte)
 - [Modules binaires](#modules-binaires)
 - [Chat vocal acoustique](#chat-vocal-acoustique)
-- [Étendre Lemni](#étendre-lemni)
+- [Étendre Rusty SRCDS](#étendre-rusty-srcds)
 - [Authentification Steam](#authentification-steam)
 - [Mises à jour automatiques](#mises-à-jour-automatiques)
 - [Commandes console](#commandes-console)
@@ -42,9 +38,9 @@
 - [Organisation du projet](#organisation-du-projet)
 - [Licence](#licence)
 
-## Qu'est-ce que Lemni SRCDS
+## Qu'est-ce que Rusty SRCDS
 
-Lemni SRCDS remplace l'exécutable du serveur dédié Garry's Mod (`srcds`). Les joueurs se connectent avec le client Garry's Mod normal, sans modification. Vos gamemodes, addons, maps, `server.cfg` et contenus Workshop continuent de fonctionner tels quels.
+Rusty SRCDS remplace l'exécutable du serveur dédié Garry's Mod (`srcds`). Les joueurs se connectent avec le client Garry's Mod normal, sans modification. Vos gamemodes, addons, maps, `server.cfg` et contenus Workshop continuent de fonctionner tels quels.
 
 Ce que vous gagnez par rapport au serveur d'origine :
 
@@ -52,17 +48,17 @@ Ce que vous gagnez par rapport au serveur d'origine :
 - Une première connexion beaucoup plus rapide : le Lua côté client est envoyé en quelques paquets compressés au lieu de centaines de fichiers.
 - Des déplacements et des véhicules plus fluides : les ticks partent à intervalle régulier et la physique des véhicules fait plusieurs pas par tick pendant la conduite.
 - Des mises à jour automatiques intégrées.
-- Un seul petit fichier de configuration, `lemni.ini`, pour tout ce qui est propre à Lemni.
+- Un seul petit fichier de configuration, `lemni.ini`, pour tout ce qui est propre à Rusty SRCDS.
 
 Testé avec DarkRP, Sandbox, ULX et ULib.
 
 ## Installation
 
-Il vous faut une installation fonctionnelle du serveur dédié Garry's Mod (via SteamCMD, app 4020). Lemni SRCDS ne remplace que les exécutables, tous les fichiers du jeu restent en place.
+Il vous faut une installation fonctionnelle du serveur dédié Garry's Mod (via SteamCMD, app 4020). Rusty SRCDS ne remplace que les exécutables, tous les fichiers du jeu restent en place.
 
-Lemni SRCDS est uniquement en 64 bits. Sous Linux, installez l'app 4020 depuis la branche `x86-64` (`app_update 4020 -beta x86-64`). Si le serveur a été installé depuis la branche 32 bits par défaut, Lemni SRCDS télécharge les bibliothèques Steam 64 bits nécessaires au premier démarrage, mais passer l'installation en `x86-64` reste recommandé.
+Rusty SRCDS est uniquement en 64 bits. Sous Linux, installez l'app 4020 depuis la branche `x86-64` (`app_update 4020 -beta x86-64`). Si le serveur a été installé depuis la branche 32 bits par défaut, Rusty SRCDS télécharge les bibliothèques Steam 64 bits nécessaires au premier démarrage, mais passer l'installation en `x86-64` reste recommandé.
 
-1. Téléchargez la version pour votre système sur le [CDN](https://github.com/oracleidt/cdn-lemni-srcds) : `windows.zip` ou `linux.zip`.
+1. Téléchargez la version pour votre système depuis la [dernière version publiée](https://github.com/Augaton/rusty-srcds/releases/latest) : `windows.zip` ou `linux.zip`.
 2. Extrayez-la à la racine de votre serveur (le dossier qui contient `garrysmod`).
    - Windows : `srcds_win64.exe` et `srcds.exe` remplacent ceux d'origine.
    - Linux : `lemni_srcds`, `srcds_run` et `srcds_run_x64` remplacent les scripts d'origine.
@@ -72,7 +68,7 @@ Pour revenir au serveur d'origine, vérifiez les fichiers du jeu avec SteamCMD (
 
 ## Lancer le serveur
 
-Lemni SRCDS accepte les options de lancement habituelles de srcds.
+Rusty SRCDS accepte les options de lancement habituelles de srcds.
 
 Windows :
 
@@ -116,14 +112,13 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | `auto_update` | `true` | Télécharge et installe automatiquement les nouvelles versions. |
 | `check_minutes` | `30` | Fréquence de vérification des nouvelles versions pendant que le serveur tourne, en minutes. `0` vérifie uniquement au démarrage. |
 | `restart_when_empty` | `true` | Redémarre sur la mise à jour téléchargée dès que le serveur est vide. |
-| `url` | `https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD` | Adresse d'où `version.txt`, `windows.zip` et `linux.zip` sont téléchargés. |
-| `url` | adresse du CDN | D'où sont téléchargés `version.txt` et les builds. |
+| `url` | `https://github.com/Augaton/rusty-srcds/releases/latest/download` | Adresse d'où `version.txt`, `windows.zip`, `linux.zip` et leurs signatures sont téléchargés. |
 
 ### [console]
 
 | Option | Défaut | Description |
 | --- | --- | --- |
-| `banner` | `true` | Affiche la bannière Lemni SRCDS au démarrage. |
+| `banner` | `true` | Affiche la bannière Rusty SRCDS au démarrage. |
 | `colors` | `true` | Console en couleur. Désactivez-la si votre panel affiche des caractères bizarres. |
 | `verbose` | `false` | Affiche les logs techniques détaillés (statistiques de performance, détails de chargement, étapes de connexion). Désactivé, la console ressemble à celle d'un serveur normal : avertissements, erreurs, sortie Lua, connexions et déconnexions. |
 | `show_ip` | `false` | Affiche l'adresse IP des joueurs à leur connexion. |
@@ -168,7 +163,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | `net_ratelimit_overrides` | vide | Limites par message, par joueur et par seconde, par exemple `DarkRP_spawnProp:5, ulx_cmd:10` (`net_ratelimit_overrides`). |
 | `addon_permissions` | `0` | Permissions des addons pour HTTP et l'écriture de fichiers : `0` désactivé, `1` journal, `2` appliqué (`addon_permissions`), voir [Permissions des addons](#permissions-des-addons). |
 
-`lemni.ini` est la configuration principale de Lemni SRCDS : chaque option ci dessus y est lue au démarrage et passe avant `cfg/server.cfg`. Chaque option a aussi une variable console, donc on peut la changer en direct dans la console ou en rcon ; un changement en direct reste jusqu'au prochain redémarrage, puis la valeur de `lemni.ini` revient. Les nouvelles options sont ajoutées automatiquement à votre `lemni.ini` avec leur valeur par défaut lors des mises à jour, vos valeurs ne sont jamais modifiées.
+`lemni.ini` est la configuration principale de Rusty SRCDS : chaque option ci dessus y est lue au démarrage et passe avant `cfg/server.cfg`. Chaque option a aussi une variable console, donc on peut la changer en direct dans la console ou en rcon ; un changement en direct reste jusqu'au prochain redémarrage, puis la valeur de `lemni.ini` revient. Les nouvelles options sont ajoutées automatiquement à votre `lemni.ini` avec leur valeur par défaut lors des mises à jour, vos valeurs ne sont jamais modifiées.
 
 ### Exemple
 
@@ -185,7 +180,7 @@ p2p = false
 auto_update = true
 check_minutes = 30
 restart_when_empty = true
-url = https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD
+url = https://github.com/Augaton/rusty-srcds/releases/latest/download
 
 [console]
 banner = true
@@ -227,7 +222,7 @@ addon_permissions = 0
 
 ## Connexion rapide
 
-Sur un serveur d'origine, un joueur qui rejoint un serveur DarkRP reçoit environ 670 fichiers Lua côté client un par un. Lemni SRCDS les envoie sous forme de paquets compressés.
+Sur un serveur d'origine, un joueur qui rejoint un serveur DarkRP reçoit environ 670 fichiers Lua côté client un par un. Rusty SRCDS les envoie sous forme de paquets compressés.
 
 - **Mode pack** (utilisé quand `sv_allowdownload` est activé et que `sv_downloadurl` est vide) : tout le Lua côté client est envoyé en deux paquets compressés via le téléchargement normal du jeu. Le client les garde dans `garrysmod/data/lemni/<id du serveur>/`, donc se reconnecter ne télécharge rien quand rien n'a changé. La liste de fichiers côté client tombe à environ 6 fichiers.
 - **Mode bundle** (utilisé automatiquement quand `sv_downloadurl` est défini ou que les téléchargements sont désactivés) : le Lua côté client est regroupé en quelques bundles compressés envoyés par le canal Lua.
@@ -252,7 +247,7 @@ Mettez `smooth_vehicles = false` pour la conduite exacte d'origine.
 
 ## Anti-crash
 
-Avec `auto_restart = true` (par défaut), Lemni SRCDS fait tourner le serveur sous un petit superviseur. Si le serveur crashe ou s'arrête de façon inattendue, il est relancé après quelques secondes avec les mêmes options de lancement. Un arrêt volontaire (`quit`, `exit`, Ctrl+C ou le bouton stop de votre panel) l'arrête définitivement.
+Avec `auto_restart = true` (par défaut), Rusty SRCDS fait tourner le serveur sous un petit superviseur. Si le serveur crashe ou s'arrête de façon inattendue, il est relancé après quelques secondes avec les mêmes options de lancement. Un arrêt volontaire (`quit`, `exit`, Ctrl+C ou le bouton stop de votre panel) l'arrête définitivement.
 
 Si le serveur crashe juste après chaque démarrage (par exemple un addon cassé ou un port déjà utilisé), le délai entre deux tentatives augmente jusqu'à 60 secondes au lieu de redémarrer en boucle.
 
@@ -266,7 +261,7 @@ Avec `crash_quarantine = true` (par défaut), le hook ou le timer qui a fait cra
 
 ## Pair à pair (P2P)
 
-Comme le serveur dédié d'origine, Lemni SRCDS peut accueillir les joueurs via le réseau pair à pair de Steam. Les joueurs se connectent alors au Steam ID du serveur au lieu de son adresse IP, donc le serveur fonctionne derrière une box ou un pare-feu sans ouvrir de port.
+Comme le serveur dédié d'origine, Rusty SRCDS peut accueillir les joueurs via le réseau pair à pair de Steam. Les joueurs se connectent alors au Steam ID du serveur au lieu de son adresse IP, donc le serveur fonctionne derrière une box ou un pare-feu sans ouvrir de port.
 
 Activez-le avec l'option de lancement `-p2p`, ou avec `p2p = true` dans la section `[general]` de `lemni.ini`. Une fois le serveur connecté à Steam, la console affiche la commande à utiliser :
 
@@ -291,7 +286,7 @@ Avec `superadmin_host = true` dans la section `[gameplay]` de `lemni.ini`, chaqu
 
 ## Modules binaires
 
-Les modules binaires (`lua/bin/gmsv_<nom>_win64.dll` sous Windows, `lua/bin/gmsv_<nom>_linux64.dll` sous Linux) se chargent avec `require` comme sur le serveur d'origine. Lemni SRCDS fournit les fonctions `lua_shared` et `tier0` utilisées par ces modules, sur les deux systèmes. Les modules 32 bits ne peuvent pas se charger dans le serveur 64 bits, utilisez donc les versions 64 bits de vos modules (par exemple `gmsv_mysqloo_linux64.dll`, pas `gmsv_mysqloo_linux.dll`).
+Les modules binaires (`lua/bin/gmsv_<nom>_win64.dll` sous Windows, `lua/bin/gmsv_<nom>_linux64.dll` sous Linux) se chargent avec `require` comme sur le serveur d'origine. Rusty SRCDS fournit les fonctions `lua_shared` et `tier0` utilisées par ces modules, sur les deux systèmes. Les modules 32 bits ne peuvent pas se charger dans le serveur 64 bits, utilisez donc les versions 64 bits de vos modules (par exemple `gmsv_mysqloo_linux64.dll`, pas `gmsv_mysqloo_linux.dll`).
 
 Sous Linux, les modules qui cherchent eux-mêmes `lua_shared.so` par son chemin (par exemple le module wOS crypt) le trouvent aussi. Si un module binaire fait crasher le serveur, la console affiche le module et la fonction responsables.
 
@@ -303,13 +298,19 @@ Les joueurs sont refusés tant que le serveur n'est pas connecté à Steam, pour
 
 ## Mises à jour automatiques
 
-Avec `auto_update = true`, le serveur vérifie le CDN au démarrage et toutes les `check_minutes`. Une nouvelle version est téléchargée en arrière-plan puis installée dès que le serveur est vide (`restart_when_empty`) ou au prochain redémarrage. Votre `lemni.ini` est conservé et les nouvelles options y sont ajoutées.
+Avec `auto_update = true`, le serveur vérifie la [dernière version publiée](https://github.com/Augaton/rusty-srcds/releases/latest) au démarrage et toutes les `check_minutes`. Une nouvelle version est téléchargée en arrière-plan puis installée dès que le serveur est vide (`restart_when_empty`) ou au prochain redémarrage. Votre `lemni.ini` est conservé et les nouvelles options y sont ajoutées.
 
-Chaque version est signée. Avant d'installer une mise à jour, le serveur vérifie sa signature Ed25519, qui couvre le numéro de version et l'empreinte SHA-256 du paquet. Une mise à jour qui n'est pas signée par Lemni SRCDS, ou qui a été modifiée, est refusée.
+Chaque version est signée. Avant d'installer une mise à jour, le serveur vérifie sa signature Ed25519, qui couvre le numéro de version et l'empreinte SHA-256 du paquet. Une mise à jour qui n'est pas signée par Rusty SRCDS, ou qui a été modifiée, est refusée.
+
+### Venir de Lemni SRCDS
+
+Installez la première version de Rusty SRCDS à la main : extrayez le zip dans le dossier de votre serveur. La mise à jour automatique de Lemni SRCDS ne l'installe pas, car les versions sont signées avec une autre clé.
+
+Votre `lemni.ini` est conservé, et son adresse de mise à jour est remplacée si elle pointe encore vers Lemni SRCDS. Les fichiers, les variables console, la bibliothèque Lua `lemni` et l'API native gardent leur nom : votre configuration, vos addons et vos modules binaires marchent comme avant. La commande console `lemni` marche toujours, c'est la même que `rusty`.
 
 ## Commandes console
 
-Toutes les commandes et options Lemni ci dessous marchent dans la console du serveur, en rcon et dans `cfg/server.cfg`. Chaque option a aussi une clé dans `lemni.ini`, c'est là qu'elle se configure ; la variable console la change en direct jusqu'au prochain redémarrage. Les options qui changent le comportement du serveur sont désactivées par défaut.
+Toutes les commandes et options de Rusty SRCDS ci dessous marchent dans la console du serveur, en rcon et dans `cfg/server.cfg`. Chaque option a aussi une clé dans `lemni.ini`, c'est là qu'elle se configure ; la variable console la change en direct jusqu'au prochain redémarrage. Les options qui changent le comportement du serveur sont désactivées par défaut.
 
 ### Outils
 
@@ -323,10 +324,10 @@ Toutes les commandes et options Lemni ci dessous marchent dans la console du ser
 | `lemni_purge` | Libère la mémoire qui ne sert plus sans redémarrer : déchets Lua, données des entités supprimées, modèles et formes physiques que plus rien n'utilise. Affiche ce qui a été libéré. |
 | `lemni_stringtables` | Montre le remplissage de chaque string table (précache des modèles, sons et décals, network strings, téléchargements) avec un avertissement quand une table est presque pleine. |
 | `lemni_stringtables <table> [filtre]` | Liste les entrées d'une table, par exemple `lemni_stringtables modelprecache weapons`. |
-| `lemni -v` | Affiche la version et le build de Lemni SRCDS. |
-| `lemni help` | Liste toutes les commandes et options Lemni avec leur valeur actuelle. |
+| `rusty -v` | Affiche la version et le build de Rusty SRCDS. |
+| `rusty help` | Liste toutes les commandes et options de Rusty SRCDS avec leur valeur actuelle. |
 | `tps` | Affiche le vrai nombre de ticks par seconde sur les 1, 10 et 60 dernières secondes, le temps moyen et le pire temps d'un tick sur 10 secondes, et l'utilisation CPU du serveur. |
-| `lemni website` | Affiche le site de Lemni SRCDS. |
+| `rusty website` | Affiche le site de Rusty SRCDS. |
 | `lemni_netprofile on` / `off` / `report` / `reset` | Profileur réseau : bande passante par net message (avec l'addon et le fichier et la ligne qui l'envoie ou le reçoit), par addon et par joueur, `SendLua` et usermessages, plus tout le trafic par joueur (snapshots, sons, voix, fichiers). `off` affiche le rapport et l'enregistre dans `garrysmod/data/lemni_netprofile.txt`. Rien n'est mesuré quand il est arrêté. |
 | `lemni_leakprofile on [secondes]` / `off` / `report` / `reset` | Profileur de fuites : échantillonne les entités vivantes par addon créateur, les hooks, timers nommés, net receivers, tables globales et la mémoire Lua toutes les N secondes (30 par défaut) et signale ce qui ne fait que grossir, dans `garrysmod/data/lemni_leakprofile.txt`. Laissez-le tourner une heure ou plus avec des joueurs. |
 | `lemni_acoustics_test` | Affiche la perte acoustique en dB et le volume de voix obtenu entre chaque paire de joueurs à portée, et qui est à l'intérieur. |
@@ -447,27 +448,27 @@ La ligne `*` s'applique aux addons qui n'ont pas leur propre ligne. Le fichier e
 
 ## Chat vocal acoustique
 
-Avec `acoustics = true` (dans `[gameplay]`, ou `lemni_acoustics 1`), le chat vocal suit la map. Pour chaque joueur qui parle et chaque auditeur à portée, Lemni trace plusieurs chemins entre leurs têtes en Rust, cinq fois par seconde :
+Avec `acoustics = true` (dans `[gameplay]`, ou `lemni_acoustics 1`), le chat vocal suit la map. Pour chaque joueur qui parle et chaque auditeur à portée, Rusty SRCDS trace plusieurs chemins entre leurs têtes en Rust, cinq fois par seconde :
 
 - les murs baissent et étouffent la voix selon leur vraie épaisseur,
 - les portes fermées et autres entités brush étouffent moins que les murs, les fenêtres et le verre très peu,
 - le terrain et les gros props entre les joueurs comptent aussi,
 - être dans un bâtiment pendant que l'autre joueur est dehors ajoute l'enveloppe du bâtiment.
 
-Le résultat est appliqué au son de la voix lui-même sur le serveur : Lemni décode une fois la voix de chaque joueur, la filtre (moins d'aigus, volume plus bas) à l'un des cinq niveaux pour les auditeurs concernés, la réencode et envoie à chaque auditeur sa version. Les clients n'ont besoin de rien et aucun Lua ne tourne. Les joueurs derrière des murs très épais ne reçoivent pas la voix du tout, ce qui économise aussi de la bande passante. Le travail tourne sur son propre thread en 16 et 8 kHz avec un réglage d'encodeur rapide, environ 0,2 à 0,3 % d'un cœur par joueur qui parle. `lemni_acoustics_test` affiche les valeurs actuelles entre tous les joueurs.
+Le résultat est appliqué au son de la voix lui-même sur le serveur : Rusty SRCDS décode une fois la voix de chaque joueur, la filtre (moins d'aigus, volume plus bas) à l'un des cinq niveaux pour les auditeurs concernés, la réencode et envoie à chaque auditeur sa version. Les clients n'ont besoin de rien et aucun Lua ne tourne. Les joueurs derrière des murs très épais ne reçoivent pas la voix du tout, ce qui économise aussi de la bande passante. Le travail tourne sur son propre thread en 16 et 8 kHz avec un réglage d'encodeur rapide, environ 0,2 à 0,3 % d'un cœur par joueur qui parle. `lemni_acoustics_test` affiche les valeurs actuelles entre tous les joueurs.
 
-Les addons peuvent lire le résultat avec `ply:GetAcousticVolume(talker)` et `ply:IsIndoors()`, le remplacer avec `lemni.SetVoiceLevel` et traiter le son de la voix depuis un module binaire, voir [Étendre Lemni](#étendre-lemni).
+Les addons peuvent lire le résultat avec `ply:GetAcousticVolume(talker)` et `ply:IsIndoors()`, le remplacer avec `lemni.SetVoiceLevel` et traiter le son de la voix depuis un module binaire, voir [Étendre Rusty SRCDS](#étendre-rusty-srcds).
 
-## Étendre Lemni
+## Étendre Rusty SRCDS
 
-Lemni SRCDS peut être étendu sans modifier son code source, en Lua avec la bibliothèque `lemni` et depuis des modules binaires avec l'API native Lemni. Les deux n'existent que sur le serveur, rien n'est envoyé aux clients, et aucune ne donne accès aux mots de passe ni à quoi que ce soit hors du processus du serveur.
+Rusty SRCDS peut être étendu sans modifier son code source, en Lua avec la bibliothèque `lemni` et depuis des modules binaires avec l'API native de Rusty SRCDS. Les deux n'existent que sur le serveur, rien n'est envoyé aux clients, et aucune ne donne accès aux mots de passe ni à quoi que ce soit hors du processus du serveur.
 
 ### API Lua
 
 | Fonction | Description |
 | --- | --- |
-| `lemni.Version()` | Version de Lemni SRCDS, par exemple `"1.1.2"`. |
-| `lemni.Website()` | `"https://lemnisrcds.com"`. |
+| `lemni.Version()` | Version de Rusty SRCDS, par exemple `"1.1.2"`. |
+| `lemni.Website()` | `"https://github.com/Augaton/rusty-srcds"`. |
 | `lemni.Info()` | Table avec `version`, `map`, `tick`, `tickrate`, `curtime`, `uptime`, `players`, `maxplayers`, `entities` et `lua_memory_kb`. |
 | `lemni.Traffic(ply)` | Table avec `out_bytes`, `out_packets`, `in_bytes` et `in_packets` : tout ce qui a été envoyé à ce joueur et reçu de lui depuis sa connexion. |
 | `lemni.SetStreaming(ent, distance)` | Distance de streaming d'une entité : une distance en unités ne l'envoie qu'aux joueurs aussi proches (fonctionne même si `lemni_entity_streaming` est désactivé), `-1` l'envoie toujours, `0` revient au réglage du serveur. |
@@ -478,7 +479,7 @@ Lemni SRCDS peut être étendu sans modifier son code source, en Lua avec la bib
 | `lemni.GetVoiceLevel(listener, talker)` | Niveau actuel (forçage ou résultat acoustique). |
 | `lemni.AcousticLoss(a, b)` | Perte acoustique en dB entre deux positions, joueurs ou entités. |
 | `lemni.IsIndoors(ply)` | `true` quand le joueur est dans un bâtiment (acoustique activée). |
-| `lemni.GetSetting(name)` / `lemni.SetSetting(name, value)` / `lemni.Settings()` | Lit et change les options Lemni (`backdoor_guard`, `anti_esp`, `net_ratelimit`, `lemni_acoustics` et les autres variables Lemni). Les variables stock et les mots de passe sont refusés. |
+| `lemni.GetSetting(name)` / `lemni.SetSetting(name, value)` / `lemni.Settings()` | Lit et change les options Rusty SRCDS (`backdoor_guard`, `anti_esp`, `net_ratelimit`, `lemni_acoustics` et les autres variables Rusty SRCDS). Les variables stock et les mots de passe sont refusés. |
 | `lemni.SetNetLimit(name, limit)` | Ajoute, change ou retire (`nil`) la limite d'un net message dans `net_ratelimit_overrides`. Appliqué au tick suivant. |
 | `lemni.ScanBackdoors()` | Lance `check_backdoors`. |
 | `lemni.Profile(kind, action)` | Lance un profileur : `kind` vaut `"lua"`, `"net"` ou `"leak"`, `action` vaut `"on"`, `"off"`, `"report"` ou `"reset"`. |
@@ -495,7 +496,7 @@ end)
 
 ### API native pour les modules binaires
 
-Un module binaire (`gmsv_<nom>_win64.dll` ou `gmsv_<nom>_linux64.dll`) qui exporte `lemni_open` reçoit la table de l'API Lemni à son chargement, avant `gmod13_open`. Le même module fonctionne toujours sur un serveur stock, où `lemni_open` n'est simplement jamais appelé. Incluez [`sdk/lemni_api.h`](../sdk/lemni_api.h) :
+Un module binaire (`gmsv_<nom>_win64.dll` ou `gmsv_<nom>_linux64.dll`) qui exporte `lemni_open` reçoit la table de l'API Rusty SRCDS à son chargement, avant `gmod13_open`. Le même module fonctionne toujours sur un serveur stock, où `lemni_open` n'est simplement jamais appelé. Incluez [`sdk/lemni_api.h`](../sdk/lemni_api.h) :
 
 ```c
 #include "lemni_api.h"
@@ -530,7 +531,7 @@ LEMNI_EXPORT int lemni_open(const LemniApi *api) {
 
 | Fonction | Description |
 | --- | --- |
-| `version_string()` | Version de Lemni SRCDS. |
+| `version_string()` | Version de Rusty SRCDS. |
 | `print(text)` | Écrit dans la console du serveur. |
 | `server_info(out)` | Tick, curtime, intervalle de tick, nombre de joueurs et d'entités. |
 | `cvar_get(name, buf, len)` / `cvar_set(name, value)` | Lit et change des variables console. `rcon_password`, `sv_password` et le token du compte Steam sont refusés avec `LEMNI_ERR_DENIED`. |
@@ -613,7 +614,9 @@ cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
 
 ### Paquets de version
 
-`python dist/package.py release` compile les deux systèmes et produit `windows.zip`, `linux.zip` et `version.txt` (il fait la compilation Linux ci-dessus à votre place). Définissez `LEMNI_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`).
+`python dist/package.py release` compile les deux systèmes et produit `windows.zip`, `linux.zip` et `version.txt` (il fait la compilation Linux ci-dessus à votre place). Définissez `LEMNI_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Les serveurs n'installent que les paquets signés avec la clé dont la partie publique est `RELEASE_PUBLIC_KEY` dans `server/src/updater.rs`.
+
+Les versions sont publiées par GitHub Actions ([release.yml](../.github/workflows/release.yml)). Changez la version dans `Cargo.toml`, écrivez `patch-notes/X.Y.Z.md`, puis poussez le tag `vX.Y.Z` : les deux systèmes sont compilés, testés, signés avec le secret `RELEASE_SIGNING_KEY` et publiés. Les serveurs avec `auto_update = true` installent alors la nouvelle version.
 
 Certains tests et exemples ont besoin des fichiers du jeu Garry's Mod. Ils les lisent depuis un dossier `garrysmod` relatif, ou depuis la variable d'environnement `GMOD_DIR` quand elle est prise en charge.
 
@@ -642,11 +645,11 @@ Certains tests et exemples ont besoin des fichiers du jeu Garry's Mod. Ils les l
 
 Copyright (c) 2026 Oracle.
 
-Lemni SRCDS est publié en source disponible sous la [PolyForm Noncommercial License 1.0.0](../LICENSE.md) avec une permission supplémentaire :
+Rusty SRCDS est une version modifiée de Lemni SRCDS. Il est publié en source disponible sous la [PolyForm Noncommercial License 1.0.0](../LICENSE.md) avec une permission supplémentaire :
 
-- **Autorisé :** faire tourner Lemni SRCDS pour vos propres serveurs de jeu et le modifier dans ce but, y compris pour des serveurs qui acceptent des dons ou vendent des grades, des objets ou des avantages.
-- **Interdit sans autorisation écrite d'Oracle :** les hébergeurs de serveurs de jeu qui proposent, préinstallent, intègrent ou revendent Lemni SRCDS à leurs clients.
+- **Autorisé :** faire tourner Rusty SRCDS pour vos propres serveurs de jeu et le modifier dans ce but, y compris pour des serveurs qui acceptent des dons ou vendent des grades, des objets ou des avantages.
+- **Interdit sans autorisation écrite d'Oracle :** les hébergeurs de serveurs de jeu qui proposent, préinstallent, intègrent ou revendent Rusty SRCDS à leurs clients.
 
 Les composants tiers gardent leurs propres licences, voir [dist/THIRD_PARTY_LICENSES.txt](../dist/THIRD_PARTY_LICENSES.txt) et [NOTICE](../NOTICE).
 
-Garry's Mod est une marque de Facepunch Studios. Lemni SRCDS n'est affilié ni à Facepunch Studios ni à Valve Corporation.
+Garry's Mod est une marque de Facepunch Studios. Rusty SRCDS n'est affilié ni à Facepunch Studios ni à Valve Corporation.

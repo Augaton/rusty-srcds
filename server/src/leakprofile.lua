@@ -151,7 +151,7 @@ local function report()
 	local a, b = L.samples[1], L.samples[#L.samples]
 	local hours = (b.t - a.t) / 3600
 	local lines = {}
-	lines[#lines + 1] = "Lemni SRCDS leak profile"
+	lines[#lines + 1] = "Rusty SRCDS leak profile"
 	lines[#lines + 1] = format("%d samples over %.1f minutes. Lua memory %.1f MB -> %.1f MB (%+.1f MB per hour)", #L.samples, (b.t - a.t) / 60, a.mem / 1024, b.mem / 1024, hours > 0 and (b.mem - a.mem) / 1024 / hours or 0)
 	lines[#lines + 1] = "Owners whose count keeps rising across samples are marked; short runs can show normal warm up growth."
 	section(lines, "Entities alive by creating addon", "ents", a, b, hours)

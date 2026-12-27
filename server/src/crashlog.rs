@@ -89,18 +89,18 @@ mod imp {
             let rsp = (*uc).uc_mcontext.gregs[libc::REG_RSP as usize] as usize;
             let fault = if info.is_null() { 0 } else { (*info).si_addr() as usize };
             let mut b = Buf::new();
-            b.s(b"\n[Lemni] fatal signal ");
+            b.s(b"\n[Rusty] fatal signal ");
             b.dec(sig as usize);
             b.s(b" at ");
             b.hex(rip);
             b.s(b" fault address ");
             b.hex(fault);
-            b.s(b"\n[Lemni]   instruction: ");
+            b.s(b"\n[Rusty]   instruction: ");
             describe(&mut b, rip);
             b.flush();
             if readable(rsp) {
                 let ret = *(rsp as *const usize);
-                b.s(b"\n[Lemni]   return address: ");
+                b.s(b"\n[Rusty]   return address: ");
                 b.hex(ret);
                 b.s(b" ");
                 describe(&mut b, ret);
@@ -114,7 +114,7 @@ mod imp {
                     let v = *(p as *const usize);
                     let mut i: libc::Dl_info = std::mem::zeroed();
                     if v > 65536 && libc::dladdr(v as *const c_void, &mut i) != 0 && !i.dli_sname.is_null() {
-                        b.s(b"\n[Lemni]   stack: ");
+                        b.s(b"\n[Rusty]   stack: ");
                         describe(&mut b, v);
                         b.flush();
                         shown += 1;
@@ -128,7 +128,7 @@ mod imp {
                 b.s(x);
                 b.flush();
             });
-            b.s(b"\n[Lemni] the module named above is the most likely cause of this crash\n");
+            b.s(b"\n[Rusty] the module named above is the most likely cause of this crash\n");
             b.flush();
         }
     }

@@ -111,7 +111,7 @@ def main():
         texts.setdefault(open(path, encoding='utf-8', errors='replace').read().strip(), []).append(name)
     rows.append(('SQLite', 'bundled with rusqlite', 'Public Domain', 'Public Domain'))
     lines = []
-    lines.append('Lemni SRCDS includes the following third-party software.')
+    lines.append('Rusty SRCDS includes the following third-party software.')
     lines.append('Where a component is offered under several licenses, it is used under the one listed in brackets.')
     lines.append('')
     for name, ver, full, chosen in rows:

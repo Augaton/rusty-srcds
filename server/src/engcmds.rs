@@ -180,7 +180,7 @@ impl Server {
             "lemni_stringtables" => self.cmd_lemni_stringtables(&rest),
             "check_backdoors" => crate::backdoor::start(self.cfg.game_dir.clone(), crate::workshop::steam_cache_dir(self)),
             "version" => self.cmd_version(),
-            "lemni" => self.cmd_lemni(&rest),
+            "rusty" | "lemni" => self.cmd_rusty(&rest),
             "cls" | "clear" => crate::console::clear(),
             "net_status" => self.cmd_net_status(),
             "net_start" => {
@@ -493,7 +493,7 @@ impl Server {
         crate::conln!("Tick time: {:.2} ms average, {:.2} ms worst over 10 s ({:.0}% of the {:.1} ms budget), CPU {:.1}%", avg, max, avg / budget * 100.0, budget, self.eng.busy * 100.0);
     }
 
-    fn cmd_lemni(&mut self, rest: &str) {
+    fn cmd_rusty(&mut self, rest: &str) {
         let blue = |s: &str| gmod::colored((79, 163, 255), s);
         let white = |s: &str| gmod::colored((235, 240, 255), s);
         let gray = |s: &str| gmod::colored((130, 136, 150), s);
@@ -503,21 +503,21 @@ impl Server {
             "-v" | "--version" | "v" | "version" => {
                 let bt = env!("LEMNI_BUILD_TIME").parse::<i64>().ok().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
                 let os = if cfg!(windows) { "Windows" } else { "Linux" };
-                crate::conln!("{} {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray(&format!("({os} x64, build {}, {bt})", env!("LEMNI_GIT"))));
+                crate::conln!("{} {}  {}", blue("Rusty SRCDS"), white(crate::updater::VERSION), gray(&format!("({os} x64, build {}, {bt})", env!("LEMNI_GIT"))));
             }
             "website" | "web" | "site" => {
-                crate::conln!("{} {}", blue("Lemni SRCDS website:"), white("https://lemnisrcds.com"));
+                crate::conln!("{} {}", blue("Rusty SRCDS website:"), white("https://github.com/Augaton/rusty-srcds"));
             }
             "help" | "" | "-h" | "--help" | "?" => {
                 let rule = gray(&"-".repeat(64));
                 crate::conln!("");
-                crate::conln!("  {}  {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray("|  lemnisrcds.com"));
+                crate::conln!("  {}  {}  {}", blue("Rusty SRCDS"), white(crate::updater::VERSION), gray("|  github.com/Augaton/rusty-srcds"));
                 crate::conln!("  {rule}");
                 crate::conln!("  {}", white("Commands"));
                 let cmds: [(&str, &str); 11] = [
-                    ("lemni -v", "Show the Lemni SRCDS version"),
-                    ("lemni help", "Show this list"),
-                    ("lemni website", "Show the Lemni SRCDS website"),
+                    ("rusty -v", "Show the Rusty SRCDS version"),
+                    ("rusty help", "Show this list"),
+                    ("rusty website", "Show the Rusty SRCDS website"),
                     ("check_backdoors", "Scan addons, workshop and Lua for backdoors"),
                     ("lemni_profile on|off|report", "Lua profiler per addon, hook and timer"),
                     ("lemni_netprofile on|off|report", "Bandwidth per net message, addon and player"),
@@ -1162,7 +1162,7 @@ impl Server {
         crate::server::trim_memory();
         let mem1 = process_memory();
         let mb = |b: u64| b as f64 / 1048576.0;
-        crate::conln!("Lemni purge done in {:.0} ms:", t0.elapsed().as_secs_f64() * 1000.0);
+        crate::conln!("Purge done in {:.0} ms:", t0.elapsed().as_secs_f64() * 1000.0);
         crate::conln!("  Lua memory        {:.1} MB -> {:.1} MB", mb(lua0 as u64), mb(lua1 as u64));
         crate::conln!("  cached models     {} -> {}", st.models.0, st.models.1);
         crate::conln!("  physics shapes    {} -> {}", st.shapes.0, st.shapes.1);

@@ -16,7 +16,7 @@ HERE="$(pwd)"
 export LD_LIBRARY_PATH="$HERE/bin/linux64:$HERE/bin:$HERE:${LD_LIBRARY_PATH}"
 chmod +x "$BIN" 2>/dev/null
 if [ ! -x "$BIN" ]; then
-    echo "Lemni SRCDS: $BIN not found next to this script"
+    echo "Rusty SRCDS: $BIN not found next to this script"
     exit 1
 fi
 [ -n "$PIDFILE" ] && echo $$ > "$PIDFILE"

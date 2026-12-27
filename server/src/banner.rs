@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static COLOR: AtomicBool = AtomicBool::new(true);
 
 const LOGO: [&str; 6] = [
-    r" _                         _ ",
-    r"| |    ___ _ __ ___  _ __ (_)",
-    r"| |   / _ \ '_ ` _ \| '_ \| |",
-    r"| |__|  __/ | | | | | | | | |",
-    r"|_____\___|_| |_| |_|_| |_|_|",
-    r"",
+    r" ____            _         ",
+    r"|  _ \ _   _ ___| |_ _   _ ",
+    r"| |_) | | | / __| __| | | |",
+    r"|  _ <| |_| \__ \ |_| |_| |",
+    r"|_| \_\\__,_|___/\__|\__, |",
+    r"                     |___/ ",
 ];
 
 fn paint(code: &str, s: &str) -> String {
@@ -38,7 +38,7 @@ fn onoff(b: bool) -> String {
 
 pub fn line(msg: &str) {
     let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{} {}", paint("1;36", "[Lemni]"), msg);
+    let _ = writeln!(out, "{} {}", paint("1;36", "[Rusty]"), msg);
     let _ = out.flush();
 }
 
@@ -47,16 +47,13 @@ pub fn print(s: &crate::settings::Settings) {
     let _ = writeln!(out);
     for (i, l) in LOGO.iter().enumerate() {
         let shade = ["1;36", "1;36", "36", "36", "1;34", "34"][i];
-        if l.is_empty() {
-            continue;
-        }
         let tail = if i == 3 { format!("   {}", paint("1;37", "S R C D S")) } else { String::new() };
         let _ = writeln!(out, "  {}{}", paint(shade, l), tail);
     }
     let os = if cfg!(windows) { "Windows" } else if cfg!(target_os = "linux") { "Linux" } else { std::env::consts::OS };
     let rule = paint("90", &"-".repeat(58));
     let _ = writeln!(out);
-    let _ = writeln!(out, "  {}  {}  {}", paint("1;37", &format!("Lemni SRCDS {}", crate::updater::VERSION)), paint("90", "|"), paint("37", &format!("{os} x64, build {}", env!("LEMNI_GIT"))));
+    let _ = writeln!(out, "  {}  {}  {}", paint("1;37", &format!("Rusty SRCDS {}", crate::updater::VERSION)), paint("90", "|"), paint("37", &format!("{os} x64, build {}", env!("LEMNI_GIT"))));
     let _ = writeln!(out, "  {}", paint("90", "High performance Garry's Mod dedicated server"));
     let _ = writeln!(out, "  {rule}");
     let _ = writeln!(

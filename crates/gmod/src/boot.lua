@@ -161,7 +161,7 @@ do
 		timer.Create = function(...)
 			local f = select(4, ...)
 			if blocked(f) then
-				MsgN("[Lemni] timer " .. tostring((...)) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
+				MsgN("[Rusty] timer " .. tostring((...)) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
 				return
 			end
 			return tc(...)
@@ -181,7 +181,7 @@ do
 					for name, f in pairs(t) do
 						if blocked(f) then
 							hook.Remove(ev, name)
-							MsgN("[Lemni] removed hook " .. tostring(ev) .. " " .. tostring(name) .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
+							MsgN("[Rusty] removed hook " .. tostring(ev) .. " " .. tostring(name) .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
 						end
 					end
 				end
@@ -195,7 +195,7 @@ do
 			for o, f in pairs(fns) do
 				if blocked(f) then
 					local id = byorder[o]
-					MsgN("[Lemni] removed timer " .. tostring(id or "(simple)") .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
+					MsgN("[Rusty] removed timer " .. tostring(id or "(simple)") .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
 					if id ~= nil then timer.Remove(id) else fns[o] = nil end
 				end
 			end

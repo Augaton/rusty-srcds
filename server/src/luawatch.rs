@@ -180,7 +180,7 @@ unsafe extern "C-unwind" fn on_hook(l: *mut c_void, _ar: *mut LuaDebug) {
         }
     }
     {
-        let msg = format!("infinite loop: this Lua code ran for {secs} seconds without returning, Lemni stopped it so the server does not freeze");
+        let msg = format!("infinite loop: this Lua code ran for {secs} seconds without returning, Rusty SRCDS stopped it so the server does not freeze");
         luaL_where(l, 0);
         lua_pushlstring(l, msg.as_ptr() as *const c_char, msg.len());
     }
@@ -317,9 +317,9 @@ pub fn crash_report(out: &mut dyn FnMut(&[u8])) {
     }
     let user: Vec<&Frame> = all.iter().copied().filter(|f| f.source.first() != Some(&b'=')).collect();
     let lua = if user.is_empty() { all } else { user };
-    out(b"\n[Lemni] Lua that was running when the server crashed:");
+    out(b"\n[Rusty] Lua that was running when the server crashed:");
     for f in lua.iter().take(12) {
-        out(b"\n[Lemni]   ");
+        out(b"\n[Rusty]   ");
         out(&f.short);
         if f.line > 0 {
             out(format!(":{}", f.line).as_bytes());
@@ -328,7 +328,7 @@ pub fn crash_report(out: &mut dyn FnMut(&[u8])) {
     if let Some(c) = culprit_of(&fs) {
         if quarantine_enabled() {
             record(&c);
-            out(format!("\n[Lemni] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in lemni.ini, list in data/lemni_quarantine.txt)", c.source, c.first).as_bytes());
+            out(format!("\n[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in lemni.ini, list in data/lemni_quarantine.txt)", c.source, c.first).as_bytes());
         }
     }
     out(b"\n");
@@ -359,7 +359,7 @@ mod win {
         if !info.is_null() && !(*info).ExceptionRecord.is_null() {
             let rec = &*(*info).ExceptionRecord;
             let addr = rec.ExceptionAddress as usize;
-            s.extend_from_slice(format!("\n[Lemni] crash: exception {:#010x} at {:#x}", rec.ExceptionCode as u32, addr).as_bytes());
+            s.extend_from_slice(format!("\n[Rusty] crash: exception {:#010x} at {:#x}", rec.ExceptionCode as u32, addr).as_bytes());
             let mut m: HMODULE = std::ptr::null_mut();
             if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, addr as *const u16, &mut m) != 0 {
                 let mut buf = [0u16; 260];

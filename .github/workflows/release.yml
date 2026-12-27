@@ -1,0 +1,93 @@
+# Pushing a tag vX.Y.Z builds, tests, signs and publishes that version: every server with
+# auto_update = true installs it. Started by hand from the Actions tab, it does everything
+# except signing and publishing.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Tag, version and patch notes match
+        if: github.ref_type == 'tag'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" Cargo.toml
+          test -s "patch-notes/$version.md"
+      - run: rustup update stable && rustup default stable
+      # This variable of the Windows runners breaks the LuaJIT build.
+      - run: unset NoDefaultCurrentDirectoryInExePath; cargo test --workspace --no-fail-fast
+
+  package:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, skip: linux }
+          - { os: ubuntu-latest, name: linux, skip: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup update stable && rustup default stable
+      - if: matrix.name == 'linux'
+        run: pip install --user --break-system-packages ziglang==0.17.1 cargo-zigbuild==0.25.1
+      - run: python dist/package.py "$RUNNER_TEMP/out" --skip=${{ matrix.skip }}
+      - name: Start the packaged server
+        run: python dist/live_check.py "$RUNNER_TEMP/out/${{ matrix.name }}.zip" "$RUNNER_TEMP/server"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/out/${{ matrix.name }}.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      # Built before the key is available, so no build script can read it.
+      - run: cargo build --profile dist -p lemni-sign
+      - name: Sign
+        env:
+          KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          export LEMNI_SIGNING_KEY="$RUNNER_TEMP/signing.key"
+          printf '%s' "$KEY" > "$LEMNI_SIGNING_KEY"
+          unset KEY
+          public=$(target/dist/lemni-sign pubkey "$LEMNI_SIGNING_KEY")
+          grep -q "RELEASE_PUBLIC_KEY: &str = \"$public\"" server/src/updater.rs
+          python dist/package.py out --no-build
+          rm "$LEMNI_SIGNING_KEY"
+          test -s out/windows.zip.sig && test -s out/linux.zip.sig
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cd out
+          gh release create "$GITHUB_REF_NAME" windows.zip linux.zip windows.zip.sig linux.zip.sig version.txt \
+            --verify-tag --title "Rusty SRCDS $version" --notes-file "../patch-notes/$version.md"

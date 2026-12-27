@@ -31,7 +31,7 @@ end
 local L = {}
 
 function L.Version() return E.lemni_version() end
-function L.Website() return "https://lemnisrcds.com" end
+function L.Website() return "https://github.com/Augaton/rusty-srcds" end
 
 function L.Info()
 	return {

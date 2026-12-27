@@ -148,7 +148,7 @@ fn main() -> Result<()> {
     if let Err(e) = native_alias {
         tracing::warn!("binary modules that look up lua_shared by path may fail: {e}");
     }
-    tracing::info!("Lemni SRCDS {} build {} (built {})", updater::VERSION, env!("LEMNI_GIT"), env!("LEMNI_BUILD_TIME"));
+    tracing::info!("Rusty SRCDS {} build {} (built {})", updater::VERSION, env!("LEMNI_GIT"), env!("LEMNI_BUILD_TIME"));
     gmod::native::api::set_version(updater::VERSION);
     if let Some(msg) = settings::apply_main_affinity(lemni) {
         tracing::info!("{msg}");
@@ -230,7 +230,7 @@ fn main() -> Result<()> {
             }
         })
         .unwrap();
-    tracing::info!("Lemni SRCDS {} listening on {}", updater::VERSION, handle.local_addr());
+    tracing::info!("Rusty SRCDS {} listening on {}", updater::VERSION, handle.local_addr());
     let cmds = cfg.console_commands.clone();
     let data_dir = std::env::current_exe()
         .ok()

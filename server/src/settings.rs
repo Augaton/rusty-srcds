@@ -59,7 +59,7 @@ impl Default for Settings {
             auto_update: true,
             update_check_minutes: 30,
             update_restart_when_empty: true,
-            update_url: "https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD".into(),
+            update_url: "https://github.com/Augaton/rusty-srcds/releases/latest/download".into(),
             console_banner: true,
             console_colors: true,
             console_verbose: false,
@@ -94,7 +94,7 @@ impl Default for Settings {
     }
 }
 
-const TEMPLATE: &str = "; Lemni SRCDS configuration
+const TEMPLATE: &str = "; Rusty SRCDS configuration
 ; Lines starting with ; or # are comments. Restart the server after editing.
 ; Settings that map to console variables only change their default value,
 ; so server.cfg and the console can still override them.
@@ -124,17 +124,17 @@ crash_quarantine = true
 p2p = false
 
 [updates]
-; Download and install new Lemni SRCDS versions automatically.
+; Download and install new Rusty SRCDS versions automatically.
 auto_update = true
 ; How often a running server checks for a new version, in minutes (0 = only at startup).
 check_minutes = 30
 ; Restart into a downloaded update as soon as the server is empty.
 restart_when_empty = true
-; Where version.txt, windows.zip and linux.zip are downloaded from.
-url = https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD
+; Where version.txt, windows.zip, linux.zip and their signatures are downloaded from.
+url = https://github.com/Augaton/rusty-srcds/releases/latest/download
 
 [console]
-; Show the Lemni SRCDS banner at startup.
+; Show the Rusty SRCDS banner at startup.
 banner = true
 ; Colored console output. Turn off if your host panel shows odd characters.
 colors = true
@@ -369,7 +369,7 @@ impl Settings {
         match std::fs::read(&path) {
             // Saved in another encoding: use what can be read and leave the file as it is.
             Ok(raw) if std::str::from_utf8(&raw).is_err() => {
-                eprintln!("[Lemni] {} is not UTF-8 text, accented characters may be read wrongly", path.display());
+                eprintln!("[Rusty] {} is not UTF-8 text, accented characters may be read wrongly", path.display());
                 Self::parse(&String::from_utf8_lossy(&raw), path)
             }
             Ok(raw) => {
@@ -385,7 +385,7 @@ impl Settings {
                 Self::parse(&text, path)
             }
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                eprintln!("[Lemni] cannot read {}: {e}, using the default settings", path.display());
+                eprintln!("[Rusty] cannot read {}: {e}, using the default settings", path.display());
                 Settings { path, ..Settings::default() }
             }
             Err(_) => {
@@ -402,6 +402,11 @@ fn upgrade_old(text: &str) -> String {
         let t = line.trim();
         let key = t.split_once('=').map(|(k, _)| k.trim().to_ascii_lowercase());
         if key.as_deref() == Some("lua_obfuscate") || key.as_deref() == Some("lua_refresh") {
+            continue;
+        }
+        // Lemni SRCDS releases are signed with another key: this address can never work here.
+        if key.as_deref() == Some("url") && t.contains("oracleidt/cdn-lemni-srcds") {
+            out.push_str(&line.replace(t, &format!("url = {}", Settings::default().update_url)));
             continue;
         }
         if t.starts_with(';') {
@@ -575,6 +580,16 @@ mod tests {
         let partial = merge_missing("[general]\nfast_join = false\n").expect("merged");
         assert!(partial.contains("[updates]") && partial.contains("fast_join = false"));
         assert_eq!(partial.matches("fast_join").count(), 1);
+    }
+
+    #[test]
+    fn leaves_the_lemni_update_channel() {
+        let old = "[updates]\r\nauto_update = true\r\nurl = https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD\r\n";
+        let new = upgrade_old(old);
+        assert_eq!(new, format!("[updates]\r\nauto_update = true\r\nurl = {}\r\n", Settings::default().update_url));
+        assert_eq!(upgrade_old(&new), new);
+        let own = "[updates]\nurl = https://example.com/lemni\n";
+        assert_eq!(upgrade_old(own), own);
     }
 
     #[test]

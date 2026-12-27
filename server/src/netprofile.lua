@@ -222,7 +222,7 @@ local function report(totals)
 	local lines = {}
 	local tout, tin = 0, 0
 	for _, m in pairs(N.msgs) do tout = tout + m.ob tin = tin + m.ib end
-	lines[#lines + 1] = "Lemni SRCDS network profile"
+	lines[#lines + 1] = "Rusty SRCDS network profile"
 	lines[#lines + 1] = string.format("Duration %.1f s. Lua messages: %s KB sent (%s KB/s), %s KB received (%s KB/s)", wall, kb(tout), kb(tout / wall), kb(tin), kb(tin / wall))
 	if totals and totals ~= "" then
 		lines[#lines + 1] = ""

@@ -3467,7 +3467,7 @@ Server Number: {}
                 if humans == 0 {
                     self.empty_ticks += 66;
                     if self.empty_ticks >= 66 * 30 {
-                        tracing::info!("Server is empty, restarting into the downloaded Lemni SRCDS update");
+                        tracing::info!("Server is empty, restarting into the downloaded Rusty SRCDS update");
                         crate::updater::RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
                         self.quit = true;
                     }

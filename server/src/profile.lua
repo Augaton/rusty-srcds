@@ -198,7 +198,7 @@ local function report()
 		end
 	end
 	local lines = {}
-	lines[#lines + 1] = "Lemni SRCDS Lua profile"
+	lines[#lines + 1] = "Rusty SRCDS Lua profile"
 	lines[#lines + 1] = string.format("Duration %.1f s, profiled Lua time %s ms (%.2f%% of one core)", wall, ms(total), wall > 0 and total / wall * 100 or 0)
 	local al = {}
 	for k, a in pairs(addons) do if a.n > 0 then al[#al + 1] = { k, a } end end

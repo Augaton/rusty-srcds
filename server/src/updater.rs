@@ -29,7 +29,7 @@ pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(timeout)).user_agent(format!("LemniSRCDS/{VERSION}")).build().into()
+    ureq::Agent::config_builder().timeout_global(Some(timeout)).user_agent(format!("RustySRCDS/{VERSION}")).build().into()
 }
 
 fn fetch(url: &str, timeout: Duration, limit: u64) -> Result<Vec<u8>, String> {
@@ -52,7 +52,7 @@ pub fn is_newer(remote: &str) -> bool {
     }
 }
 
-const RELEASE_PUBLIC_KEY: &str = "9a43b03aa0e863d0a80787d2dd7440a4d286f91a6b93a7b3ec9abf21d6e122c4";
+const RELEASE_PUBLIC_KEY: &str = "f67a466c346e98365166706115a02d40526207834e12ce477fd84b37530d2b27";
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -80,7 +80,7 @@ pub fn verify_release(version: &str, zip: &[u8], sig: &[u8]) -> Result<(), Strin
     let key: [u8; 32] = unhex(RELEASE_PUBLIC_KEY)?.try_into().map_err(|_| "bad release key".to_string())?;
     let key = VerifyingKey::from_bytes(&key).map_err(|e| e.to_string())?;
     let sig = Signature::from_slice(&unhex(&String::from_utf8_lossy(sig))?).map_err(|_| "malformed signature".to_string())?;
-    key.verify_strict(&release_message(version, platform_zip(), zip), &sig).map_err(|_| "signature check failed, the update was not published by Lemni SRCDS".to_string())
+    key.verify_strict(&release_message(version, platform_zip(), zip), &sig).map_err(|_| "signature check failed, the update was not published by Rusty SRCDS".to_string())
 }
 
 fn download_sig(base: &str) -> Result<Vec<u8>, String> {
@@ -269,7 +269,7 @@ pub fn relaunch(updated_to: Option<&str>) -> ! {
         use std::os::unix::process::CommandExt;
         crate::lineedit::restore();
         let e = cmd.exec();
-        eprintln!("Lemni SRCDS: could not restart: {e}");
+        eprintln!("Rusty SRCDS: could not restart: {e}");
         std::process::exit(1);
     }
     #[cfg(not(unix))]
@@ -282,7 +282,7 @@ pub fn relaunch(updated_to: Option<&str>) -> ! {
             match cmd.spawn() {
                 Ok(_) => crate::watchdog::exit_now(0),
                 Err(e) => {
-                    eprintln!("Lemni SRCDS: could not restart: {e}");
+                    eprintln!("Rusty SRCDS: could not restart: {e}");
                     std::process::exit(1);
                 }
             }
@@ -290,7 +290,7 @@ pub fn relaunch(updated_to: Option<&str>) -> ! {
         match cmd.status() {
             Ok(s) => std::process::exit(s.code().unwrap_or(0)),
             Err(e) => {
-                eprintln!("Lemni SRCDS: could not restart: {e}");
+                eprintln!("Rusty SRCDS: could not restart: {e}");
                 std::process::exit(1);
             }
         }
@@ -305,7 +305,7 @@ pub fn startup_check(s: &crate::settings::Settings) {
     }
     if let Ok(v) = std::env::var("LEMNI_UPDATED_TO") {
         if v == VERSION {
-            crate::banner::line(&format!("Updated to Lemni SRCDS {VERSION}"));
+            crate::banner::line(&format!("Updated to Rusty SRCDS {VERSION}"));
         } else {
             crate::banner::line(&format!("Update package for {v} contains version {VERSION}, check version.txt on the update server"));
         }
@@ -352,7 +352,7 @@ pub fn spawn_background(s: &crate::settings::Settings) {
             Ok((zip, sig)) if zip_entries(&zip).is_ok() => {
                 let path = install_dir().join(format!("lemni_update_{remote}.zip"));
                 if std::fs::write(&path, &zip).is_ok() && std::fs::write(sig_path(&path), &sig).is_ok() {
-                    tracing::info!("Lemni SRCDS {remote} downloaded, it will be installed on the next restart or when the server is empty");
+                    tracing::info!("Rusty SRCDS {remote} downloaded, it will be installed on the next restart or when the server is empty");
                     *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some((remote, path));
                     UPDATE_READY.store(true, Ordering::Relaxed);
                 }

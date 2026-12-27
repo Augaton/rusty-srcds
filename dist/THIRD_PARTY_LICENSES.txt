@@ -1,4 +1,4 @@
-Lemni SRCDS includes the following third-party software.
+Rusty SRCDS includes the following third-party software.
 Where a component is offered under several licenses, it is used under the one listed in brackets.
 
 adler2 2.0.1: 0BSD OR MIT OR Apache-2.0 [MIT]

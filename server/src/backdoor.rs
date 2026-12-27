@@ -577,7 +577,7 @@ fn report(s: &Scan, game: &Path, secs: f64) {
     let (h, m, l) = (count(HIGH), count(MEDIUM), count(LOW));
     let names = ["HIGH", "MEDIUM", "LOW"];
     let mut txt = String::new();
-    let _ = writeln!(txt, "Lemni SRCDS backdoor scan");
+    let _ = writeln!(txt, "Rusty SRCDS backdoor scan");
     let _ = writeln!(txt, "Scanned {} files ({:.1} MB, {} .gma) in {:.1} s", s.files, s.bytes as f64 / 1048576.0, s.gmas, secs);
     let _ = writeln!(txt, "Findings: {h} high, {m} medium, {l} low");
     let _ = writeln!(txt, "High: very likely malicious or remote control code. Medium: suspicious, review the code. Low: informational.");

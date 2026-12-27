@@ -143,7 +143,7 @@ pub fn require(lua: &Lua, name: &str, path: &Path) -> mlua::Result<MultiValue> {
         if rc != 0 {
             return Err(fail(format!("lemni_open returned {rc}")));
         }
-        tracing::info!("binary module {name} uses the Lemni native API v{}", super::api::API_VERSION);
+        tracing::info!("binary module {name} uses the Rusty SRCDS native API v{}", super::api::API_VERSION);
     }
     let close = sys::proc_address(handle, c"gmod13_close");
     let open: lua_CFunction = unsafe { std::mem::transmute::<usize, lua_CFunction>(open) };
