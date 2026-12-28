@@ -314,21 +314,31 @@ fn local_addresses_get_no_web_request() {
     e.run::<()>(
         r#"
         OK, FAILED = 0, 0
-        for _, host in ipairs({ "127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "2130706433", "0.0.0.0", "user@127.0.0.1", "127.1" }) do
-            HTTP({ url = "http://" .. host .. ":" .. PORT .. "/", timeout = 2, success = function() OK = OK + 1 end, failed = function() FAILED = FAILED + 1 end })
-        end
         for _, host in ipairs({ "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1" }) do
             HTTP({ url = "http://" .. host .. "/", timeout = 2, success = function() OK = OK + 1 end, failed = function() FAILED = FAILED + 1 end })
         end
         "#,
     );
-    let start = std::time::Instant::now();
-    while e.run::<i64>("return FAILED") < 13 && start.elapsed().as_secs() < 20 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        e.rt.think_at(1.0, 0.0, 1);
-    }
-    assert_eq!(e.run::<Vec<i64>>("return { OK, FAILED }"), [0, 13]);
-    assert!(service.accept().is_err(), "the service was reached");
+    let wait = |want: i64| {
+        let start = std::time::Instant::now();
+        while e.run::<i64>("return FAILED") < want && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            e.rt.think_at(1.0, 0.0, 1);
+        }
+        assert_eq!(e.run::<Vec<i64>>("return { OK, FAILED }"), [0, want]);
+        start.elapsed()
+    };
     // Refused before any connection, so without waiting for the timeout.
-    assert!(start.elapsed().as_secs_f32() < 1.9, "{:?}", start.elapsed());
+    let t = wait(5);
+    assert!(t.as_secs_f32() < 1.9, "{t:?}");
+    // Not timed: Windows looks some of these up as names, which can take until the timeout.
+    e.run::<()>(
+        r#"
+        for _, host in ipairs({ "127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "2130706433", "0.0.0.0", "user@127.0.0.1", "127.1" }) do
+            HTTP({ url = "http://" .. host .. ":" .. PORT .. "/", timeout = 2, success = function() OK = OK + 1 end, failed = function() FAILED = FAILED + 1 end })
+        end
+        "#,
+    );
+    wait(13);
+    assert!(service.accept().is_err(), "the service was reached");
 }
