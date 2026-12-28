@@ -1,10 +1,12 @@
 # Pushing a tag vX.Y.Z builds, tests, signs and publishes that version: every server with
 # auto_update = true installs it. Started by hand from the Actions tab, it does everything
-# except signing and publishing.
+# except signing and publishing. A push to main or a pull request only runs the tests.
 name: release
 on:
   push:
     tags: ['v*']
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +35,7 @@ jobs:
       - run: unset NoDefaultCurrentDirectoryInExePath; cargo test --workspace --no-fail-fast
 
   package:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     strategy:
       matrix:
         include:
