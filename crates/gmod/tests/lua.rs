@@ -387,6 +387,58 @@ fn npc_base_reads_its_fields() {
     assert_eq!(e.run::<Vec<f64>>("return { HURT(40), HURT(60), unpack(TAKEN) }"), [20.0, 0.0, 40.0, 60.0]);
 }
 
+/// The positions are those of a rocket of the stock server: the arc before it lights up, then a laser that moves aside
+/// during the flight.
+#[test]
+fn a_rocket_flies_like_stock() {
+    let _alone = alone();
+    let e = env("rocket", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    g.set("THINK", ienv.get::<mlua::Function>("__lemni_players_think").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        TICK, BLASTS = 0, {}
+        function CurTime() return TICK * 0.015 end
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        player.GetAll = function() return {} end
+        engine.TickInterval = function() return 0.015 end
+        util.TraceHull = function(q) return { Hit = WALL ~= nil and q.endpos.x > WALL, HitPos = q.endpos } end
+        util.BlastDamage = function(inflictor, attacker, pos, radius, damage) BLASTS = { inflictor == ROCKET, attacker == OWNER, pos == ROCKET.pos, radius, damage } end
+        util.Effect, util.Decal, sound.Play = function() end, function() end, function() end
+        ROCKET = { SetPos = function(e, pos) e.pos = pos end, GetPos = function(e) return e.pos end, Remove = function() end }
+        for _, name in ipairs({ "SetModel", "SetAngles", "SetOwner", "Spawn", "EmitSound" }) do ROCKET[name] = function() end end
+        ents.Create = function() return ROCKET end
+        OWNER = { WorldSpaceCenter = function() return Vector(-2000, 3800, -12764) end }
+        local function laser() return TICK < 60 and Vector(15360, 3800, -10910.4) or Vector(15360, 7490, -10869.7), false end
+        -- The commands of a player run about four ticks ahead of the clock of the server.
+        TICK = 3.9
+        I.fire_missile(OWNER, Vector(-1987.75, 3794, -12736.77), Vector(0.994522, 0, 0.104528), 70, true, laser)
+        TICK = 0
+        function fly(tick)
+            while TICK < tick do TICK = TICK + 1 THINK() end
+            return { ROCKET.pos.x, ROCKET.pos.y, ROCKET.pos.z }
+        end
+        "#,
+    );
+    for (tick, stock) in [
+        (19, [-1902.7, 3794.0, -12715.7]),
+        (55, [-1166.2, 3800.4, -12676.4]),
+        (80, [-671.7, 4027.8, -12619.6]),
+        (200, [1935.8, 4636.1, -12334.0]),
+        (300, [4124.3, 5101.0, -12095.5]),
+    ] {
+        let at = e.run::<Vec<f64>>(&format!("return fly({tick})"));
+        let apart = at.iter().zip(stock).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+        // A tick at 1500 units per second is 22.5 units.
+        assert!(apart < 25.0, "tick {tick}: {at:?} instead of {stock:?}");
+    }
+    e.run::<()>("WALL = ROCKET.pos.x + 100 fly(TICK + 10)");
+    let blast: (bool, bool, bool, f64, f64) = e.run("return unpack(BLASTS)");
+    assert_eq!(blast, (true, true, true, 140.0, 70.0), "it explodes where it hits, within twice its damage");
+}
+
 /// A host that accepts connections and never answers holds back its own requests only.
 #[test]
 fn a_silent_host_does_not_block_the_others() {
