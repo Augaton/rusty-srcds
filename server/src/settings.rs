@@ -108,8 +108,8 @@ impl Default for Settings {
 
 const TEMPLATE: &str = "; Rusty SRCDS configuration
 ; Lines starting with ; or # are comments. Restart the server after editing.
-; Settings that map to console variables only change their default value,
-; so server.cfg and the console can still override them.
+; These values win over cfg/server.cfg. A setting that has a console variable can
+; still be changed in the console or over rcon, until the next restart.
 
 [general]
 ; Faster first join: clientside Lua is sent as a few compressed bundles and
@@ -443,6 +443,15 @@ fn upgrade_old(text: &str) -> String {
             out.push_str(&line.replace(t, &format!("url = {}", Settings::default().update_url)));
             continue;
         }
+        // These two lines said the opposite of what the server does.
+        if let Some(new) = match t {
+            "; Settings that map to console variables only change their default value," => Some("; These values win over cfg/server.cfg. A setting that has a console variable can"),
+            "; so server.cfg and the console can still override them." => Some("; still be changed in the console or over rcon, until the next restart."),
+            _ => None,
+        } {
+            out.push_str(&line.replace(t, new));
+            continue;
+        }
         if t.starts_with(';') {
             let l = t.to_ascii_lowercase();
             if l.contains("lua obfuscation")
@@ -627,6 +636,16 @@ mod tests {
         assert_eq!(upgrade_old(&new), new);
         let own = "[updates]\nurl = https://example.com/lemni\n";
         assert_eq!(upgrade_old(own), own);
+    }
+
+    #[test]
+    fn corrects_the_comment_about_server_cfg() {
+        let head = |t: &str| t.split("[general]").next().unwrap().to_string();
+        let old = "; Rusty SRCDS configuration\r\n; Lines starting with ; or # are comments. Restart the server after editing.\r\n; Settings that map to console variables only change their default value,\r\n; so server.cfg and the console can still override them.\r\n\r\n[general]\r\nfast_join = false\r\n";
+        let new = upgrade_old(old);
+        assert_eq!(head(&new), head(TEMPLATE).replace('\n', "\r\n"), "an old file gets the comment of a new one");
+        assert!(new.ends_with("[general]\r\nfast_join = false\r\n"));
+        assert_eq!(upgrade_old(&new), new);
     }
 
     #[test]
