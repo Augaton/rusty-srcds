@@ -23,6 +23,7 @@
 - [Starting the server](#starting-the-server)
 - [Configuration: lemni.ini](#configuration-lemniini)
 - [Fast join](#fast-join)
+- [Stolen clientside Lua (experimental)](#stolen-clientside-lua-experimental)
 - [Smooth vehicles](#smooth-vehicles)
 - [Anti-crash](#anti-crash)
 - [Peer to peer (P2P)](#peer-to-peer-p2p)
@@ -162,6 +163,7 @@ Options that map to a console variable only change its default value, so `server
 | `anti_esp` | `false` | Only send other players to a client when they are visible from its eyes (`anti_esp`). |
 | `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on, so staff tools (spectate, admin modes) keep working. Comma separated; groups that inherit one of them count too (`anti_esp_bypass`). |
 | `anti_bhop` | `false` | Bunny hopping does not build speed (`anti_bhop`). |
+| `lua_rename_locals` | `false` | **Experimental.** Clientside Lua of addons and custom gamemodes is sent without comments and with its local variables renamed, so that stolen files are hard to read (`sv_lua_rename_locals`), see [Stolen clientside Lua](#stolen-clientside-lua-experimental). |
 | `backdoor_guard` | `1` | Runtime backdoor guard: `0` off, `1` log, `2` log and block (`backdoor_guard`), see [Runtime backdoor guard](#runtime-backdoor-guard). |
 | `net_ratelimit` | `0` | Maximum net messages a player may send each second, `0` = off (`net_ratelimit`), see [Net message rate limits](#net-message-rate-limits). |
 | `net_ratelimit_bytes` | `0` | Maximum net message bytes a player may send each second, `0` = off (`net_ratelimit_bytes`). |
@@ -223,6 +225,7 @@ anti_decompress_crash = true
 anti_esp = false
 anti_esp_bypass = superadmin
 anti_bhop = false
+lua_rename_locals = false
 backdoor_guard = 1
 net_ratelimit = 0
 net_ratelimit_bytes = 0
@@ -240,6 +243,19 @@ On a stock server, a player joining a DarkRP server receives around 670 clientsi
 The in-game download also serves `resource.AddFile` content when no FastDL is configured.
 
 Set `fast_join = false` to send files the stock way.
+
+## Stolen clientside Lua (experimental)
+
+Players can copy the clientside and shared Lua that a server sends them. With `lua_rename_locals = true`, the files of addons and custom gamemodes are sent without comments and with their local variables renamed. This makes them hard to read and to reuse. **It does not prevent the theft**: a client must receive the code to run it, so keep prices, checks, API keys and webhooks in serverside files.
+
+This option is experimental and off by default:
+
+- Each renamed file is compiled and must give the same bytecode as the original. A file that does not is sent as it is, and the console says how many there are. `verbose = true` in `[console]` gives their names.
+- Names of functions, parameters, globals and table fields do not change, nor do strings. Line numbers in errors stay right, but an error such as `attempt to index local 'x'` shows the new name.
+- An addon that looks for local variables by their name on the client, with `debug.getlocal` or `debug.getupvalue`, does not find them. If an addon misbehaves on clients, turn this option off first.
+- Files placed directly in `garrysmod/lua` and the files of the game are not changed.
+
+It applies at map start.
 
 ## Smooth vehicles
 
@@ -375,6 +391,7 @@ Every Rusty SRCDS command and setting below works in the server console, over rc
 | `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on (comma separated, inherited groups count). |
 | `lemni_workshop_auto_download` | `1` | Send mounted workshop addons with content to players automatically (applied at the next map load). |
 | `anti_bhop` | `0` | `1` stops bunny hopping from building speed: when a player jumps from the ground, their horizontal speed is capped to their current maximum speed. The same rule runs on the client, so movement stays smooth. Speed given by addons (slides, dashes) is not affected. |
+| `sv_lua_rename_locals` | `0` | **Experimental.** `1` sends the clientside Lua of addons and custom gamemodes without comments and with its local variables renamed. Applies at map start. See [Stolen clientside Lua](#stolen-clientside-lua-experimental). |
 | `backdoor_guard` | `1` | Watches strings that arrive from net messages and HTTP bodies. When one of them reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, `1` prints a warning with the source (net message name and the player who sent it, or the URL) and the file and line of the call, and appends it to `garrysmod/data/lemni_backdoor_guard.txt`. `2` does the same and blocks the call. `0` = off. |
 | `net_ratelimit` | `0` | Maximum net messages a player may send each second. Extra messages are dropped before any Lua receiver runs and the console names the player (once every 5 seconds per player). `0` = off. |
 | `net_ratelimit_bytes` | `0` | Maximum net message bytes a player may send each second. `0` = off. |

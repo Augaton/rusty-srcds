@@ -23,6 +23,7 @@
 - [Lancer le serveur](#lancer-le-serveur)
 - [Configuration : lemni.ini](#configuration--lemniini)
 - [Connexion rapide](#connexion-rapide)
+- [Vol du Lua côté client (expérimental)](#vol-du-lua-côté-client-expérimental)
 - [Véhicules fluides](#véhicules-fluides)
 - [Anti-crash](#anti-crash)
 - [Pair à pair (P2P)](#pair-à-pair-p2p)
@@ -162,6 +163,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | `anti_esp` | `false` | N'envoie les autres joueurs à un client que s'ils sont visibles depuis ses yeux (`anti_esp`). |
 | `anti_esp_bypass` | `superadmin` | Usergroups qui voient toujours tous les joueurs même avec `anti_esp`, pour que les outils staff (spectate, modes admin) continuent de marcher. Séparés par des virgules ; les groupes qui en héritent comptent aussi (`anti_esp_bypass`). |
 | `anti_bhop` | `false` | Le bunny hop ne fait pas gagner de vitesse (`anti_bhop`). |
+| `lua_rename_locals` | `false` | **Expérimental.** Le Lua côté client des addons et des gamemodes personnalisés est envoyé sans commentaires et avec ses variables locales renommées, pour que les fichiers volés soient difficiles à lire (`sv_lua_rename_locals`), voir [Vol du Lua côté client](#vol-du-lua-côté-client-expérimental). |
 | `backdoor_guard` | `1` | Garde anti backdoor en temps réel : `0` désactivée, `1` journal, `2` journal et blocage (`backdoor_guard`), voir [Garde anti backdoor en temps réel](#garde-anti-backdoor-en-temps-réel). |
 | `net_ratelimit` | `0` | Nombre maximal de net messages qu'un joueur peut envoyer par seconde, `0` = désactivé (`net_ratelimit`), voir [Limites de net messages](#limites-de-net-messages). |
 | `net_ratelimit_bytes` | `0` | Nombre maximal d'octets de net messages qu'un joueur peut envoyer par seconde, `0` = désactivé (`net_ratelimit_bytes`). |
@@ -223,6 +225,7 @@ anti_decompress_crash = true
 anti_esp = false
 anti_esp_bypass = superadmin
 anti_bhop = false
+lua_rename_locals = false
 backdoor_guard = 1
 net_ratelimit = 0
 net_ratelimit_bytes = 0
@@ -240,6 +243,19 @@ Sur un serveur d'origine, un joueur qui rejoint un serveur DarkRP reçoit enviro
 Le téléchargement en jeu sert aussi le contenu `resource.AddFile` quand aucun FastDL n'est configuré.
 
 Mettez `fast_join = false` pour envoyer les fichiers comme le serveur d'origine.
+
+## Vol du Lua côté client (expérimental)
+
+Les joueurs peuvent copier le Lua client et partagé que le serveur leur envoie. Avec `lua_rename_locals = true`, les fichiers des addons et des gamemodes personnalisés sont envoyés sans commentaires et avec leurs variables locales renommées. Ils deviennent difficiles à lire et à réutiliser. **Cela n'empêche pas le vol** : un client doit recevoir le code pour l'exécuter, donc gardez les prix, les vérifications, les clés d'API et les webhooks dans des fichiers côté serveur.
+
+Cette option est expérimentale et désactivée par défaut :
+
+- Chaque fichier renommé est compilé et doit donner le même bytecode que l'original. Sinon, il est envoyé tel quel, et la console dit combien il y en a. `verbose = true` dans `[console]` donne leurs noms.
+- Les noms des fonctions, des paramètres, des variables globales et des champs de tables ne changent pas, les chaînes non plus. Les numéros de ligne des erreurs restent justes, mais une erreur comme `attempt to index local 'x'` affiche le nouveau nom.
+- Un addon qui cherche des variables locales par leur nom côté client, avec `debug.getlocal` ou `debug.getupvalue`, ne les trouve pas. Si un addon se comporte mal chez les joueurs, désactivez d'abord cette option.
+- Les fichiers placés directement dans `garrysmod/lua` et ceux du jeu ne sont pas modifiés.
+
+Elle s'applique au démarrage de la map.
 
 ## Véhicules fluides
 
@@ -375,6 +391,7 @@ Toutes les commandes et options de Rusty SRCDS ci dessous marchent dans la conso
 | `anti_esp_bypass` | `superadmin` | Usergroups qui voient toujours tous les joueurs même avec `anti_esp` (séparés par des virgules, les groupes hérités comptent). |
 | `lemni_workshop_auto_download` | `1` | Envoie automatiquement aux joueurs les addons workshop montés qui ont du contenu (appliqué au prochain chargement de map). |
 | `anti_bhop` | `0` | `1` empêche le bunny hop de faire gagner de la vitesse : quand un joueur saute depuis le sol, sa vitesse horizontale est limitée à sa vitesse maximale actuelle. La même règle tourne côté client, donc le mouvement reste fluide. La vitesse donnée par les addons (glissades, dash) n'est pas touchée. |
+| `sv_lua_rename_locals` | `0` | **Expérimental.** `1` envoie le Lua côté client des addons et des gamemodes personnalisés sans commentaires et avec ses variables locales renommées. S'applique au démarrage de la map. Voir [Vol du Lua côté client](#vol-du-lua-côté-client-expérimental). |
 | `backdoor_guard` | `1` | Surveille les chaînes qui arrivent par net message et par réponse HTTP. Quand l'une d'elles atteint `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` ou `game.ConsoleCommand`, `1` affiche un avertissement avec la source (nom du net message et joueur qui l'a envoyé, ou l'URL) et le fichier et la ligne de l'appel, et l'ajoute à `garrysmod/data/lemni_backdoor_guard.txt`. `2` fait la même chose et bloque l'appel. `0` = désactivée. |
 | `net_ratelimit` | `0` | Nombre maximal de net messages qu'un joueur peut envoyer par seconde. Les messages en trop sont ignorés avant tout receiver Lua et la console nomme le joueur (une fois toutes les 5 secondes par joueur). `0` = désactivé. |
 | `net_ratelimit_bytes` | `0` | Nombre maximal d'octets de net messages qu'un joueur peut envoyer par seconde. `0` = désactivé. |

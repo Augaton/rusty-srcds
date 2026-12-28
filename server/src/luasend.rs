@@ -7,6 +7,7 @@ use proto::msg::{Bits, Msg};
 use rayon::prelude::*;
 use sha2::Digest;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tracing::{debug, info, warn};
@@ -60,6 +61,7 @@ pub fn register_cvars(r: &cvar::Registry) {
     }
     r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
+    r.register("sv_lua_rename_locals", "0", 0, "Experimental: send the clientside Lua of addons and custom gamemodes without comments and with its local variables renamed, so that stolen files are hard to read. It does not prevent the theft. Applies at map start (lemni.ini security lua_rename_locals).");
 }
 
 struct Entry {
@@ -131,13 +133,14 @@ pub struct Stats {
 
 pub struct LuaSend {
     store: Arc<Mutex<HashMap<Hash, Arc<Entry>>>>,
-    transformed: HashMap<Hash, Hash>,
+    /// Contents on disk, and whether their locals are renamed, to the contents that are sent.
+    transformed: HashMap<(Hash, bool), Hash>,
     slots: Vec<Slot>,
     pub stats: Stats,
 }
 
 struct Prepared {
-    raw_key: Hash,
+    raw_key: (Hash, bool),
     entry: Arc<Entry>,
 }
 
@@ -152,17 +155,28 @@ impl LuaSend {
 
     pub fn register_files(&mut self, vfs: &vfs::Vfs, cvars: &cvar::Registry, files: &[String]) -> Vec<Option<Hash>> {
         let level = Self::compress_level(cvars);
+        let rename = cvars.bool("sv_lua_rename_locals");
+        let unchanged = AtomicUsize::new(0);
         let t0 = Instant::now();
         let store = self.store.clone();
         let transformed = &self.transformed;
         let prepared: Vec<Option<Prepared>> = files
             .par_iter()
             .map(|f| {
-                let raw = vfs.read(f, vfs::PathId::Game)?;
-                let raw_key = sha(&raw);
+                let mut raw = vfs.read(f, vfs::PathId::Game)?;
+                let raw_key = (sha(&raw), rename && is_custom(vfs, f));
                 if let Some(h) = transformed.get(&raw_key) {
                     if let Some(e) = store.lock().get(h).cloned() {
                         return Some(Prepared { raw_key, entry: e });
+                    }
+                }
+                if raw_key.1 {
+                    match rename_locals(&raw, &raw_key.0) {
+                        Some(r) => raw = r,
+                        None => {
+                            info!("clientside Lua file {f} could not be renamed safely, sending it as it is");
+                            unchanged.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
                 let data = prepare(f, &raw, level);
@@ -194,6 +208,10 @@ impl LuaSend {
                     }
                 }
             }
+        }
+        let unchanged = unchanged.into_inner();
+        if unchanged > 0 {
+            warn!("sv_lua_rename_locals: {unchanged} clientside Lua files could not be renamed safely and are sent as they are ([console] verbose = true in lemni.ini gives their names)");
         }
         if !fresh.is_empty() {
             info!("registered {} clientside Lua files ({} new) in {:?}", files.len(), fresh.len(), t0.elapsed());
@@ -273,6 +291,14 @@ impl LuaSend {
         self.store.lock().insert(*hash, e.clone());
         Some(e)
     }
+}
+
+/// Takes the seed from the contents: a file that did not change keeps its names, and clients keep it in their cache.
+fn rename_locals(raw: &[u8], hash: &Hash) -> Option<Vec<u8>> {
+    let seed = u64::from_le_bytes(hash[..8].try_into().unwrap());
+    let out = glua::minify::minify_checked(std::str::from_utf8(raw).ok()?, glua::minify::Level::Rename, seed)?;
+    // Clients refuse an empty file: what is left of one that holds only comments must still be some code.
+    Some(if out.trim().is_empty() { b"return\n".to_vec() } else { out.into_bytes() })
 }
 
 fn prepare(path: &str, raw: &[u8], level: u32) -> Vec<u8> {
@@ -439,6 +465,44 @@ mod tests {
     fn prepare_preserves_small_files() {
         let src = b"-- Addon comment\nlocal value = 42\nreturn value\n";
         assert_eq!(prepare("addons/x/lua/a.lua", src, 5), with_nul(src.to_vec()));
+    }
+
+    #[test]
+    fn renames_only_custom_files_when_asked() {
+        let dir = std::env::temp_dir().join(format!("lemni-luasend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = "-- secret note\nlocal price = 42\nfunction BuyDoor(ply)\n    return price\nend\n";
+        let broken = "local price = = 42 -- secret note\n";
+        for (p, text) in [("addon/lua/a.lua", src), ("addon/lua/broken.lua", broken), ("addon/lua/notes.lua", "-- secret note\n"), ("game/lua/stock.lua", src)] {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let v = vfs::Vfs::new();
+        v.mount_dir("game", vfs::Tag::Base, dir.join("game")).unwrap();
+        v.mount_dir("addon", vfs::Tag::Addon, dir.join("addon")).unwrap();
+        let cvars = cvar::Registry::new();
+        register_cvars(&cvars);
+        let files = ["lua/a.lua", "lua/broken.lua", "lua/stock.lua", "lua/notes.lua"].map(String::from);
+        let mut ls = LuaSend::new(1);
+        let mut sent = |cvars: &cvar::Registry| -> Vec<String> {
+            let hashes = ls.register_files(&v, cvars, &files);
+            hashes.iter().map(|h| String::from_utf8(ls.data_of(&h.unwrap()).unwrap()).unwrap()).collect()
+        };
+        let plain = [format!("{src}\0"), format!("{broken}\0"), format!("{src}\0"), "-- secret note\n\0".to_string()];
+        assert_eq!(sent(&cvars), plain, "off by default");
+
+        cvars.set("sv_lua_rename_locals", "1");
+        let on = sent(&cvars);
+        assert!(!on[0].contains("price") && !on[0].contains("secret"), "{}", on[0]);
+        assert!(on[0].contains("function BuyDoor(ply)") && on[0].ends_with('\0'), "{}", on[0]);
+        assert_eq!(on[1..3], plain[1..3], "a file that does not compile and a stock file stay as they are");
+        assert_eq!(on[3], "return\n\0", "a file of comments does not become empty");
+        assert_eq!(sent(&cvars), on, "same names each time");
+
+        cvars.set("sv_lua_rename_locals", "0");
+        assert_eq!(sent(&cvars), plain);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -37,6 +37,7 @@ pub struct Settings {
     pub anti_esp: bool,
     pub anti_esp_bypass: String,
     pub anti_bhop: bool,
+    pub lua_rename_locals: bool,
     pub backdoor_guard: i32,
     pub net_ratelimit: i32,
     pub net_ratelimit_bytes: i32,
@@ -88,6 +89,7 @@ impl Default for Settings {
             anti_esp: false,
             anti_esp_bypass: "superadmin".into(),
             anti_bhop: false,
+            lua_rename_locals: false,
             backdoor_guard: 1,
             net_ratelimit: 0,
             net_ratelimit_bytes: 0,
@@ -225,6 +227,11 @@ anti_esp = false
 anti_esp_bypass = superadmin
 ; Bunny hopping does not build speed: horizontal speed is capped when jumping from the ground.
 anti_bhop = false
+; EXPERIMENTAL: send the clientside Lua of addons and custom gamemodes without comments
+; and with its local variables renamed, so that stolen files are hard to read and to reuse.
+; Players still receive the code: keep secrets in serverside files. If an addon misbehaves
+; on clients, turn this off first (sv_lua_rename_locals).
+lua_rename_locals = false
 ; Runtime backdoor guard: watches strings that arrive from net messages and HTTP
 ; bodies and reports when RunString, CompileString, RunStringEx or a console command
 ; is given one of them (remote code execution). 0 off, 1 log to the console and
@@ -352,6 +359,7 @@ impl Settings {
             ("security", "anti_esp") => self.anti_esp = b.unwrap_or(self.anti_esp),
             ("security", "anti_esp_bypass") => self.anti_esp_bypass = val.trim().to_string(),
             ("security", "anti_bhop") => self.anti_bhop = b.unwrap_or(self.anti_bhop),
+            ("security", "lua_rename_locals") => self.lua_rename_locals = b.unwrap_or(self.lua_rename_locals),
             ("gameplay", "acoustics") => self.acoustics = b.unwrap_or(self.acoustics),
             ("gameplay", "acoustics_range") => self.acoustics_range = n.map(|v| v.clamp(100, 100000) as i32).unwrap_or(self.acoustics_range),
             ("gameplay", "voice_distance") => self.voice_distance = b.unwrap_or(self.voice_distance),
@@ -589,6 +597,9 @@ mod tests {
         assert_eq!(s.update_url, d.update_url);
         assert_eq!(s.lua_gc_pause, d.lua_gc_pause);
         assert!(!TEMPLATE.contains('\u{2014}'));
+        assert_eq!(upgrade_old(TEMPLATE), TEMPLATE, "the cleaning of old options leaves the new ones");
+        assert!(!s.lua_rename_locals);
+        assert!(Settings::parse("[security]\nlua_rename_locals = true\n", PathBuf::from("x")).lua_rename_locals);
     }
 
     #[test]

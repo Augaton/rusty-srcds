@@ -818,11 +818,10 @@ fn needs_space(prev_k: K, prev: &str, next: &str) -> bool {
     false
 }
 
-fn emit(toks: &[Tok], names: Option<&[Option<String>]>, keep_lines: bool) -> String {
+fn emit(toks: &[Tok], names: Option<&[Option<String>]>) -> String {
     let mut out = String::with_capacity(toks.iter().map(|t| t.text.len() + 1).sum());
     let text_of = |i: usize| -> &str { names.and_then(|n| n[i].as_deref()).unwrap_or(&toks[i].text) };
     let mut line = 1u32;
-    let mut line_len = 0usize;
     let mut last: Option<usize> = None;
     for (i, t) in toks.iter().enumerate() {
         let text = text_of(i);
@@ -830,22 +829,16 @@ fn emit(toks: &[Tok], names: Option<&[Option<String>]>, keep_lines: bool) -> Str
             line = line.max(t.end_line);
             continue;
         }
-        if keep_lines && t.line > line {
+        if t.line > line {
             for _ in line..t.line {
                 out.push('\n');
             }
-            line_len = 0;
         } else if let Some(pi) = last {
-            if !keep_lines && line_len > 4000 && text != "(" {
-                out.push('\n');
-                line_len = 0;
-            } else if needs_space(toks[pi].k, text_of(pi), text) {
+            if needs_space(toks[pi].k, text_of(pi), text) {
                 out.push(' ');
-                line_len += 1;
             }
         }
         out.push_str(text);
-        line_len += text.len();
         line = line.max(t.end_line);
         last = Some(i);
     }
@@ -859,7 +852,7 @@ pub fn minify(src: &str, level: Level, seed: u64) -> Option<String> {
         return Some(String::new());
     }
     match level {
-        Level::Strip => Some(emit(&toks, None, true)),
+        Level::Strip => Some(emit(&toks, None)),
         Level::Rename => {
             let mut p = Parser { t: &toks, i: 0, scopes: vec![Vec::new()], decls: Vec::new(), bind: vec![None; toks.len()] };
             p.block().ok()?;
@@ -870,7 +863,7 @@ pub fn minify(src: &str, level: Level, seed: u64) -> Option<String> {
             let mut gen = NameGen::new(seed);
             let fresh: Vec<String> = p.decls.iter().map(|d| if d.keep { d.name.clone() } else { gen.next(&used) }).collect();
             let names: Vec<Option<String>> = p.bind.iter().map(|b| b.map(|id| fresh[id].clone())).collect();
-            Some(emit(&toks, Some(&names), false))
+            Some(emit(&toks, Some(&names)))
         }
     }
 }
@@ -971,6 +964,22 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
             assert_eq!(equivalent(SAMPLE, &out), Some(true), "{out}");
         }
         assert_ne!(minify(SAMPLE, Level::Rename, 1), minify(SAMPLE, Level::Rename, 2));
+    }
+
+    #[test]
+    fn rename_keeps_line_numbers() {
+        let out = minify(SAMPLE, Level::Rename, 1).unwrap();
+        assert_eq!(out.lines().count(), SAMPLE.lines().count());
+        let src = "-- comment\n\nlocal text = [[a\nb]]\n/* block\n*/ local value = nil\n\nlocal function f()\n\n    return value.x // fails here\nend\nf()";
+        let line = |s: &str| {
+            let lua = mlua::Lua::new();
+            let e = lua.load(crate::syntax::translate(s).as_ref()).set_name("=v").exec().unwrap_err().to_string();
+            e.split("v:").nth(1).unwrap().split(':').next().unwrap().to_string()
+        };
+        let out = minify_checked(src, Level::Rename, 1).unwrap();
+        assert!(!out.contains("value"), "{out}");
+        assert_eq!(line(src), "10");
+        assert_eq!(line(&out), "10", "{out}");
     }
 
     #[test]

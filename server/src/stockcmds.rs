@@ -76,6 +76,7 @@ impl Server {
             "anti_esp_bypass",
             "lemni_workshop_auto_download",
             "anti_bhop",
+            "sv_lua_rename_locals",
             "backdoor_guard",
             "net_ratelimit",
             "net_ratelimit_bytes",

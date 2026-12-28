@@ -272,9 +272,7 @@ local function install_receiver(p)
 	end
 	p:SendLua("RunString(__lemni_rr,'lemni_refresh') __lemni_rr=nil")
 end
-function __lemni_cl_refresh(path, targets, plain)
-	local src = file.Read(path, "GAME")
-	if not src then return end
+function __lemni_cl_refresh(path, src, targets, plain)
 	local c = util.Compress(src) or ""
 	if #c == 0 or #c > 63000 then
 		MsgN("Lua refresh: " .. path .. " is too large to push to clients, they get it on reconnect")

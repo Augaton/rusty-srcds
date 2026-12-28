@@ -193,6 +193,7 @@ fn main() -> Result<()> {
     cvars.set("anti_esp_bypass", &lemni.anti_esp_bypass);
     cvars.set("lemni_workshop_auto_download", if lemni.workshop_auto_download { "1" } else { "0" });
     cvars.set("anti_bhop", if lemni.anti_bhop { "1" } else { "0" });
+    cvars.set("sv_lua_rename_locals", if lemni.lua_rename_locals { "1" } else { "0" });
     cvars.set("backdoor_guard", &lemni.backdoor_guard.to_string());
     cvars.set("net_ratelimit", &lemni.net_ratelimit.to_string());
     cvars.set("net_ratelimit_bytes", &lemni.net_ratelimit_bytes.to_string());

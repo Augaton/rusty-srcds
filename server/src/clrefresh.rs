@@ -191,8 +191,12 @@ impl Server {
         let bundled: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| packed && !c.nopack).map(|_| s as i64 + 1)).collect();
         let plain: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| !packed || c.nopack).map(|_| s as i64 + 1)).collect();
         let Some(rt) = self.lua.as_ref().filter(|_| !bundled.is_empty() || !plain.is_empty()) else { return };
-        for p in changed.iter() {
-            if let Err(e) = rt.call_global("__lemni_cl_refresh", (p.as_str(), bundled.clone(), plain.clone())) {
+        for (p, h) in changed.iter().zip(&hashes) {
+            // What new players get, not the file on disk: `sv_lua_rename_locals` may have changed it.
+            let Some(mut src) = h.and_then(|h| self.luasend.data_of(&h)) else { continue };
+            src.pop();
+            let sent = rt.lua.create_string(&src).and_then(|s| rt.call_global("__lemni_cl_refresh", (p.as_str(), s, bundled.clone(), plain.clone())));
+            if let Err(e) = sent {
                 rt.report_error(&e);
             }
         }
