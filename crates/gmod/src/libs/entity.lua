@@ -1758,6 +1758,12 @@ function game.GetAmmoDamageType(id) local a = AMMO[tonumber(id) or -1] return a 
 function game.GetAmmoForce(id) local a = AMMO[tonumber(id) or -1] return a and a.force or 0 end
 function game.GetAmmoPlayerDamage(id) local a = AMMO[tonumber(id) or -1] return a and ammo_num(a.plydmg) or 0 end
 function game.GetAmmoNPCDamage(id) local a = AMMO[tonumber(id) or -1] return a and ammo_num(a.npcdmg) or 0 end
+-- What a bullet without a damage of its own does. It depends on who shoots, and for two ammos on who is hit.
+local SPARES_PLAYERS = { SniperRound = true, HelicopterGun = true }
+function E.ammo_damage(id, attacker, victim)
+	local as_player = attacker:IsPlayer() or SPARES_PLAYERS[game.GetAmmoName(id)] and IsValid(victim) and victim:IsPlayer()
+	return as_player and game.GetAmmoPlayerDamage(id) or game.GetAmmoNPCDamage(id)
+end
 end
 
 local function eidx(e) local i = e and IDX[e] if i and i >= 0 then return i end end
@@ -3526,8 +3532,8 @@ fire_bullets_body = function(self, bullet, suppress)
 	local ign = bullet.IgnoreEntity
 	local filter = (IsValid(ign) and ign ~= self) and { self, ign } or self
 	local ammoid = bullet.AmmoType and game.GetAmmoID(bullet.AmmoType) or -1
-	local gib = 0
-	if damage ~= 0 then gib = damage > 16 and 8192 or 4096 elseif ammoid > 0 then damage = game.GetAmmoPlayerDamage(ammoid) end
+	local by_ammo = damage == 0 and ammoid > 0
+	local gib = damage == 0 and 0 or damage > 16 and 8192 or 4096
 	if ammoid < 1 then ammoid = game.GetAmmoID("Pistol") end
 	-- The type is the one of the ammo. A damage that the script chose adds DMG_ALWAYSGIB or DMG_NEVERGIB.
 	local dmgtype = bit.bor(game.GetAmmoDamageType(ammoid), gib)
@@ -3535,7 +3541,7 @@ fire_bullets_body = function(self, bullet, suppress)
 		local d = spread_dir(dir, bullet.Spread, self, shot)
 		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
 		local dmg = __lemni_newdmg()
-		dmg:SetDamage(damage)
+		dmg:SetDamage(by_ammo and E.ammo_damage(ammoid, attacker, tr.Entity) or damage)
 		dmg:SetAttacker(attacker)
 		dmg:SetInflictor(inflictor)
 		dmg:SetDamageType(dmgtype)

@@ -10,7 +10,7 @@ local sin, cos, atan2, rad, deg = math.sin, math.cos, math.atan2, math.rad, math
 
 local D_ER, D_HT, D_FR, D_LI, D_NU = 0, 1, 2, 3, 4
 local MASK_NPCSOLID, MASK_BLOCKLOS, MASK_SHOT = 33701899, 16449, 1174421507
-local DMG_BULLET, DMG_SLASH, DMG_CLUB, DMG_SHOCK, DMG_BURN, DMG_POISON, DMG_BUCKSHOT = 2, 4, 128, 256, 8, 131072, 536870912
+local DMG_BULLET, DMG_SLASH, DMG_CLUB, DMG_SHOCK, DMG_BURN, DMG_POISON = 2, 4, 128, 256, 8, 131072
 local CHAN_WEAPON, CHAN_VOICE = 1, 2
 local EF_BONEMERGE, EF_NODRAW, EF_BONEMERGE_FASTCULL = 1, 32, 128
 
@@ -63,15 +63,16 @@ do
 	end
 end
 
+-- The bullets of these weapons have the damage and the push of their ammo, unless `dmg` and `push` give others.
 local NW = {
-	weapon_pistol = { t = "pistol", dmg = 3, rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1200, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
-	weapon_357 = { t = "pistol", dmg = 30, rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1500, ammo = "357", model = "models/weapons/w_357.mdl" },
-	weapon_alyxgun = { t = "pistol", dmg = 3, rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 1200, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
-	weapon_smg1 = { t = "smg", dmg = 3, rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
-	weapon_ar2 = { t = "ar2", dmg = 8, rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
-	weapon_shotgun = { t = "shotgun", dmg = 3, pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", dmgtype = DMG_BULLET + DMG_BUCKSHOT, model = "models/weapons/w_shotgun.mdl" },
-	weapon_annabelle = { t = "shotgun", dmg = 30, rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
-	weapon_crossbow = { t = "ar2", dmg = 50, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
+	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1200, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
+	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1500, ammo = "357", model = "models/weapons/w_357.mdl" },
+	weapon_alyxgun = { t = "pistol", rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 1200, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
+	weapon_smg1 = { t = "smg", rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
+	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
+	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
+	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
+	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
 	weapon_rpg = { t = "rpg", rocket = true, dmg = 100, rate = 3, burst = { 1, 1 }, rest = { 2.5, 4 }, sound = "Weapon_RPG.NPC_Single", clip = 1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
@@ -192,7 +193,7 @@ DEFS = {
 	npc_rollermine = { model = "models/roller.mdl", bounds = { -20, -20, -20, 20, 20, 20 }, vphys = true, vbounds = true, sflags = 80, hp = 0, nohealth = true, hull = 1, cls = 9, blood = 3, brain = "roller", eye = 12,
 		melee = { range = 30, dmg = { "sk_rollermine_shock", 10 }, dmgtype = DMG_SHOCK, hit = "NPC_RollerMine.Shock", cooldown = 1, knock = 300, knockup = 150 } },
 	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, vphys = true, idlestart = true, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
-		gun = { t = "turret", dmg = 3, rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.Shoot", tracer = "AR2Tracer", range = 1200, clip = 1000 },
+		gun = { t = "turret", ammo = "Pistol", rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.Shoot", tracer = "AR2Tracer", range = 1200, clip = 1000 },
 		acts = { open = { "ACT_FLOOR_TURRET_OPEN" }, openidle = { "ACT_FLOOR_TURRET_OPEN_IDLE" }, fire = { "ACT_FLOOR_TURRET_FIRE" }, close = { "ACT_FLOOR_TURRET_CLOSE" }, closed = { "ACT_FLOOR_TURRET_CLOSED_IDLE", "ACT_IDLE" } } },
 	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", movetype = 0, bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
 	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", movetype = 0, bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 15, blood = 3, brain = "static", eye = -20 },
@@ -1601,11 +1602,15 @@ local function shoot_once(st, target, now)
 	dir:Normalize()
 	st.aimdir = dir
 	local pellet = (wclass == "weapon_shotgun") and cone or 0
-	local hits = {}
+	local hits, push = {}, wd.push or game.GetAmmoForce(game.GetAmmoID(wd.ammo or "Pistol"))
 	st.e:FireBullets({
 		Attacker = st.e, Inflictor = IsValid(w) and w or st.e, Num = wd.pellets or 1, Src = src, Dir = dir, Spread = V(pellet, pellet, 0),
-		Damage = wd.dmg or 3, Force = (wd.dmg or 3) * 2, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
-		Callback = function(att, tr, dmg) dmg:SetDamageType(wd.dmgtype or DMG_BULLET) hits[#hits + 1] = tr end,
+		Damage = wd.dmg or 0, Force = 1, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
+		Callback = function(att, tr, dmg)
+			if wd.dmgtype then dmg:SetDamageType(wd.dmgtype) end
+			dmg:SetDamageForce(tr.Normal * push)
+			hits[#hits + 1] = tr
+		end,
 	})
 	weapon_effects(st, src, hits, wd)
 	emit(st, wd.sound, 100, CHAN_WEAPON)

@@ -588,6 +588,39 @@ fn a_line_always_asks_for_the_hitboxes_and_a_hull_keeps_its_mask() {
     assert_eq!(masks, [solid | hitbox, shot, solid, shot]);
 }
 
+/// A bullet with a damage of 0, like all those of the NPCs, does the damage of its ammo. The numbers are those of the stock server.
+#[test]
+fn a_bullet_without_damage_does_the_one_of_its_ammo() {
+    let _alone = alone();
+    let e = env("ammo_damage", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let engine: mlua::Table = ienv.get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    e.rt.lua.globals().set("DAMAGE", engine.get::<mlua::Function>("ammo_damage").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local settings = { sk_plr_dmg_ar2 = 8, sk_npc_dmg_ar2 = 3, sk_plr_dmg_sniper_round = 20, sk_npc_dmg_sniper_round = 100, sk_npc_dmg_helicopter_to_plr = 3, sk_npc_dmg_helicopter = 6, sk_npc_dmg_gunship_to_plr = 3, sk_npc_dmg_gunship = 40 }
+        function GetConVarNumber(name) return settings[name] end
+        function IsValid(e) return e ~= nil end
+        PLAYER, NPC = { IsPlayer = function() return true end }, { IsPlayer = function() return false end }
+        "#,
+    );
+    for (ammo, attacker, victim, damage) in [
+        ("AR2", "NPC", "PLAYER", 3.0),
+        ("AR2", "NPC", "NPC", 3.0),
+        ("AR2", "NPC", "nil", 3.0),
+        ("AR2", "PLAYER", "NPC", 8.0),
+        ("CombineCannon", "NPC", "PLAYER", 40.0),
+        ("CombineCannon", "PLAYER", "NPC", 3.0),
+        ("HelicopterGun", "NPC", "PLAYER", 3.0),
+        ("HelicopterGun", "NPC", "NPC", 6.0),
+        ("SniperRound", "NPC", "PLAYER", 20.0),
+        ("SniperRound", "NPC", "NPC", 100.0),
+        ("SniperRound", "PLAYER", "NPC", 20.0),
+    ] {
+        assert_eq!(e.run::<f64>(&format!("return DAMAGE(game.GetAmmoID('{ammo}'), {attacker}, {victim})")), damage, "{ammo} from {attacker} to {victim}");
+    }
+}
+
 /// The numbers are those of the stock server.
 #[test]
 fn a_bullet_has_the_damage_type_of_its_ammo() {
