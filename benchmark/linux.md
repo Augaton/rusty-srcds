@@ -147,18 +147,20 @@ Scripts: [bench_entities.lua](scripts/bench_entities.lua) and [bench_blast.lua](
 
 ### Traces between moves
 
-Script: [bench_trace_move.lua](scripts/bench_trace_move.lua), median of three runs, 28 December 2026. The version after 1.3.2 moves an entity inside the trace grid instead of building the whole grid again. Stock was not measured.
+Script: [bench_trace_move.lua](scripts/bench_trace_move.lua), median of three runs, 28 December 2026. Version 1.3.3 moves an entity inside the trace grid instead of building the whole grid again. Stock was not measured.
 
-| | Rusty 1.3.2 | After 1.3.2 |
+| | Rusty 1.3.2 | Rusty 1.3.3 |
 |---|---:|---:|
-| `SetPos` then `TraceLine`, 100 props | 22.4 | 1.80 |
-| `SetPos` then `TraceLine`, 1000 props | 59.9 | 2.99 |
-| `SetPos` then `TraceLine`, 3000 props | 156.7 | 2.10 |
-| Create, `TraceLine` and `Remove`, 100 props | 117.6 | 86.8 |
-| Create, `TraceLine` and `Remove`, 1000 props | 193.0 | 113.8 |
-| Create, `TraceLine` and `Remove`, 3000 props | 289.0 | 150.9 |
-| `TraceLine`, nothing moves, 1000 props | 0.98 | 1.00 |
-| `TraceHull`, nothing moves, 1000 props | 1.10 | 1.10 |
+| `SetPos` then `TraceLine`, 100 props | 22.6 | 1.83 |
+| `SetPos` then `TraceLine`, 1000 props | 60.0 | 2.58 |
+| `SetPos` then `TraceLine`, 3000 props | 159 | 2.62 |
+| Create, `TraceLine` and `Remove`, 100 props | 117 | 87.9 |
+| Create, `TraceLine` and `Remove`, 1000 props | 175 | 82.0 |
+| Create, `TraceLine` and `Remove`, 3000 props | 301 | 84.4 |
+| `TraceLine`, nothing moves, 1000 props | 1.04 | 1.03 |
+| `TraceHull`, nothing moves, 1000 props | 1.21 | 1.16 |
+
+When nothing moves, a trace costs about 0.06 us more in 1.3.3 than in 1.3.2: five pairs of longer runs on one core, both versions built the same way, gave 1.08 and 1.14 us for the best `TraceLine`.
 
 ## Stress tests
 
