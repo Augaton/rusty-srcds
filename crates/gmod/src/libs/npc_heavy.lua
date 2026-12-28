@@ -1,0 +1,890 @@
+-- The heavy Combine units (ceiling turret, camera, strider, attack helicopter, gunship, dropship) and the
+-- flechettes of the hunter. Rhythms, damage, poses and sounds were recorded on the stock server; a value without a
+-- comment comes from there.
+--
+-- npc.lua keeps the common part: enemies, animation, health. A class adds here a brain (ten times per second), `tick`
+-- (every tick: turning, aiming, shooting), `resist` (what a hit really takes) and `died` (true: no ragdoll).
+
+local N, AI, M, I = __lemni_npc, __lemni_npc_ai, __lemni_mapapi, __lemni_int
+local IDX, E = I.IDX, I.E
+local DEFS, BRAINS = N.DEFS, N.BRAINS
+local V = __lemni_vec
+local floor, abs, min, max, random = math.floor, math.abs, math.min, math.max, math.random
+local sin, cos, rad, deg, atan2, sqrt = math.sin, math.cos, math.rad, math.deg, math.atan2, math.sqrt
+local band, bor = bit.band, bit.bor
+
+local DMG_GENERIC, DMG_BULLET, DMG_BLAST, DMG_NEVERGIB, DMG_AIRBOAT, DMG_DISSOLVE, DMG_NOFORCE = 0, 2, 64, 4096, 33554432, 67108864, 2048
+local MASK_SHOT, MASK_NPCSOLID = 1174421507, 33701899
+local FL_NOTARGET = 65536
+local HARMLESS_EXPLOSION = "1065" -- the spawn flags of env_explosion: no damage, no smoke, no sparks, no light
+
+local ACTIVE = {} -- the states that `tick` runs for
+
+local function norm(a) a = a % 360 return a > 180 and a - 360 or a end
+local function clamp(x, lo, hi) return x < lo and lo or x > hi and hi or x end
+local function setting(name, def) local cv = GetConVar(name) return cv and cv:GetFloat() or def end
+local function is_class(e, c) return IsValid(e) and e:GetClass() == c end
+
+-- The enemy, if it was in view a moment ago: an NPC looks around only a few times per second.
+local function seen(st, now)
+	local en = st.enemy
+	if not IsValid(en) or not N.alive(en) then return nil end
+	local m = st.mem[en]
+	return m and now - m.last < 0.6 and en or nil
+end
+
+local function attach(st, name)
+	local e = st.e
+	local id = e:LookupAttachment(name)
+	local at = id > 0 and e:GetAttachment(id)
+	return at and at.Pos or N.center_of(e), id
+end
+-- The end of the gun, computed again for a shot and otherwise a few times per second: it costs all the bones of the model.
+local function muzzle(st, name, now, shot)
+	if shot or now >= (st.muzzle_until or 0) then
+		st.muzzle, st.muzzle_att = attach(st, name)
+		st.muzzle_until = now + 0.15
+	end
+	return st.muzzle, st.muzzle_att
+end
+
+-- Guns aim at the eyes of players and at the middle of the others. `spread`: at random between the eyes of a player and
+-- the chest.
+local function aim_point(en, spread)
+	if not en:IsPlayer() then return N.target_pos(en) end
+	local eye = en:EyePos()
+	return spread and LerpVector(random() * 0.3, eye, en:GetPos()) or eye
+end
+
+-- Yaw (to the left) and pitch (downwards) from a point to another, relative to the body.
+local function angles_to(st, from, to)
+	local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+	return norm(deg(atan2(dy, dx)) - st.yaw), -deg(atan2(dz, sqrt(dx * dx + dy * dy)))
+end
+
+local function pose_to(st, name, goal, step)
+	local cur = st.aim[name] or 0
+	if cur == goal then return end
+	cur = cur + clamp(goal - cur, -step, step)
+	st.aim[name] = cur
+	N.set_pose(st, name, cur)
+end
+
+local function turn(st, dt, goal, speed, accel, gain)
+	local w = st.yawvel or 0
+	local want = clamp(norm(goal - st.yaw) * gain, -speed, speed)
+	st.yawvel = w + clamp(want - w, -accel * dt, accel * dt)
+	st.yaw = norm(st.yaw + st.yawvel * dt)
+	st.ideal_yaw = st.yaw
+end
+local function turn_to(st, dt, en, speed, accel, gain)
+	local p, ep = st.e:GetPos(), en:GetPos()
+	turn(st, dt, deg(atan2(ep.y - p.y, ep.x - p.x)), speed, accel, gain)
+end
+
+local function place(st, pos, pitch, roll)
+	E.setvec(st.idx, "origin", pos.x, pos.y, pos.z)
+	E.setvec(st.idx, "angles", pitch, st.yaw, roll)
+end
+
+-- Stays around the place where it was put. When something else moves it (physgun, SetPos), that is the new place.
+local function hover(st, now, side, height)
+	local p = st.e:GetPos()
+	local h = st.hover
+	if not h or p:DistToSqr(h.last) > 4 then
+		h = { at = p, t0 = now, last = p, room = 1 }
+		for _, d in ipairs({ V(side, 0, 0), V(-side, 0, 0), V(0, side, 0), V(0, -side, 0), V(0, 0, height), V(0, 0, -height) }) do
+			h.room = min(h.room, N.trace_hull(st, p, p + d).Fraction)
+		end
+		st.hover = h
+	end
+	local t = now - h.t0
+	local k = h.room * min(t / 2, 1)
+	h.last = V(h.at.x + side * k * sin(t * 1.3), h.at.y + side * k * sin(t * 1.1), h.at.z + height * k * sin(t * 2.6))
+	place(st, h.last, 5 * k * sin(t * 1.9), 4 * k * sin(t * 1.5) - clamp((st.yawvel or 0) * 0.05, -6, 6))
+end
+
+-- Without an enemy, a flying unit looks elsewhere every few seconds.
+local function wander_yaw(st, now)
+	if now >= (st.next_yaw or 0) then
+		st.next_yaw = now + 3 + random() * 3
+		st.want_yaw = norm(st.yaw + random(-120, 120))
+	end
+	return st.want_yaw
+end
+
+-- A direction within so many degrees of another.
+local function jitter(dir, degrees)
+	local a = dir:Angle()
+	a.p, a.y = a.p + (random() * 2 - 1) * degrees, a.y + (random() * 2 - 1) * degrees
+	return a:Forward()
+end
+
+-- One bullet. Hooks see a damage of 0, as on stock: the real one is the one of the ammo for NPCs, or for players with
+-- `vs_player`, the ammos that spare them.
+local function shoot(st, src, dir, gun)
+	local e, id = st.e, game.GetAmmoID(gun.ammo)
+	local npc, ply, push = game.GetAmmoNPCDamage(id), game.GetAmmoPlayerDamage(id), game.GetAmmoForce(id)
+	local hit
+	local bullet = { Attacker = e, Src = src, Dir = dir, Spread = V(gun.spread or 0, gun.spread or 0, 0), Num = 1, Damage = 0, Force = 1, Tracer = 1, AmmoType = gun.ammo }
+	bullet.Callback = function(_, tr, dmg)
+		hit = tr
+		dmg:SetDamageForce(tr.Normal * push)
+		local on_player = gun.vs_player and IsValid(tr.Entity) and tr.Entity:IsPlayer()
+		if bullet.Damage == 0 then dmg:SetDamage(on_player and ply or npc) end
+		if on_player then dmg:SetDamageType(bor(DMG_BULLET, DMG_NEVERGIB)) end
+	end
+	e:FireBullets(bullet)
+	if not hit then return end
+	local ed = EffectData()
+	ed:SetStart(src) ed:SetOrigin(hit.HitPos) ed:SetEntity(e) ed:SetScale(5000) ed:SetFlags(1)
+	util.Effect(gun.tracer, ed)
+	if not hit.Hit or hit.HitSky then return end
+	ed = EffectData()
+	ed:SetStart(src) ed:SetOrigin(hit.HitPos) ed:SetNormal(hit.HitNormal) ed:SetSurfaceProp(hit.SurfaceProps or 0) ed:SetDamageType(DMG_BULLET) ed:SetHitBox(hit.HitBox or 0)
+	ed:SetEntity(IsValid(hit.Entity) and hit.Entity or game.GetWorld())
+	util.Effect("Impact", ed)
+	if gun.impact then util.Effect(gun.impact, ed) end
+end
+
+local function muzzle_flash(st, name, src, att)
+	local ed = EffectData()
+	ed:SetOrigin(src) ed:SetEntity(st.e) ed:SetAttachment(att) ed:SetScale(1)
+	util.Effect(name, ed)
+end
+
+local function explosion(pos, owner)
+	local x = ents.Create("env_explosion")
+	if not IsValid(x) then return end
+	x:SetPos(pos)
+	if IsValid(owner) then x:SetOwner(owner) end
+	x:SetKeyValue("spawnflags", HARMLESS_EXPLOSION)
+	x:SetKeyValue("iMagnitude", "100")
+	x:Spawn()
+	x:Fire("Explode")
+	sound.Play("BaseExplosionEffect.Sound", pos, 140, 100, 1)
+end
+
+local function gibs(st, models, speed)
+	local pos, ang = N.center_of(st.e), st.e:GetAngles()
+	for _, m in ipairs(models) do
+		local g = ents.Create("prop_physics")
+		if IsValid(g) then
+			g:SetModel("models/gibs/" .. m .. ".mdl")
+			g:SetPos(pos + VectorRand() * 20)
+			g:SetAngles(ang)
+			g:SetKeyValue("spawnflags", "4") -- debris
+			g:Spawn()
+			local ph = g:GetPhysicsObject()
+			if IsValid(ph) then
+				ph:SetVelocity(VectorRand() * speed + V(0, 0, speed * 0.5))
+				ph:AddAngleVelocity(VectorRand() * 200)
+			end
+			timer.Simple(15, function() if IsValid(g) then g:Remove() end end)
+		end
+	end
+end
+
+-- Looping sounds: { file, level, volume if it plays from the start }. npc.lua stops `loopsnd` when the NPC goes.
+local function loops(st, list)
+	local on = {}
+	for k, l in pairs(list) do
+		local s = CreateSound(st.e, l[1])
+		s:SetSoundLevel(l[2])
+		if l[3] then s:PlayEx(l[3], 100) end
+		on[k] = s
+	end
+	st.loops = on
+	st.loopsnd = { Stop = function() for _, s in pairs(on) do s:Stop() end end }
+end
+
+local function define(class, new)
+	local def = DEFS[class]
+	for k, v in pairs(new) do def[k] = v end
+	def.brain = class
+	BRAINS[class] = function(st, now)
+		if not ACTIVE[st] then
+			ACTIVE[st] = true
+			st.aim = {}
+			st.fovdot = new.fovdot
+			st.caps = new.caps or 0
+			-- Without this, npc.lua would turn aim_yaw and aim_pitch back to 0.
+			if st.m then st.m.__haslook = false end
+			if new.start then new.start(st, now) end
+		end
+		new.think(st, now)
+	end
+end
+
+local base_think = __lemni_ent_think
+function __lemni_ent_think(now)
+	base_think(now)
+	if next(ACTIVE) == nil or N.cvnum("ai_disabled", 0) ~= 0 then return end
+	local ai = __lemni_ai_ctl
+	if ai and (ai.disabled or ai.stepping) then return end
+	local dt = engine.TickInterval()
+	for st in pairs(ACTIVE) do
+		if not IsValid(st.e) or N.NPCS[st.idx] ~= st then
+			ACTIVE[st] = nil
+		else
+			local ok, err = pcall(st.def.tick, st, now, dt)
+			if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
+		end
+	end
+end
+
+-- The two machines of the ceilings stay in place when they die. npc.lua no longer animates a dead NPC.
+local function machine_died(sound, act)
+	return function(st)
+		local e = st.e
+		explosion(e:GetPos(), e)
+		e:SetHealth(0)
+		timer.Simple(0.1, function() if IsValid(e) then e:EmitSound(sound) end end)
+		N.play(st, act, true)
+		return true
+	end
+end
+local function machine_dead(st, dt)
+	pose_to(st, "aim_yaw", 0, 90 * dt)
+	pose_to(st, "aim_pitch", 0, 90 * dt)
+	if st.si and st.cycle < 1 then
+		st.cycle = min(1, st.cycle + dt / max(st.si.duration or 1, 0.1))
+		E.setnum(st.idx, "prop:m_flCycle", st.cycle)
+		E.setint(st.idx, "animtime", 0)
+	end
+end
+-- `auto` of the class tells whether it works without waiting for an input, which may come before its first think.
+local function machine_on(st)
+	if st.on == nil then st.on = st.def.auto(st.e) end
+	return st.on
+end
+local function machine_inputs(class, set)
+	local function input(wanted)
+		return function(e)
+			local st = N.NPCS[IDX[e]]
+			if st and st.e == e and not st.dead then set(st, wanted(st)) end
+		end
+	end
+	M.MC[class] = { brushphys = false, input = {
+		enable = input(function() return true end),
+		disable = input(function() return false end),
+		toggle = input(function(st) return not machine_on(st) end),
+	} }
+end
+-- Looks from side to side.
+local function machine_search(st, now, dt, name)
+	pose_to(st, "aim_yaw", 45 * sin(now), 90 * dt)
+	pose_to(st, "aim_pitch", 21, 90 * dt)
+	if now >= (st.next_ping or 0) then
+		st.next_ping = now + 1.02
+		st.e:EmitSound(name .. ".Ping")
+	end
+end
+
+do
+local GUN = { ammo = "AR2", tracer = "AR2Tracer" }
+local SNDS = "NPC_CeilingTurret"
+local function go(st, mode, now, wait) st.mode, st.mode_end = mode, now + wait end
+local function retire(st, now)
+	st.e:EmitSound(SNDS .. ".Retire")
+	N.play(st, "ACT_CEILING_TURRET_CLOSE", true)
+	go(st, "closing", now, N.seq_dur(st))
+end
+define("npc_turret_ceiling", {
+	bounds = { -16, -16, -24, 16, 16, 0 }, eye = -50, nogravity = true, nodrop = true, fovdot = 0.01,
+	acts = { idle = { "ACT_CEILING_TURRET_CLOSED_IDLE" } },
+	-- With spawn flag 32 it searches by itself, unless flag 64 makes it wait for the Enable input.
+	auto = function(e) return e:HasSpawnFlags(32) and not e:HasSpawnFlags(64) end,
+	start = function(st) st.mode = st.mode or "closed" end,
+	think = function(st, now)
+		local e = st.e
+		local en = machine_on(st) and seen(st, now) or nil
+		if en and abs((angles_to(st, e:GetPos(), en:GetPos()))) >= 90 then en = nil end
+		st.target = en
+		if st.mode == "closed" then
+			if en then e:EmitSound(SNDS .. ".Alert") go(st, "alert", now, 0.25) end
+		elseif now < st.mode_end then
+			return
+		elseif st.mode == "alert" then
+			e:EmitSound(SNDS .. ".Deploy")
+			N.play(st, "ACT_CEILING_TURRET_OPEN", true)
+			go(st, "opening", now, N.seq_dur(st))
+		elseif st.mode == "opening" then
+			e:EmitSound(SNDS .. ".Move")
+			e:EmitSound(SNDS .. ".Active")
+			N.play(st, "ACT_CEILING_TURRET_OPEN_IDLE")
+			go(st, "active", now, 0)
+			st.next_shot, st.last_target = now + 0.15, now
+		elseif st.mode == "active" then
+			if en then
+				st.last_target = now
+			elseif now - st.last_target > 5.2 and not e:HasSpawnFlags(128) then -- 128: never retires
+				retire(st, now)
+			else
+				N.play(st, "ACT_CEILING_TURRET_OPEN_IDLE")
+			end
+		elseif st.mode == "closing" then
+			N.play(st, "idle")
+			go(st, "closed", now, 0)
+		end
+	end,
+	tick = function(st, now, dt)
+		if st.dead then return machine_dead(st, dt) end
+		if st.mode ~= "active" then
+			pose_to(st, "aim_yaw", 0, 180 * dt)
+			pose_to(st, "aim_pitch", 0, 180 * dt)
+			return
+		end
+		local en = st.target
+		if not IsValid(en) or not N.alive(en) then return machine_search(st, now, dt, SNDS) end
+		local src = muzzle(st, "eyes", now, now >= st.next_shot)
+		local tp = aim_point(en, true)
+		local yaw, pitch = angles_to(st, src, tp)
+		pose_to(st, "aim_yaw", yaw, 360 * dt)
+		pose_to(st, "aim_pitch", pitch, 360 * dt)
+		if now < st.next_shot or abs(norm(yaw - (st.aim.aim_yaw or 0))) > 10 then return end
+		st.next_shot = now + 0.1
+		st.e:EmitSound(SNDS .. ".Shoot")
+		N.play(st, "ACT_CEILING_TURRET_FIRE", true)
+		shoot(st, src, jitter(tp - src, 2), GUN)
+	end,
+	resist = function(st, dmg, amt) return st.mode == "active" and amt or amt * 0.1 end,
+	died = machine_died(SNDS .. ".Die", "ACT_CEILING_TURRET_CLOSE"),
+})
+-- Enable opens it at once, enemy or not.
+machine_inputs("npc_turret_ceiling", function(st, on)
+	st.on, st.target = on, nil
+	if not on then retire(st, CurTime()) elseif st.mode ~= "active" then go(st, "alert", CurTime(), 0) end
+end)
+end
+
+-- The camera never attacks: it follows the players who come close.
+do
+local SNDS = "NPC_CombineCamera"
+local function find_player(st)
+	if N.cvnum("ai_ignoreplayers", 0) ~= 0 or st.e:HasSpawnFlags(64) then return nil end
+	local eye = N.eye_of(st)
+	local best, bd
+	for _, p in ipairs(player.GetAll()) do
+		local d = p:GetPos():Distance(st.e:GetPos())
+		if p:Alive() and not p:IsFlagSet(FL_NOTARGET) and d <= (p == st.target and 450 or 300) and (not bd or d < bd) then
+			local yaw = angles_to(st, eye, p:EyePos())
+			if abs(norm(yaw - (st.aim.aim_yaw or 0))) <= 60 and N.visible_from(st, eye, p) then best, bd = p, d end
+		end
+	end
+	return best
+end
+local function set(st, on)
+	if st.on == on and st.open_at then return end
+	st.on = on
+	st.target = nil
+	N.play(st, "ACT_COMBINE_CAMERA_CLOSE", true)
+	-- Two animations of the model share the activity that opens it, and the other one closes it.
+	if on then st.e:ResetSequence("deploy") end
+	st.open_at = CurTime() + (on and 1.26 or N.seq_dur(st))
+end
+define("npc_combine_camera", {
+	bounds = { -16, -16, -64, 16, 16, 0 }, eye = -50, nogravity = true, nodrop = true, fovdot = 0.5,
+	acts = { idle = { "ACT_COMBINE_CAMERA_CLOSED_IDLE" } },
+	-- Spawn flags: with 64 it ignores the players, with 128 it waits for the Enable input.
+	auto = function(e) return not e:HasSpawnFlags(128) end,
+	start = function(st) if machine_on(st) then set(st, true) end end,
+	think = function(st, now)
+		if now < (st.open_at or 0) then return end
+		N.play(st, st.on and "ACT_COMBINE_CAMERA_OPEN_IDLE" or "idle")
+		local p = st.on and find_player(st) or nil
+		if p == st.target then return end
+		if p and not IsValid(st.target) then
+			st.e:EmitSound(SNDS .. ".Active")
+			M.fire_output(st.e, "OnFoundPlayer", p)
+		elseif not p then
+			st.e:EmitSound(SNDS .. ".BecomeIdle")
+		end
+		st.target = p
+	end,
+	tick = function(st, now, dt)
+		if st.dead then return machine_dead(st, dt) end
+		if not st.on or now < (st.open_at or 0) then return end
+		if not IsValid(st.target) then
+			if now >= (st.next_ping or 0) then st.e:EmitSound(SNDS .. ".Move") end
+			return machine_search(st, now, dt, SNDS)
+		end
+		local yaw, pitch = angles_to(st, N.eye_of(st), st.target:EyePos())
+		pose_to(st, "aim_yaw", yaw, 180 * dt)
+		pose_to(st, "aim_pitch", pitch, 180 * dt)
+	end,
+	died = machine_died(SNDS .. ".Die", "ACT_COMBINE_CAMERA_CLOSE"),
+})
+machine_inputs("npc_combine_camera", set)
+end
+
+do
+local GUN = { ammo = "StriderMinigun", tracer = "StriderTracer", impact = "AR2Impact" }
+local HEIGHT, POSE_EXTRA = 487, 3
+-- The height of its body on its legs, lower under a ceiling.
+local function stand(st)
+	local e = st.e
+	local p = e:GetPos()
+	local down = util.TraceHull({ start = p, endpos = p - V(0, 0, 4096), mins = V(-8, -8, 0), maxs = V(8, 8, 8), filter = e, mask = MASK_NPCSOLID })
+	if not down.Hit or down.StartSolid then return nil end
+	st.ground = down.HitPos.z
+	local up = N.trace_hull(st, p, V(p.x, p.y, st.ground + HEIGHT))
+	return up.StartSolid and p.z or up.HitPos.z
+end
+define("npc_strider", {
+	hull = 8, bounds = false, collision = 29, movetype = 3, fly = true, blood = -1, eye = -56.4, fovdot = 0, caps = 68943876,
+	snd = { alert = "NPC_Strider.Alert", pain = "NPC_Strider.Pain", die = "NPC_Strider.Death" },
+	start = function(st, now)
+		local p, z = st.e:GetPos(), stand(st)
+		if z then place(st, V(p.x, p.y, z), 0, 0) end
+		st.next_burst, st.left = now, 0
+	end,
+	think = function(st, now)
+		N.play(st, "idle")
+		st.target = seen(st, now)
+		st.want_z = stand(st)
+		if not st.target and now >= (st.next_gun_look or 0) then
+			st.next_gun_look = now + 0.3 + random() * 1.5
+			st.gun_yaw, st.gun_pitch = random(-87, 87), random(-40, 30)
+		end
+	end,
+	tick = function(st, now, dt)
+		local p = st.e:GetPos()
+		local dz = (st.want_z or p.z) - p.z
+		local yaw0 = st.yaw
+		local en = st.target
+		if IsValid(en) and N.alive(en) then
+			turn_to(st, dt, en, 140, 900, 6)
+		else
+			en, st.left = nil, 0
+			turn(st, dt, yaw0, 140, 900, 6)
+			pose_to(st, "minigunYaw", st.gun_yaw or 0, 330 * dt)
+			pose_to(st, "minigunPitch", st.gun_pitch or 0, 330 * dt)
+		end
+		if abs(dz) > 1 or st.yaw ~= yaw0 then place(st, V(p.x, p.y, p.z + clamp(dz, -200 * dt, 200 * dt)), 0, 0) end
+		if st.ground then pose_to(st, "body_height", clamp(floor(p.z - st.ground + POSE_EXTRA + 0.5), 0, 500), 500) end
+		if not en then return end
+		if st.left <= 0 then
+			if now < st.next_burst then return end
+			st.left, st.shots, st.next_shot = random(13, 17), 0, now
+			st.side = random(2) == 1 and 1 or -1
+		end
+		local src, att = muzzle(st, "MiniGun", now, now >= st.next_shot)
+		local tp = aim_point(en)
+		local yaw, pitch = angles_to(st, src, tp)
+		-- A burst starts above the enemy and to one side, and reaches it at the thirteenth shot.
+		local off = max(0, 1 - st.shots / 12.5)
+		pose_to(st, "minigunYaw", clamp(-yaw - st.side * 2.6 * off, -90, 90), 330 * dt)
+		-- At a pose of 0 the gun of the model points 42 degrees down.
+		pose_to(st, "minigunPitch", clamp(pitch - 42 - 12.5 * off, -45, 45), 330 * dt)
+		if now < st.next_shot then return end
+		st.next_shot = now + 0.2
+		st.shots, st.left = st.shots + 1, st.left - 1
+		if st.left <= 0 then st.next_burst = now + 1.15 end
+		local a = (tp - src):Angle()
+		a.p, a.y = a.p - 12.5 * off, a.y + st.side * 2.6 * off
+		st.e:EmitSound("NPC_Strider.FireMinigun")
+		muzzle_flash(st, "StriderMuzzleFlash", src, att)
+		shoot(st, src, jitter(a:Forward(), 0.6), GUN)
+	end,
+	resist = function(st, dmg, amt)
+		local t, inf = dmg:GetDamageType(), dmg:GetInflictor()
+		if t == DMG_GENERIC then return amt end
+		if is_class(inf, "prop_combine_ball") and band(t, DMG_DISSOLVE) ~= 0 then
+			-- The ball of a player's pulse rifle does little, the one of a launcher kills.
+			local ply = inf:GetOwner()
+			return IsValid(ply) and ply:IsPlayer() and setting("strider_ar2_altfire_dmg", 25) or amt
+		end
+		if band(t, DMG_BLAST) ~= 0 and max(dmg:GetMaxDamage() or 0, amt) > 50 then
+			local skill = clamp(floor(setting("skill", 2)), 1, 3)
+			return floor(setting("sk_strider_health", 350) / max(1, setting("sk_strider_num_missiles" .. skill, skill == 1 and 5 or 7)))
+		end
+		return 0
+	end,
+	died = function(st, dmg)
+		if not is_class(dmg:GetInflictor(), "prop_combine_ball") then return false end
+		st.e:EmitSound("NPC_Strider.StriderBusterExplode")
+		explosion(N.center_of(st.e))
+		gibs(st, { "strider_gib1", "strider_gib2", "strider_gib3", "strider_gib4", "strider_gib5", "strider_gib6", "strider_gib7" }, 400)
+		st.e:Remove()
+		return true
+	end,
+})
+end
+
+do
+local EXACT = { ammo = "HelicopterGun", tracer = "HelicopterTracer", impact = "HelicopterImpact", vs_player = true }
+local WIDE = { ammo = "HelicopterGun", tracer = "HelicopterTracer", impact = "HelicopterImpact", vs_player = true, spread = 0.1736 }
+define("npc_helicopter", {
+	hull = 8, bounds = false, hp = 5600, blood = -1, fovdot = -1,
+	start = function(st)
+		loops(st, { rotor = { "^npc/attack_helicopter/aheli_rotor_loop1.wav", 130, 1 }, gun = { "npc/attack_helicopter/aheli_weapon_fire_loop3.wav", 140 } })
+		st.last_hp = st.e:Health()
+	end,
+	think = function(st, now)
+		st.target = seen(st, now)
+		if not st.target then
+			if st.gun == "fire" then st.loops.gun:Stop() end
+			st.gun = nil
+		elseif not st.gun then
+			st.gun, st.gun_until = "wait", now + 1.7 + random() * 0.6
+		end
+		-- It loses pieces when it is hit, at most every second or so.
+		local hp = st.e:Health()
+		if hp < st.last_hp and now >= (st.next_piece or 0) then
+			st.next_piece = now + 1.2
+			explosion((attach(st, "Damage" .. random(0, 4))), st.e)
+			gibs(st, { "metal_gib" .. random(1, 5) }, 500)
+		end
+		st.last_hp = hp
+	end,
+	tick = function(st, now, dt)
+		local en = st.target
+		if IsValid(en) and N.alive(en) then turn_to(st, dt, en, 90, 160, 3) else en = nil turn(st, dt, st.yaw, 90, 160, 3) end
+		hover(st, now, 15, 20)
+		pose_to(st, "rudder", clamp(-(st.yawvel or 0), -45, 45), 170 * dt)
+		if not en then return end
+		local firing = st.gun == "fire" and now < st.gun_until
+		local src, att = muzzle(st, "Muzzle", now, firing and now >= st.next_shot)
+		local tp = N.target_pos(en)
+		local yaw, pitch = angles_to(st, src, tp)
+		pose_to(st, "weapon_yaw", clamp(yaw, -40, 40), 120 * dt)
+		pose_to(st, "weapon_pitch", clamp(-pitch, -90, 20), 120 * dt)
+		if firing then
+			if now < st.next_shot or abs(yaw) > 45 then return end
+			st.next_shot = now + 0.1
+			local dir = (tp - src):GetNormalized()
+			muzzle_flash(st, "ChopperMuzzleFlash", src, att)
+			shoot(st, src, jitter(dir, 5), EXACT)
+			for _ = 1, 4 do shoot(st, src, dir, WIDE) end
+		elseif st.gun and now >= st.gun_until then
+			if st.gun == "wait" then
+				st.gun, st.gun_until = "charge", now + setting("g_helicopter_chargetime", 2)
+				st.e:EmitSound("NPC_AttackHelicopter.ChargeGun")
+			elseif st.gun == "charge" then
+				st.gun, st.gun_until, st.next_shot = "fire", now + 2 + random() * 0.4, now
+				st.loops.gun:PlayEx(1, 100)
+			else
+				st.gun, st.gun_until = "wait", now + setting("g_helicopter_idletime", 3) + random()
+				st.loops.gun:Stop()
+			end
+		end
+	end,
+	resist = function(st, dmg, amt)
+		local t = dmg:GetDamageType()
+		if band(t, DMG_AIRBOAT) ~= 0 or band(t, DMG_BLAST) ~= 0 and is_class(dmg:GetInflictor(), "rpg_missile") then return amt end
+		return 0
+	end,
+	died = function(st)
+		local pos = N.center_of(st.e)
+		st.e:EmitSound("NPC_CombineGunship.Explode")
+		for _ = 1, 3 do explosion(pos + VectorRand() * 60) end
+		gibs(st, { "helicopter_brokenpiece_01", "helicopter_brokenpiece_02", "helicopter_brokenpiece_03", "helicopter_brokenpiece_04_cockpit", "helicopter_brokenpiece_05_tailfan", "helicopter_brokenpiece_06_body" }, 500)
+		st.e:Remove()
+		return true
+	end,
+})
+end
+
+do
+local GUN = { ammo = "CombineCannon", tracer = "GunshipTracer", vs_player = true }
+local GIBS = { "gunship_gibs_engine", "gunship_gibs_eye", "gunship_gibs_headsection", "gunship_gibs_midsection", "gunship_gibs_nosegun", "gunship_gibs_sensorarray", "gunship_gibs_tailsection", "gunship_gibs_wing" }
+local HOLD = 5 -- how many shots of a burst stay on the enemy
+local function cease(st, now, wait)
+	st.e:EmitSound("NPC_CombineGunship.CannonStopSound")
+	st.left, st.next_burst = nil, now + wait
+	st.loops.gun:Stop()
+end
+local function crash(st, now, dt)
+	local c = st.crash
+	local t = now - c.t0
+	local a = rad(c.yaw + 100 * t)
+	local p = st.e:GetPos()
+	local to = p + V(cos(a) * 320, sin(a) * 320, -60 * t) * dt
+	local tr = N.trace_hull(st, p, to)
+	if t < 3 and (tr.StartSolid or not tr.Hit) then
+		st.yaw = norm(st.yaw + 200 * dt)
+		place(st, to, 15, 20 * sin(t * 4))
+		if now >= c.next_blast then
+			c.next_blast = now + 0.1 + random() * 0.7
+			explosion(p + VectorRand() * 18, st.e)
+		end
+		return
+	end
+	st.loopsnd:Stop()
+	st.e:EmitSound("NPC_CombineGunship.Explode")
+	for _ = 1, 6 do explosion(p + VectorRand() * 100) end
+	gibs(st, GIBS, 600)
+	st.e:Remove()
+end
+define("npc_combinegunship", {
+	hull = 8, bounds = false, collision = 30, hp = 100, blood = -1, fovdot = -0.7, caps = 67108864,
+	acts = { idle = { "ACT_GUNSHIP_PATROL" }, fly = { "ACT_GUNSHIP_PATROL" } },
+	snd = { alert = "NPC_CombineGunship.SeeEnemy", pain = "NPC_CombineGunship.Pain" },
+	start = function(st, now)
+		loops(st, {
+			whine = { "^npc/combine_gunship/engine_whine_loop1.wav", 130, 1 },
+			rotor = { "^npc/combine_gunship/engine_rotor_loop1.wav", 120, 1 },
+			gun = { "npc/combine_gunship/gunship_weapon_fire_loop6.wav", 140 },
+		})
+		st.next_burst, st.next_ping = now, now + 3
+	end,
+	-- `left` is set from the sound that announces a burst to its last shot.
+	think = function(st, now)
+		st.target = seen(st, now)
+		if st.target then
+			if not st.left and now >= st.next_burst then
+				st.e:EmitSound("NPC_CombineGunship.CannonStartSound")
+				st.next_shot = now + (st.engaged and 0.5 or 1.2)
+				st.engaged = true
+				st.left, st.shots = floor(setting("sk_gunship_burst_size", 15)), 0
+				st.side = random(2) == 1 and 1 or -1
+			end
+			return
+		end
+		if st.left then cease(st, now, 0.5) end
+		st.engaged = false
+		if now >= st.next_ping then
+			st.next_ping = now + 3
+			st.e:EmitSound("NPC_CombineGunship.PatrolPing")
+		end
+	end,
+	tick = function(st, now, dt)
+		if st.dead then return crash(st, now, dt) end
+		local en = st.target
+		if not IsValid(en) or not N.alive(en) then
+			turn(st, dt, wander_yaw(st, now), 60, 200, 2)
+			hover(st, now, 15, 15)
+			return
+		end
+		turn_to(st, dt, en, 115, 300, 3)
+		hover(st, now, 15, 15)
+		local src, att = muzzle(st, "muzzle", now, st.left and now >= st.next_shot)
+		local aim = N.target_pos(en)
+		local yaw, pitch = angles_to(st, src, aim)
+		pose_to(st, "flex_horz", clamp(yaw, -75, 75), 140 * dt)
+		pose_to(st, "flex_vert", clamp(pitch, -75, 75), 140 * dt)
+		if not st.left or now < st.next_shot then return end
+		if st.left <= 0 then return cease(st, now, 2.05) end
+		if st.shots == 0 then st.loops.gun:PlayEx(1, 100) end
+		st.shots, st.left = st.shots + 1, st.left - 1
+		st.next_shot = now + 0.1
+		-- The impacts come in a line from this side of the enemy, stay on it, and go on beyond.
+		local lead = floor((st.shots + st.left - HOLD) * 0.6)
+		local k = st.shots <= lead and st.shots - lead - 0.4 or max(0, st.shots - lead - HOLD)
+		if k ~= 0 then
+			local p, ep = st.e:GetPos(), en:GetPos()
+			local fx, fy = ep.x - p.x, ep.y - p.y
+			local l = max(1, sqrt(fx * fx + fy * fy))
+			fx, fy = fx / l, fy / l
+			local along, across = 82 * k, 35 * k * st.side
+			aim = V(ep.x + fx * along - fy * across, ep.y + fy * along + fx * across, ep.z)
+		end
+		muzzle_flash(st, "GunshipMuzzleFlash", src, att)
+		shoot(st, src, (aim - src):GetNormalized(), GUN)
+	end,
+	-- An explosion takes a fixed part of its health, whatever its strength; a small one takes nothing.
+	resist = function(st, dmg, amt)
+		local t = dmg:GetDamageType()
+		if band(t, DMG_BLAST) ~= 0 and max(dmg:GetMaxDamage() or 0, amt) <= 50 then return 0 end
+		if t ~= DMG_GENERIC and band(t, DMG_BLAST) == 0 then return 0 end
+		return floor(st.e:GetMaxHealth() / max(1, setting("sk_gunship_health_increments", 5))) + 1
+	end,
+	died = function(st)
+		local now = CurTime()
+		st.e:EmitSound("NPC_CombineGunship.CannonStopSound")
+		loops(st, { crash = { "npc/combine_gunship/gunship_crashing1.wav", 130, 1 } })
+		st.crash = { t0 = now, yaw = random(0, 359), next_blast = now + 0.2 }
+		return true
+	end,
+})
+end
+
+-- The dropship carries troops and has no weapon: it only flies, and dies if its map or the menu allows it.
+define("npc_combinedropship", {
+	bounds = { -40, -40, 0, 40, 40, 40 }, hp = 100, cls = 10, blood = -1, fovdot = 0.5,
+	acts = { idle = { "ACT_DROPSHIP_FLY_IDLE_EXAGG" }, fly = { "ACT_DROPSHIP_FLY_IDLE_EXAGG" } },
+	snd = { pain = "NPC_CombineDropship.Pain", die = "NPC_CombineDropship.DyingSound" },
+	start = function(st)
+		loops(st, { near = { "npc/combine_gunship/dropship_engine_near_loop1.wav", 130, 1 }, ground = { "npc/combine_gunship/dropship_onground_loop1.wav", 130, 0.53 } })
+	end,
+	think = function() end,
+	tick = function(st, now, dt)
+		turn(st, dt, wander_yaw(st, now), 60, 100, 2)
+		hover(st, now, 15, 15)
+	end,
+	resist = function(st, dmg, amt)
+		local kv = I.state(st.e).lkv
+		return kv and (tonumber(kv.cantakedamageanddie) or 0) ~= 0 and amt or 0
+	end,
+})
+
+-- The hunter keeps the schedules of npc_ai.lua. Its ranged attack is a volley of flechettes.
+do
+local HUNTER = DEFS.npc_hunter
+HUNTER.zap = { range = 1200 } -- hunter_flechette_max_range; it tells npc_ai.lua that a ranged attack exists
+local PLANT, RAISE, REST = 0.85, 0.45, 2.4
+
+HUNTER.tick = function(st, now)
+	local v = st.volley
+	if not v or st.dead or not IsValid(v.target) then st.volley, ACTIVE[st] = nil, nil return end
+	if v.raise and now >= v.raise then
+		v.raise = nil
+		N.play(st, "ACT_RANGE_ATTACK2", true)
+	end
+	if now < v.next then return end
+	v.next = now + 0.1
+	v.left = v.left - 1
+	if v.left <= 0 then st.volley = nil end
+	v.shots = v.shots + 1
+	-- One barrel, then the other.
+	local a, top = Angle(0, st.yaw, 0), v.left % 2 == 0
+	local src = st.e:GetPos() + a:Forward() * 40 + a:Right() * 7 + V(0, 0, top and 73 or 61)
+	-- The first ones pass beside the enemy.
+	local aim = (aim_point(v.target) - src):Angle()
+	aim.y = aim.y + v.side * (v.shots <= 2 and 4.8 or v.shots == 3 and 1.5 or 0)
+	local dir = jitter(aim:Forward(), 1.4)
+	st.e:EmitSound("NPC_Hunter.FlechetteShoot")
+	muzzle_flash(st, "HunterMuzzleFlash", src, st.e:LookupAttachment(top and "top_eye" or "bottom_eye"))
+	local f = ents.Create("hunter_flechette")
+	if not IsValid(f) then return end
+	f:SetPos(src)
+	f:SetAngles(dir:Angle())
+	f:SetOwner(st.e)
+	f:Spawn()
+	f:SetVelocity(dir * setting("hunter_flechette_speed", 2000))
+end
+
+local base_attack = AI.T.TASK_RANGE_ATTACK1
+AI.T.TASK_RANGE_ATTACK1 = function(st, a, now)
+	if st.def ~= HUNTER then return base_attack(st, a, now) end
+	local en = st.enemy
+	if not IsValid(en) then return false end
+	N.face(st, en:GetPos())
+	-- It plants its legs first, unless it has not moved since the last volley.
+	local at, plant = st.e:GetPos(), 0
+	if not st.planted or st.planted:DistToSqr(at) > 1 then
+		plant = PLANT
+		st.e:ResetSequence("plant")
+	end
+	st.planted = at
+	local count = floor(setting("hunter_flechette_volley_size", 8))
+	local first = now + plant + RAISE
+	local over = first + count * 0.1
+	st.volley = { target = en, raise = now + plant, next = first, left = count, shots = 0, side = random(2) == 1 and 1 or -1 }
+	st.next_volley = over + REST + random()
+	ACTIVE[st] = true
+	-- `attack` keeps the scheduler from playing another animation over this one.
+	st.attack = { kind = "volley", done = over }
+	st.ts = { until_t = over, face_enemy = true }
+	return nil
+end
+
+local base_select = AI.CLASS.npc_hunter.select
+AI.CLASS.npc_hunter.select = function(st)
+	local c = st.conds
+	if c and c.COND_CAN_RANGE_ATTACK1 then
+		if c.COND_CAN_MELEE_ATTACK1 and not st.volley then return "SCHED_MELEE_ATTACK1" end
+		if st.volley or CurTime() < (st.next_volley or 0) then return "SCHED_COMBAT_FACE" end
+	end
+	return base_select(st)
+end
+end
+
+-- hunter_flechette, for the hunter and for the weapons of addons that create it. It flies with the velocity it was
+-- given, hurts what it hits, stays in what does not live, and explodes there.
+do
+local STUCK, WARNING = 2.5, 1
+local function damage(e, amount, types)
+	local owner, d = e:GetOwner(), DamageInfo()
+	d:SetDamage(amount)
+	d:SetDamageType(bor(DMG_DISSOLVE, types))
+	d:SetInflictor(e)
+	d:SetAttacker(IsValid(owner) and owner or e)
+	return d
+end
+local function stick(e, s, tr, now)
+	e:SetPos(tr.HitPos)
+	e:SetMoveType(0)
+	E.flyvel[e] = nil
+	e:SetSaveValue("m_takedamage", 0)
+	if IsValid(tr.Entity) then
+		e:AddSolidFlags(4)
+		e:SetParent(tr.Entity)
+	end
+	s.boom = now + STUCK
+	e:EmitSound("NPC_Hunter.FlechetteHitWorld")
+end
+local function explode(e)
+	e:EmitSound("NPC_Hunter.FlechetteExplode")
+	ParticleEffect("hunter_projectile_explosion_1", e:GetPos(), e:GetAngles())
+	util.BlastDamageInfo(damage(e, setting("sk_hunter_flechette_explode_dmg", 12), DMG_NOFORCE), e:GetPos(), setting("sk_hunter_flechette_explode_radius", 128))
+end
+local function hit(e, s, tr, dir, now)
+	local ent = tr.Entity
+	if tr.HitSky then e:Remove() return end
+	if not IsValid(ent) then return stick(e, s, tr, now) end
+	local living = ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot()
+	local d = damage(e, setting("sk_hunter_dmg_flechette", 4), DMG_NEVERGIB)
+	d:SetDamagePosition(tr.HitPos)
+	d:SetDamageForce(dir * 840)
+	ent:TakeDamageInfo(d)
+	if not living and IsValid(ent) then return stick(e, s, tr, now) end
+	if living then e:EmitSound("NPC_Hunter.FlechetteHitBody") end
+	e:Remove()
+end
+M.MC.hunter_flechette = {
+	brushphys = false,
+	init = function(e, s)
+		e:SetModel("models/weapons/hunter_flechette.mdl")
+		e:SetSkin(1)
+		e:SetMoveType(5)
+		e:SetMoveCollide(2)
+		e:SetGravity(0.05)
+		e:SetSolid(2)
+		e:SetCollisionGroup(13)
+		e:SetCollisionBounds(V(-1, -1, -1), V(1, 1, 1))
+		ParticleEffectAttach("hunter_flechette_trail", 1, e, 0)
+		s.lost = CurTime() + 15
+		E.flyvel[e] = V(0, 0, 0)
+		M.CONT[e] = true
+	end,
+	cont = function(e, s, now, dt)
+		if s.gone then
+			if now >= s.gone then e:Remove() end
+			return
+		end
+		if s.boom then
+			if now >= s.boom then
+				s.gone = now + 0.1
+				e:AddEffects(32) -- EF_NODRAW
+				explode(e)
+			elseif not s.warned and now >= s.boom - WARNING then
+				s.warned = true
+				e:EmitSound("NPC_Hunter.FlechettePreExplode")
+			end
+			return
+		end
+		if now >= s.lost then e:Remove() return end
+		local v = E.flyvel[e]
+		if v:LengthSqr() < 1 then return end
+		v = v - V(0, 0, e:GetGravity() * setting("sv_gravity", 600) * dt)
+		local from, owner = e:GetPos(), e:GetOwner()
+		local to = from + v * dt
+		local tr = util.TraceLine({ start = from, endpos = to, mask = MASK_SHOT, filter = function(o) return o ~= e and o ~= owner and o:GetClass() ~= "hunter_flechette" end })
+		if tr.Hit then return hit(e, s, tr, v:GetNormalized(), now) end
+		e:SetPos(to)
+		E.flyvel[e] = v
+		if s.passed then return end
+		-- It whistles once, when it goes past a player.
+		for _, p in ipairs(player.GetAll()) do
+			local pp = p:EyePos()
+			if v:Dot(pp - from) > 0 and v:Dot(pp - to) <= 0 and pp:DistToSqr(to) < 300 * 300 then
+				s.passed = true
+				e:EmitSound("NPC_Hunter.FlechetteNearMiss")
+				break
+			end
+		end
+	end,
+}
+end

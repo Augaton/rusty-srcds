@@ -462,6 +462,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "physgun_beam" => "CPhysBeam",
         "predicted_viewmodel" => "CPredictedViewModel",
         "crossbow_bolt" => "CCrossbowBolt",
+        "hunter_flechette" => "CPhysicsProp",
         "rpg_missile" => "CRpgRocket",
         "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" => "CBaseGrenade",
         "env_laserdot" => "CLaserDot",

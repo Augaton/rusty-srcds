@@ -2222,6 +2222,7 @@ local function npc_die(st, dmg)
 		local hk = ents.Create(st.def.ally and "item_healthvial" or "item_healthvial")
 		if IsValid(hk) then hk:SetPos(e:GetPos() + V(0, 0, 20)) hk:Spawn() end
 	end
+	if st.def.died and st.def.died(st, dmg) then return end
 	setpropi(i, "m_lifeState", 2)
 	become_ragdoll(st, e, dmg)
 end
@@ -2266,6 +2267,10 @@ local function npc_damage(st, dmg)
 	if st.def.nohealth then
 		if bit.band(dmg:GetDamageType(), 64) ~= 0 then npc_die(st, dmg) return true end
 		return false
+	end
+	if st.def.resist then
+		amt = st.def.resist(st, dmg, amt)
+		if amt <= 0 then return false end
 	end
 	local attacker = dmg:GetAttacker()
 	bleed(st, dmg)
@@ -3056,14 +3061,6 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 			return true
 		elseif li == "setsquad" then
 			e:SetSquad(tostring(param or ""))
-			return true
-		elseif li == "kill" or li == "killhierarchy" then
-			if hook.Run("AcceptInput", e, input, activator or NULL, caller or NULL, param) == true then return true end
-			local d = __lemni_newdmg()
-			d:SetDamage(e:Health())
-			d:SetAttacker(IsValid(activator) and activator or e)
-			d:SetInflictor(IsValid(caller) and caller or e)
-			npc_die(st, d)
 			return true
 		elseif li == "startpatrolling" then st.wander = true return true
 		elseif li == "stoppatrolling" then st.wander = false return true

@@ -258,6 +258,43 @@ fn removed_entities_equal_null() {
     assert_eq!(same(), [true, true, true, false, false, false, true], "removed, and their places taken by others");
 }
 
+/// What each heavy Combine unit loses to a hit: measured on the stock server.
+#[test]
+fn heavy_units_resist_like_stock() {
+    let _alone = alone();
+    let e = env("heavy", cvar::Registry::new());
+    // These two come from the Lua files of the game.
+    e.run::<()>("function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end function GetConVar() end");
+    let g = e.rt.lua.globals();
+    g.set("DEFS", gmod::ienv(&e.rt.lua).get::<mlua::Table>("__lemni_npc").unwrap().get::<mlua::Table>("DEFS").unwrap()).unwrap();
+    let taken = |class: &str, mode: &str, types: &str, amount: i64| -> f64 {
+        e.run(&format!(
+            r#"
+            local d = DamageInfo() d:SetDamage({amount}) d:SetMaxDamage({amount}) d:SetDamageType({types})
+            local st = {{ mode = "{mode}", e = {{ GetMaxHealth = function() return 100 end }} }}
+            return DEFS.{class}.resist(st, d, {amount})"#
+        ))
+    };
+    for (class, types, amount, lost) in [
+        ("npc_strider", "DMG_BULLET", 100, 0.0),
+        ("npc_strider", "DMG_DISSOLVE", 100, 0.0),
+        ("npc_strider", "DMG_BLAST", 40, 0.0),
+        ("npc_strider", "DMG_BLAST", 150, 50.0),
+        ("npc_strider", "DMG_GENERIC", 10, 10.0),
+        ("npc_helicopter", "DMG_BULLET", 100, 0.0),
+        ("npc_helicopter", "DMG_BLAST", 150, 0.0), // only a rocket counts
+        ("npc_helicopter", "DMG_AIRBOAT", 10, 10.0),
+        ("npc_combinegunship", "DMG_BULLET", 100, 0.0),
+        ("npc_combinegunship", "DMG_BLAST", 40, 0.0),
+        ("npc_combinegunship", "DMG_BLAST", 150, 21.0),
+        ("npc_combinegunship", "DMG_BLAST", 1000, 21.0),
+    ] {
+        assert_eq!(taken(class, "", types, amount), lost, "{class} {types} {amount}");
+    }
+    assert_eq!(taken("npc_turret_ceiling", "closed", "DMG_BULLET", 10), 1.0);
+    assert_eq!(taken("npc_turret_ceiling", "active", "DMG_BULLET", 10), 10.0);
+}
+
 /// A host that accepts connections and never answers holds back its own requests only.
 #[test]
 fn a_silent_host_does_not_block_the_others() {
