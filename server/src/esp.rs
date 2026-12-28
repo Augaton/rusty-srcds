@@ -19,11 +19,13 @@ pub struct EspCache {
     pub bypass: std::collections::HashSet<usize>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Body(BodyId),
     Brush(usize, [f32; 3], [f32; 3]),
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Occluder {
     pub(crate) lo: [f32; 3],
     pub(crate) hi: [f32; 3],

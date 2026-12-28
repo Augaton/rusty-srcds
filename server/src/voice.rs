@@ -50,7 +50,11 @@ impl Server {
             }
         }
         let loopback = tc.userinfo.get("voice_loopback").map(|v| v == "1").unwrap_or(false);
-        self.voice.last_spoke.insert(talker, tick);
+        let before = self.voice.last_spoke.insert(talker, tick);
+        // The levels of a player who was silent are old: their first words would go through walls.
+        if self.ac.enabled && before.is_none_or(|t| tick >= t + self.ac_period()) {
+            self.ac_update(&[talker]);
+        }
         if let Some(rt) = &self.lua {
             let now = rt.shared.lock().curtime;
             rt.shared.lock().ext.voice_last.insert(talker as u32 + 1, now);
@@ -166,6 +170,7 @@ impl Server {
         self.voice.hear.retain(|&(a, b), _| a != slot && b != slot);
         self.voice.last_spoke.remove(&slot);
         self.voice.budget.remove(&slot);
+        self.ac.forget(slot);
         if let Some(w) = self.voicefx.as_ref() {
             w.submit(crate::voicefx::Job::Forget(slot));
         }

@@ -2809,6 +2809,8 @@ Server Number: {}
             self.workshop_map = None;
         }
         info!("changing level to {map}");
+        // The way of the voices around the walls of the map before.
+        self.ac = Default::default();
         self.map = map.to_string();
         self.cvars.set("host_map", &format!("{map}.bsp"));
         self.spawn_count += 1;

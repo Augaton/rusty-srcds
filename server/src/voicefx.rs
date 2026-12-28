@@ -13,6 +13,20 @@ const MAX_FRAMES: usize = 200;
 const WINDOW: u64 = 66;
 const PRESETS: [(f32, f32, bool); LEVELS] = [(1.0, 0.0, false), (0.92, 6000.0, false), (0.8, 3800.0, false), (0.66, 2500.0, false), (0.5, 1600.0, true), (0.36, 950.0, true)];
 
+/// Loss in dB from which a voice is not sent at all.
+pub const MUTED_LOSS: f32 = 48.0;
+
+/// The level for this loss, unless it is so close to that of the previous one that it would keep changing.
+pub fn next_level(old: Option<u8>, loss: f32) -> u8 {
+    const MARGIN: f32 = 1.0;
+    let new = level_for_loss(loss);
+    match old {
+        Some(old) if new > old && level_for_loss(loss - MARGIN) <= old => old,
+        Some(old) if new < old && level_for_loss(loss + MARGIN) >= old => old,
+        _ => new,
+    }
+}
+
 pub fn level_for_loss(loss: f32) -> u8 {
     if loss <= 1.0 {
         0
@@ -24,7 +38,7 @@ pub fn level_for_loss(loss: f32) -> u8 {
         3
     } else if loss < 30.0 {
         4
-    } else if loss < 48.0 {
+    } else if loss < MUTED_LOSS {
         5
     } else {
         MUTED
@@ -74,6 +88,8 @@ struct Chain {
     cascade: bool,
     half: bool,
     filter: bool,
+    /// Number of the last frame that went through.
+    last: u64,
 }
 
 impl Chain {
@@ -86,7 +102,15 @@ impl Chain {
         enc.complexity = 1;
         enc.max_bandwidth = bw;
         enc.force_bandwidth = Some(bw);
-        Some(Chain { enc, f1: Biquad::lowpass(cutoff.max(1.0)), f2: Biquad::lowpass(cutoff.max(1.0)), gain, cascade: cascade || half, half, filter: cutoff > 0.0 })
+        Some(Chain { enc, f1: Biquad::lowpass(cutoff.max(1.0)), f2: Biquad::lowpass(cutoff.max(1.0)), gain, cascade: cascade || half, half, filter: cutoff > 0.0, last: 0 })
+    }
+    /// Forgets the sound before. An encoder describes each frame from the one before, which must be the one that the
+    /// listeners have heard.
+    fn restart(&mut self) {
+        let _ = self.enc.reset_state();
+        for f in [&mut self.f1, &mut self.f2] {
+            (f.z1, f.z2) = (0.0, 0.0);
+        }
     }
     fn process(&mut self, pcm: &[f32], out: &mut [u8]) -> Option<usize> {
         let mut buf = [0f32; DEC_FRAME];
@@ -110,6 +134,7 @@ struct Talker {
     chains: Vec<Option<Chain>>,
     last_tick: u64,
     frames: (u64, usize),
+    frame: u64,
 }
 
 pub struct VoiceFx {
@@ -123,9 +148,11 @@ impl Default for VoiceFx {
     }
 }
 
+/// A packet of the Steam voice codec, cut around its sound.
 struct Parsed<'a> {
     head: &'a [u8],
     frames: Vec<(u16, Option<&'a [u8]>)>,
+    tail: &'a [u8],
 }
 
 fn parse(data: &[u8]) -> Option<Parsed<'_>> {
@@ -139,16 +166,12 @@ fn parse(data: &[u8]) -> Option<Parsed<'_>> {
     }
     let mut i = 8;
     let mut opus: Option<(usize, usize)> = None;
-    let mut head_end = 8;
     while i < body.len() {
         let t = body[i];
         i += 1;
         match t {
-            0x0B => {
-                i += 2;
-                head_end = i;
-            }
-            0x00 => return None,
+            // The sample rate, or a number of silent samples.
+            0x0B | 0x00 => i += 2,
             0x06 => {
                 if i + 2 > body.len() {
                     return None;
@@ -189,7 +212,7 @@ fn parse(data: &[u8]) -> Option<Parsed<'_>> {
     if j != p.len() {
         return None;
     }
-    Some(Parsed { head: &body[..head_end], frames })
+    Some(Parsed { head: &body[..start - 3], frames, tail: &body[start + n..] })
 }
 
 impl VoiceFx {
@@ -201,7 +224,7 @@ impl VoiceFx {
         let parsed = parse(data)?;
         let t = match self.talkers.entry(talker) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, chains: (0..LEVELS).map(|_| None).collect(), last_tick: tick, frames: (tick, 0) }),
+            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, chains: (0..LEVELS).map(|_| None).collect(), last_tick: tick, frames: (tick, 0), frame: 0 }),
         };
         if tick >= t.frames.0 + WINDOW {
             t.frames = (tick, 0);
@@ -228,11 +251,7 @@ impl VoiceFx {
         for (seq, frame) in &parsed.frames {
             let Some(frame) = frame else {
                 let _ = t.dec.reset_state();
-                for c in t.chains.iter_mut() {
-                    if let Some(c) = c {
-                        let _ = c.enc.reset_state();
-                    }
-                }
+                t.chains.iter_mut().flatten().for_each(Chain::restart);
                 for (_, p) in outs.iter_mut() {
                     p.extend_from_slice(&0xffffu16.to_le_bytes());
                     p.extend_from_slice(&seq.to_le_bytes());
@@ -244,12 +263,18 @@ impl VoiceFx {
                 return None;
             }
             gmod::native::api::run_voice_hook(talker, &mut pcm, DEC_RATE);
+            t.frame += 1;
             for (l, p) in outs.iter_mut() {
                 let li = *l as usize;
                 if t.chains[li].is_none() {
                     t.chains[li] = Chain::new(li);
                 }
                 let c = t.chains[li].as_mut()?;
+                // Nobody heard this level for a while.
+                if c.last + 1 != t.frame {
+                    c.restart();
+                }
+                c.last = t.frame;
                 let len = c.process(&pcm, enc)?;
                 p.extend_from_slice(&(len as u16).to_le_bytes());
                 p.extend_from_slice(&seq.to_le_bytes());
@@ -263,6 +288,7 @@ impl VoiceFx {
                 return None;
             }
             p[hl + 1..hl + 3].copy_from_slice(&(n as u16).to_le_bytes());
+            p.extend_from_slice(parsed.tail);
             let crc = crc32fast::hash(p);
             p.extend_from_slice(&crc.to_le_bytes());
         }
@@ -450,44 +476,97 @@ mod tests {
         }
     }
 
+    /// Packets of a voice-like sound, three frames each: many harmonics of 140 Hz and some noise.
+    fn voice(packets: usize) -> Vec<Vec<u8>> {
+        let mut enc = OpusEncoder::new(RATE, 1, Application::Voip).unwrap();
+        enc.bitrate_bps = 32000;
+        let (mut t, mut seed, mut seq) = (0usize, 1u32, 0u16);
+        let mut out = vec![0u8; MAX_PACKET_BYTES];
+        (0..packets)
+            .map(|_| {
+                let mut opus = Vec::new();
+                for _ in 0..3 {
+                    let pcm: Vec<f32> = (0..FRAME)
+                        .map(|_| {
+                            t += 1;
+                            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                            let at = t as f32 / RATE as f32;
+                            let tone: f32 = (1..50).map(|h| (at * 140.0 * h as f32 * std::f32::consts::TAU).sin() / h as f32).sum();
+                            tone * 0.2 + ((seed >> 16) as f32 / 32768.0 - 1.0) * 0.05
+                        })
+                        .collect();
+                    let n = enc.encode(&pcm, FRAME, &mut out).unwrap();
+                    opus.extend((n as u16).to_le_bytes());
+                    opus.extend(seq.to_le_bytes());
+                    opus.extend(&out[..n]);
+                    seq += 1;
+                }
+                steam_packet(&[&[0x0B, 0xC0, 0x5D]], &opus, &[])
+            })
+            .collect()
+    }
+
+    fn steam_packet(before: &[&[u8]], opus: &[u8], after: &[u8]) -> Vec<u8> {
+        let mut p = vec![1, 2, 3, 4, 1, 0, 16, 1];
+        p.extend(before.concat());
+        p.push(0x06);
+        p.extend((opus.len() as u16).to_le_bytes());
+        p.extend(opus);
+        p.extend(after);
+        p.extend(crc32fast::hash(&p).to_le_bytes());
+        p
+    }
+
     #[test]
-    fn capture_roundtrip() {
-        let Ok(d) = std::fs::read("D:/LemniColl/garrysmod/data/lemni_voice_capture.bin") else { return };
-        let mut i = 0;
+    fn each_level_is_quieter_and_duller() {
         let mut fx = VoiceFx::default();
         let mut decs: Vec<OpusDecoder> = (0..LEVELS).map(|_| OpusDecoder::new(RATE, 1).unwrap()).collect();
-        let mut sum = vec![(0f32, 0f32); LEVELS];
-        let mut n = 0;
-        let t0 = std::time::Instant::now();
-        while i + 12 <= d.len() {
-            let tick = u32::from_le_bytes(d[i..i + 4].try_into().unwrap()) as u64;
-            let bits = u32::from_le_bytes(d[i + 8..i + 12].try_into().unwrap()) as usize;
-            i += 12;
-            let pkt = &d[i..i + bits.div_ceil(8)];
-            i += bits.div_ceil(8);
-            if parse(pkt).is_none() {
-                continue;
-            }
-            let (e0, h0) = energy(pkt, &mut decs[0]);
-            sum[0].0 += e0;
-            sum[0].1 += h0;
-            let out = fx.process(0, tick, pkt, &[1, 2, 3, 4, 5]).expect("processed");
-            for (l, p) in out {
+        let mut sum = [(0f32, 0f32); LEVELS];
+        for (i, pkt) in voice(40).iter().enumerate() {
+            let mut all = fx.process(0, i as u64 * 4, pkt, &[1, 2, 3, 4, 5]).expect("processed");
+            all.push((0, pkt.clone()));
+            for (l, p) in all {
                 let (e, h) = energy(&p, &mut decs[l as usize]);
                 sum[l as usize].0 += e;
                 sum[l as usize].1 += h;
             }
-            n += 1;
         }
-        let el = t0.elapsed();
-        for (l, (e, h)) in sum.iter().enumerate() {
-            eprintln!("level {l}: energy {:.1} highfreq ratio {:.4}", e, h / e.max(1e-9));
+        for w in sum.windows(2) {
+            assert!(w[1].0 < w[0].0 && w[1].1 / w[1].0 < w[0].1 / w[0].0, "{sum:?}");
         }
-        eprintln!("{n} packets in {:?}", el);
-        assert!(n > 10);
-        for l in 1..LEVELS {
-            assert!(sum[l].0 < sum[l - 1].0 * 1.05);
-            assert!(sum[l].1 / sum[l].0.max(1e-9) < sum[l - 1].1 / sum[l - 1].0.max(1e-9) * 1.05);
-        }
+    }
+
+    #[test]
+    fn a_level_heard_again_starts_afresh() {
+        let pk = voice(12);
+        let run = |level_of: &dyn Fn(usize) -> u8| {
+            let mut fx = VoiceFx::default();
+            pk.iter().enumerate().map(|(i, p)| fx.process(0, i as u64 * 4, p, &[level_of(i)]).unwrap().remove(0).1).last().unwrap()
+        };
+        let first_time = run(&|i| if i == 11 { 3 } else { 1 });
+        let again = run(&|i| if i == 11 || i < 4 { 3 } else { 1 });
+        assert!(first_time == again, "the encoder went on from a sound that the listener did not hear");
+    }
+
+    #[test]
+    fn silence_does_not_let_the_voice_through() {
+        let plain = &voice(1)[0];
+        let frames = &plain[8 + 3 + 3..plain.len() - 4];
+        let (rate, quiet): (&[u8], &[u8]) = (&[0x0B, 0xC0, 0x5D], &[0x00, 0x80, 0x07]);
+        let out = VoiceFx::default().process(0, 0, &steam_packet(&[rate, quiet], frames, quiet), &[4]).expect("processed").remove(0).1;
+        let p = parse(&out).expect("valid packet");
+        assert_eq!((&p.head[8..], p.tail, p.frames.len()), (&[rate, quiet].concat()[..], quiet, 3));
+        assert!(parse(&steam_packet(&[&[0x0B]], frames, &[])).is_none() && parse(&steam_packet(&[], frames, &[0x00])).is_none());
+    }
+
+    #[test]
+    fn the_level_does_not_flicker() {
+        assert_eq!(next_level(None, 12.5), 3);
+        assert_eq!(next_level(Some(2), 12.5), 2, "barely over the limit");
+        assert_eq!(next_level(Some(3), 11.5), 3, "barely under it");
+        assert_eq!(next_level(Some(2), 13.5), 3);
+        assert_eq!(next_level(Some(3), 10.5), 2);
+        assert_eq!(next_level(Some(0), 60.0), MUTED);
+        assert_eq!(next_level(Some(MUTED), 0.0), 0);
     }
 }

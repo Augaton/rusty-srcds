@@ -133,7 +133,7 @@ Options that map to a console variable only change its default value, so `server
 | `bot_wander` | `true` | Bots added with the `bot` command walk around on their own and turn at walls, like on a stock server. `false` keeps them standing still. |
 | `superadmin_host` | `false` | Superadmins count as the listen server host. See [Superadmins as host](#superadmins-as-host). |
 | `acoustics` | `false` | Acoustic voice chat: walls, doors and buildings muffle and lower voices (`lemni_acoustics`), see [Acoustic voice chat](#acoustic-voice-chat). |
-| `acoustics_range` | `2000` | Maximum distance in units for acoustic voice calculations (`lemni_acoustics_range`). |
+| `acoustics_range` | `2000` | Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do (`lemni_acoustics_range`). |
 
 ### [performance]
 
@@ -379,7 +379,7 @@ Every Rusty SRCDS command and setting below works in the server console, over rc
 | `lemni_bot_wander` | `1` | Bots walk around on their own like stock bots (lemni.ini `bot_wander`). |
 | `lemni_superadmin_host` | `0` | Superadmins count as the listen server host (lemni.ini `superadmin_host`). |
 | `lemni_acoustics` | `0` | `1` turns on acoustic voice chat. See [Acoustic voice chat](#acoustic-voice-chat). |
-| `lemni_acoustics_range` | `2000` | Maximum distance in units for acoustic voice calculations. |
+| `lemni_acoustics_range` | `2000` | Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do. |
 
 All stock srcds commands and console variables are available as usual.
 
@@ -462,9 +462,10 @@ With `acoustics = true` (in `[gameplay]`, or `lemni_acoustics 1`), voice chat fo
 - walls lower and muffle the voice according to their real thickness,
 - closed doors and other brush entities muffle less than walls, windows and glass very little,
 - terrain and large props between the players count too,
-- being inside a building while the other player is outside adds the building envelope.
+- being inside a building while the other player is outside adds the building envelope,
+- a voice also goes around: through an open door, past a corner or over a wall. It loses more when it turns sharply or has farther to go, and the listener hears it by the way where it loses the least.
 
-The result is applied to the voice audio itself on the server: Rusty SRCDS decodes each talker's voice once, filters it (less treble, lower volume) at one of five levels for the listeners who need it, re-encodes it and sends each listener their version. Clients need nothing and no Lua runs. Players behind very thick walls are not sent the voice at all, which also saves bandwidth. The work runs on its own thread at 16 and 8 kHz with a fast encoder setting, about 0.2 to 0.3 % of one core per player who is talking. `lemni_acoustics_test` prints the current values between all players.
+The result is applied to the voice audio itself on the server: Rusty SRCDS decodes each talker's voice once, filters it (less treble, lower volume) at one of five levels for the listeners who need it, re-encodes it and sends each listener their version. Clients need nothing and no Lua runs. Players behind very thick walls are not sent the voice at all, which also saves bandwidth. The work runs on its own thread at 16 and 8 kHz with a fast encoder setting, about 0.2 to 0.3 % of one core per player who is talking, for each level in use. `lemni_acoustics_test` prints the current values between all players.
 
 Addons can read the result with `ply:GetAcousticVolume(talker)` and `ply:IsIndoors()`, override it with `lemni.SetVoiceLevel` and process the voice audio from a binary module, see [Extending Rusty SRCDS](#extending-rusty-srcds).
 

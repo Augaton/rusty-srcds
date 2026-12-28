@@ -133,7 +133,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | `bot_wander` | `true` | Les bots ajoutés avec la commande `bot` se déplacent seuls et tournent devant les murs, comme sur le serveur d'origine. `false` les laisse immobiles. |
 | `superadmin_host` | `false` | Les superadmins comptent comme l'hôte du serveur. Voir [Superadmins comme hôte](#superadmins-comme-hôte). |
 | `acoustics` | `false` | Chat vocal acoustique : les murs, portes et bâtiments étouffent et baissent les voix (`lemni_acoustics`), voir [Chat vocal acoustique](#chat-vocal-acoustique). |
-| `acoustics_range` | `2000` | Distance maximale en unités pour les calculs acoustiques de la voix (`lemni_acoustics_range`). |
+| `acoustics_range` | `2000` | Distance en unités jusqu'à laquelle les portes, les props et les détours comptent pour les voix. Au-delà, seuls les murs en ligne droite comptent (`lemni_acoustics_range`). |
 
 ### [performance]
 
@@ -379,7 +379,7 @@ Toutes les commandes et options de Rusty SRCDS ci dessous marchent dans la conso
 | `lemni_bot_wander` | `1` | Les bots se promènent seuls comme les bots stock (lemni.ini `bot_wander`). |
 | `lemni_superadmin_host` | `0` | Les superadmins comptent comme l'hôte du listen server (lemni.ini `superadmin_host`). |
 | `lemni_acoustics` | `0` | `1` active le chat vocal acoustique. Voir [Chat vocal acoustique](#chat-vocal-acoustique). |
-| `lemni_acoustics_range` | `2000` | Distance maximale en unités pour les calculs acoustiques de la voix. |
+| `lemni_acoustics_range` | `2000` | Distance en unités jusqu'à laquelle les portes, les props et les détours comptent pour les voix. Au-delà, seuls les murs en ligne droite comptent. |
 
 Toutes les commandes et variables console de srcds sont disponibles comme d'habitude.
 
@@ -462,9 +462,10 @@ Avec `acoustics = true` (dans `[gameplay]`, ou `lemni_acoustics 1`), le chat voc
 - les murs baissent et étouffent la voix selon leur vraie épaisseur,
 - les portes fermées et autres entités brush étouffent moins que les murs, les fenêtres et le verre très peu,
 - le terrain et les gros props entre les joueurs comptent aussi,
-- être dans un bâtiment pendant que l'autre joueur est dehors ajoute l'enveloppe du bâtiment.
+- être dans un bâtiment pendant que l'autre joueur est dehors ajoute l'enveloppe du bâtiment,
+- une voix fait aussi le tour : par une porte ouverte, derrière un angle ou par-dessus un mur. Elle perd plus quand le virage est serré ou le trajet plus long, et l'auditeur l'entend par le chemin où elle perd le moins.
 
-Le résultat est appliqué au son de la voix lui-même sur le serveur : Rusty SRCDS décode une fois la voix de chaque joueur, la filtre (moins d'aigus, volume plus bas) à l'un des cinq niveaux pour les auditeurs concernés, la réencode et envoie à chaque auditeur sa version. Les clients n'ont besoin de rien et aucun Lua ne tourne. Les joueurs derrière des murs très épais ne reçoivent pas la voix du tout, ce qui économise aussi de la bande passante. Le travail tourne sur son propre thread en 16 et 8 kHz avec un réglage d'encodeur rapide, environ 0,2 à 0,3 % d'un cœur par joueur qui parle. `lemni_acoustics_test` affiche les valeurs actuelles entre tous les joueurs.
+Le résultat est appliqué au son de la voix lui-même sur le serveur : Rusty SRCDS décode une fois la voix de chaque joueur, la filtre (moins d'aigus, volume plus bas) à l'un des cinq niveaux pour les auditeurs concernés, la réencode et envoie à chaque auditeur sa version. Les clients n'ont besoin de rien et aucun Lua ne tourne. Les joueurs derrière des murs très épais ne reçoivent pas la voix du tout, ce qui économise aussi de la bande passante. Le travail tourne sur son propre thread en 16 et 8 kHz avec un réglage d'encodeur rapide, environ 0,2 à 0,3 % d'un cœur par joueur qui parle, pour chaque niveau utilisé. `lemni_acoustics_test` affiche les valeurs actuelles entre tous les joueurs.
 
 Les addons peuvent lire le résultat avec `ply:GetAcousticVolume(talker)` et `ply:IsIndoors()`, le remplacer avec `lemni.SetVoiceLevel` et traiter le son de la voix depuis un module binaire, voir [Étendre Rusty SRCDS](#étendre-rusty-srcds).
 
