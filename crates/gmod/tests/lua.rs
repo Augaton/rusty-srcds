@@ -345,6 +345,46 @@ fn npcs_come_within_range() {
     assert!(e.run::<bool>("return STRIKER(40, 40) < 40 + 40 + 16"), "a wide one comes within reach");
 }
 
+/// A soldier fires its next rocket as soon as the last one is gone, the others rest for 4 seconds, and none of them reloads.
+#[test]
+fn npcs_fire_rockets_at_the_rhythm_of_stock() {
+    let _alone = alone();
+    let e = env("npc_rockets", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
+        local function body(x)
+            return { GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
+        end
+        function N.alive() return true end
+        function N.disp() return D_HT end
+        function N.target_pos(e) return e:GetPos() end
+        function N.nearest_player() end
+        function AI.test_shoot() return true end
+        -- Fires at 100 s. Returns whether it can fire while the rocket flies and after, the rest it takes, and whether it wants to reload.
+        function FIRE(class)
+            local foe, rocket = body(900), {}
+            local gun = setmetatable({ shoot = function(st) st.missile = rocket end }, { __index = N.NW.weapon_rpg })
+            local st = { e = body(0), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
+            N.fire_tick(st, 100)
+            assert(st.missile == rocket and not st.firing, "it did not fire")
+            local flying = AI.gather(st, 100.1).COND_CAN_RANGE_ATTACK1 == true
+            rocket.gone = true
+            local C = AI.gather(st, 100.2)
+            return flying, C.COND_CAN_RANGE_ATTACK1 == true, st.next_fire - 100, st.need_reload == true or C.COND_NO_PRIMARY_AMMO == true or C.COND_LOW_PRIMARY_AMMO == true
+        end
+        "#,
+    );
+    let (flying, after, rest, reload): (bool, bool, f64, bool) = e.run("return FIRE('npc_combine_s')");
+    assert_eq!((flying, after, rest, reload), (false, true, 0.0, false), "a soldier waits for the end of its rocket only");
+    let (_, after, rest, reload): (bool, bool, f64, bool) = e.run("return FIRE('npc_metropolice')");
+    assert!(after && !reload && (4.0..=4.1).contains(&rest), "the police rests: {rest}");
+}
+
 /// The fields of an NPC based on lemni_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
 #[test]
 fn npc_base_reads_its_fields() {

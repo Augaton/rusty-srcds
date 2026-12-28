@@ -569,7 +569,7 @@ function AI.gather(st, now)
 				if dist < (wd.minrange or 0) then C.COND_TOO_CLOSE_TO_ATTACK = true
 				elseif dist > (wd.range or 1024) then C.COND_TOO_FAR_TO_ATTACK = true
 				elseif dot < 0.5 then C.COND_NOT_FACING_ATTACK = true
-				else
+				elseif st.class ~= "npc_combine_s" or not IsValid(st.missile) then -- a soldier cannot fire while its last rocket flies
 					if AI.test_shoot(st, pos, I.target_pos(en)) then C.COND_CAN_RANGE_ATTACK1 = true C.COND_WEAPON_HAS_LOS = true else C.COND_WEAPON_SIGHT_OCCLUDED = true end
 				end
 			elseif st.def.leap and st.onground then
@@ -595,7 +595,7 @@ function AI.gather(st, now)
 	end
 	st.had_enemy = IsValid(en)
 	st.prev_enemy = IsValid(en) and en or nil
-	if has_gun(st) and st.wdef.clip then
+	if has_gun(st) and (st.wdef.clip or 0) > 0 then
 		local clip = st.clip or st.wdef.clip
 		if clip <= 0 then C.COND_NO_PRIMARY_AMMO = true elseif clip < st.wdef.clip / 4 then C.COND_LOW_PRIMARY_AMMO = true end
 	end

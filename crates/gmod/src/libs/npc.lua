@@ -72,7 +72,7 @@ local NW = {
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
 	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
 	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
-	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 3, burst = { 1, 1 }, rest = { 2.5, 4 }, sound = "Weapon_RPG.NPC_Single", clip = 1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
+	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
 }
@@ -1595,17 +1595,23 @@ local function fire_tick(st, now)
 	local wd = st.wdef
 	if not wd then st.firing = false return end
 	shoot_once(st, t, now)
-	st.clip = (st.clip or wd.clip or 30) - 1
-	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+	-- A clip of -1 means no magazine, as for a player: nothing to count nor to reload.
+	st.clip = st.clip or wd.clip or 30
+	if st.clip > 0 then
+		st.clip = st.clip - 1
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+	end
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
 	st.next_shot = now + (cshot and 0.8 or (wd.rate or 0.1))
-	if st.burst_left <= 0 or st.clip <= 0 then
+	if st.burst_left <= 0 or st.clip == 0 then
 		st.firing = false
 		local rest = wd.rest or { 0.3, 0.6 }
 		if cshot then rest = { 1.2, 1.5 } end
+		-- Soldiers do not rest between two rockets: they only wait for the end of the last one, see AI.gather.
+		if wd.rocket and st.class == "npc_combine_s" then rest = { 0, 0 } end
 		st.next_fire = now + rest[1] + random() * (rest[2] - rest[1])
-		if st.clip <= 0 then st.need_reload = true end
+		if st.clip == 0 then st.need_reload = true end
 	end
 end
 
@@ -3683,7 +3689,7 @@ function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 e
 
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
-	start_burst = start_burst, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
+	start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
 	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
