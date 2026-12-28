@@ -145,6 +145,7 @@ impl Interval {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Sol {
     id: u32,
     lo: [f32; 3],
@@ -157,7 +158,7 @@ struct Sol {
     group: i32,
     contents: i32,
     owner: i32,
-    physprop_movable: bool,
+    prop_physics: bool,
     propdoor: bool,
     door_class: bool,
     func_brush: bool,
@@ -509,8 +510,10 @@ fn closest_on_segment(p: V, a: V, b: V) -> V {
 struct All {
     bots: HashMap<u32, Bot>,
     paths: HashMap<u32, PathF>,
+    /// The solids, by entity number.
     sols: Vec<Sol>,
-    sol_index: HashMap<u32, usize>,
+    /// What each entity was when its solid was read: serial number, version and `dontsend`.
+    seen: Vec<Option<(u32, u32, bool)>>,
     sol_tick: u64,
     sol_valid: bool,
     open_doors: HashMap<u32, bool>,
@@ -549,109 +552,124 @@ fn handle_idx(h: i32) -> i32 {
     }
 }
 
+/// The solid of an entity, if it is one. For what is not a player, this reads the entity and its class name only: `build_sols` keeps
+/// the answer until the version of the entity changes.
+fn read_sol(g: &Game, idx: usize, nplayers: usize) -> Option<Sol> {
+    let e = g.world.ents[idx].as_ref().filter(|e| !e.dontsend)?;
+    let player = idx <= nplayers;
+    let sc = g.world.reg.classes[e.class].name.as_str();
+    let cls = g.classnames.get(&idx).map(|s| s.as_str()).unwrap_or("");
+    let origin = getv(g, idx, "m_vecOrigin");
+    let mut sol = Sol {
+        id: idx as u32,
+        lo: [0.0; 3],
+        hi: [0.0; 3],
+        origin,
+        brush: None,
+        player,
+        nextbot: sc == "CLuaNextBot" || sc == "NextBotCombatCharacter",
+        combat: false,
+        group: geti(g, idx, "m_CollisionGroup"),
+        contents: CONTENTS_SOLID,
+        owner: handle_idx(geti(g, idx, "m_hOwnerEntity")),
+        prop_physics: cls.starts_with("prop_physics"),
+        propdoor: cls.starts_with("prop_door"),
+        door_class: cls.starts_with("prop_door") || cls.starts_with("func_door"),
+        func_brush: cls == "func_brush",
+        worldcenter: origin,
+        eye: origin,
+        alive: geti(g, idx, "m_lifeState") == 0,
+    };
+    let npc = !player && crate::trace::is_npc_class(sc);
+    sol.combat = player || npc;
+    if player {
+        let Some(Some(_)) = g.players.get(idx - 1) else { return None };
+        if !sol.alive {
+            return None;
+        }
+        if matches!(geti(g, idx, "movetype"), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
+            return None;
+        }
+        let o = crate::vehicle::abs_origin(&g.world, idx);
+        let ducked = geti(g, idx, "m_fFlags") & 2 != 0;
+        let h = if ducked { 36.0 } else { 72.0 };
+        sol.origin = o;
+        sol.lo = [o[0] - 16.0, o[1] - 16.0, o[2]];
+        sol.hi = [o[0] + 16.0, o[1] + 16.0, o[2] + h];
+        sol.contents = CONTENTS_MONSTER;
+        sol.group = if sol.group == 0 { CG_PLAYER } else { sol.group };
+        sol.worldcenter = [o[0], o[1], o[2] + h / 2.0];
+        let vo = getv(g, idx, "m_vecViewOffset");
+        sol.eye = [o[0] + vo[0], o[1] + vo[1], o[2] + if vo[2] != 0.0 { vo[2] } else if ducked { 28.0 } else { 64.0 }];
+        return Some(sol);
+    }
+    let mp = geti(g, idx, "moveparent");
+    if mp != 0 && (mp as i64 & EHANDLE_INVALID) != EHANDLE_INVALID {
+        return None;
+    }
+    if geti(g, idx, "m_nSolidType") == 0 {
+        return None;
+    }
+    if geti(g, idx, "m_usSolidFlags") & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
+        return None;
+    }
+    if npc {
+        sol.contents = CONTENTS_MONSTER;
+    } else if sol.group == CG_DEBRIS {
+        sol.contents = CONTENTS_DEBRIS | CONTENTS_SOLID;
+    }
+    let mi = geti(g, idx, "m_nModelIndex");
+    let brush = if mi > 0 {
+        g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<usize>().ok()))
+    } else {
+        None
+    };
+    let (mn, mx) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
+    if brush.is_none() && mn == mx {
+        return None;
+    }
+    let ang = g.get_angles(idx);
+    let flat = npc || geti(g, idx, "m_nSolidType") == 2;
+    let (lo, hi) = if brush.is_some() || !flat { rot_aabb(mn, mx, ang) } else { (mn, mx) };
+    sol.lo = [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]];
+    sol.hi = [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]];
+    sol.brush = brush.map(|n| (n, origin, ang));
+    sol.worldcenter = [(sol.lo[0] + sol.hi[0]) / 2.0, (sol.lo[1] + sol.hi[1]) / 2.0, (sol.lo[2] + sol.hi[2]) / 2.0];
+    let vo = getv(g, idx, "m_vecViewOffset");
+    sol.eye = [origin[0] + vo[0], origin[1] + vo[1], origin[2] + vo[2]];
+    Some(sol)
+}
+
 fn build_sols(g: &Game, a: &mut All) {
     if a.sol_valid && a.sol_tick == g.tick {
         return;
     }
-    a.sols.clear();
-    a.sol_index.clear();
     let nplayers = g.players.len();
-    for idx in 1..g.world.high_water {
-        let Some(e) = g.world.ents[idx].as_ref() else { continue };
-        if e.dontsend {
+    let known = a.sols.len();
+    let mut gone: Vec<u32> = Vec::new();
+    a.seen.resize(a.seen.len().max(g.world.high_water), None);
+    for idx in 1..a.seen.len() {
+        let now = g.world.ents[idx].as_ref().map(|e| (e.serial, e.version, e.dontsend));
+        if idx > nplayers && a.seen[idx] == now {
             continue;
         }
-        let player = idx <= nplayers;
-        let sc = g.world.reg.classes[e.class].name.as_str();
-        let cls = g.classnames.get(&idx).map(|s| s.as_str()).unwrap_or("");
-        let origin = getv(g, idx, "m_vecOrigin");
-        let mut sol = Sol {
-            id: idx as u32,
-            lo: [0.0; 3],
-            hi: [0.0; 3],
-            origin,
-            brush: None,
-            player,
-            nextbot: sc == "CLuaNextBot" || sc == "NextBotCombatCharacter",
-            combat: false,
-            group: geti(g, idx, "m_CollisionGroup"),
-            contents: CONTENTS_SOLID,
-            owner: handle_idx(geti(g, idx, "m_hOwnerEntity")),
-            physprop_movable: false,
-            propdoor: cls.starts_with("prop_door"),
-            door_class: cls.starts_with("prop_door") || cls.starts_with("func_door"),
-            func_brush: cls == "func_brush",
-            worldcenter: origin,
-            eye: origin,
-            alive: geti(g, idx, "m_lifeState") == 0,
-        };
-        let npc = !player && crate::trace::is_npc_class(sc);
-        sol.combat = player || npc;
-        if player {
-            let Some(Some(_)) = g.players.get(idx - 1) else { continue };
-            if !sol.alive {
-                continue;
-            }
-            if matches!(geti(g, idx, "movetype"), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
-                continue;
-            }
-            let o = crate::vehicle::abs_origin(&g.world, idx);
-            let ducked = geti(g, idx, "m_fFlags") & 2 != 0;
-            let h = if ducked { 36.0 } else { 72.0 };
-            sol.origin = o;
-            sol.lo = [o[0] - 16.0, o[1] - 16.0, o[2]];
-            sol.hi = [o[0] + 16.0, o[1] + 16.0, o[2] + h];
-            sol.contents = CONTENTS_MONSTER;
-            sol.group = if sol.group == 0 { CG_PLAYER } else { sol.group };
-            sol.worldcenter = [o[0], o[1], o[2] + h / 2.0];
-            let vo = getv(g, idx, "m_vecViewOffset");
-            sol.eye = [o[0] + vo[0], o[1] + vo[1], o[2] + if vo[2] != 0.0 { vo[2] } else if ducked { 28.0 } else { 64.0 }];
-            a.sol_index.insert(sol.id, a.sols.len());
-            a.sols.push(sol);
-            continue;
+        a.seen[idx] = now;
+        match (a.sols[..known].binary_search_by_key(&(idx as u32), |s| s.id), read_sol(g, idx, nplayers)) {
+            (Ok(k), Some(sol)) => a.sols[k] = sol,
+            (Ok(_), None) => gone.push(idx as u32),
+            (Err(_), Some(sol)) => a.sols.push(sol),
+            (Err(_), None) => {}
         }
-        let mp = geti(g, idx, "moveparent");
-        if mp != 0 && (mp as i64 & EHANDLE_INVALID) != EHANDLE_INVALID {
-            continue;
-        }
-        if geti(g, idx, "m_nSolidType") == 0 {
-            continue;
-        }
-        if geti(g, idx, "m_usSolidFlags") & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
-            continue;
-        }
-        if npc {
-            sol.contents = CONTENTS_MONSTER;
-        } else if sol.group == CG_DEBRIS {
-            sol.contents = CONTENTS_DEBRIS | CONTENTS_SOLID;
-        }
-        let mi = geti(g, idx, "m_nModelIndex");
-        let brush = if mi > 0 {
-            g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<usize>().ok()))
-        } else {
-            None
-        };
-        let (mn, mx) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
-        if brush.is_none() && mn == mx {
-            continue;
-        }
-        let ang = g.get_angles(idx);
-        let flat = npc || geti(g, idx, "m_nSolidType") == 2;
-        let (lo, hi) = if brush.is_some() || !flat { rot_aabb(mn, mx, ang) } else { (mn, mx) };
-        sol.lo = [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]];
-        sol.hi = [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]];
-        sol.brush = brush.map(|n| (n, origin, ang));
-        sol.worldcenter = [(sol.lo[0] + sol.hi[0]) / 2.0, (sol.lo[1] + sol.hi[1]) / 2.0, (sol.lo[2] + sol.hi[2]) / 2.0];
-        let vo = getv(g, idx, "m_vecViewOffset");
-        sol.eye = [origin[0] + vo[0], origin[1] + vo[1], origin[2] + vo[2]];
-        if cls.starts_with("prop_physics") && !sol.propdoor {
-            sol.physprop_movable = g.phys_body(idx).zip(g.phys.as_ref()).map(|(b, p)| p.world.is_motion_enabled(b)).unwrap_or(false);
-        }
-        a.sol_index.insert(sol.id, a.sols.len());
-        a.sols.push(sol);
+    }
+    let added = a.sols.len() > known;
+    if !gone.is_empty() {
+        a.sols.retain(|s| gone.binary_search(&s.id).is_err());
+    }
+    if added {
+        a.sols.sort_by_key(|s| s.id);
     }
     for (id, b) in a.bots.iter() {
-        if let Some(&k) = a.sol_index.get(id) {
+        if let Ok(k) = a.sols.binary_search_by_key(id, |s| s.id) {
             let s = &mut a.sols[k];
             s.combat = true;
             s.nextbot = true;
@@ -737,7 +755,7 @@ impl All {
         if id <= 0 {
             return None;
         }
-        self.sol_index.get(&(id as u32)).map(|&k| &self.sols[k])
+        self.sols.binary_search_by_key(&(id as u32), |s| s.id).ok().map(|k| &self.sols[k])
     }
 
     fn entity_traversable(&self, s: &Sol, eventually: bool) -> bool {
@@ -1109,7 +1127,7 @@ fn resolve_collision(a: &All, c: &mut Ctx, b: &mut Bot, from: V, to: V, mut recu
         if tr.startsolid {
             if tr.ent > 0 {
                 if let Some(o) = a.sol(tr.ent) {
-                    if o.physprop_movable {
+                    if o.prop_physics && c.g.phys_body(tr.ent as usize).zip(c.g.phys.as_ref()).is_some_and(|(b, p)| p.world.is_motion_enabled(b)) {
                         b.loco.ignore_prop = tr.ent;
                         b.loco.ignore_timer.start(a.now, 1.0);
                     }
@@ -2596,7 +2614,7 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
     }
     a.bots.insert(idx, b);
     if matches!(op, OP_UPDATE | OP_PATH_UPDATE | OP_JUMP | OP_JUMPGAP) {
-        if let Some(k) = a.sol_index.get(&idx).copied() {
+        if let Ok(k) = a.sols.binary_search_by_key(&idx, |s| s.id) {
             let p = getv(g, idx as usize, "m_vecOrigin");
             let s = &mut a.sols[k];
             let d = [p[0] - s.origin[0], p[1] - s.origin[1], p[2] - s.origin[2]];
@@ -2614,4 +2632,61 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
     let _ = MASK_PLAYERSOLID;
     let _ = angle_normalize;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_solids_follow_every_change() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        // The angles that `Game` keeps outside the entity do not move its version. A cloud of dust is never solid.
+        let outside: Vec<&str> = reg.classes.iter().filter(|c| c.index.contains_key("m_nSolidType") && !c.index.contains_key("m_angRotation") && !c.index.contains_key("m_angRotation[0]")).map(|c| c.name.as_str()).collect();
+        assert!(outside.iter().all(|c| c.contains("Player") || *c == "CFunc_Dust"), "{outside:?}");
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let (prop, soldier) = (g.world.class_index("CPhysicsProp").unwrap(), g.world.class_index("CNPC_CombineS").or(g.world.class_index("CAI_BaseNPC")).unwrap());
+        let place = |g: &mut Game, idx: usize, x: f32| {
+            for (name, value) in [("m_vecOrigin", [x, 0.0, 0.0]), ("m_vecMins", [-10.0; 3]), ("m_vecMaxs", [10.0; 3])] {
+                g.world.set(idx, name, Value::Vector(value));
+            }
+            g.world.set(idx, "m_nSolidType", Value::Int(6));
+        };
+        for idx in 2..30 {
+            g.world.spawn_at(idx, prop, None);
+            place(&mut g, idx, idx as f32 * 25.0);
+        }
+        let mut kept = All::default();
+        let (mut most, mut least) = (0, usize::MAX);
+        for step in 0..400usize {
+            let idx = 2 + step * 11 % 38;
+            let there = g.world.ents[idx].is_some();
+            match step % 8 {
+                0 if there => { g.world.set(idx, "m_vecOrigin", Value::Vector([(step * 37 % 700) as f32, 0.0, 0.0])); }
+                1 if there => { g.world.set(idx, "m_angRotation", Value::Vector([0.0, (step % 360) as f32, 0.0])); }
+                2 if there => { g.world.set(idx, "m_usSolidFlags", Value::Int([0, FSOLID_TRIGGER, FSOLID_NOT_SOLID][step / 8 % 3])); }
+                3 if there => { g.world.set_dontsend(idx, step % 16 == 3); }
+                4 if there => { g.world.set(idx, "m_CollisionGroup", Value::Int([0, CG_DEBRIS][step / 8 % 2])); }
+                5 if there => { crate::mapsim_engine::engine_set(&mut g, idx, "classname", &gmod::engine::EVal::Str(["prop_physics", "prop_door_rotating", "func_brush"][step / 8 % 3].into())); }
+                6 if there => g.world.remove(idx),
+                _ if !there => {
+                    g.world.spawn_at(idx, [prop, soldier][step / 8 % 2], None);
+                    place(&mut g, idx, (step * 53 % 700) as f32);
+                }
+                _ => {}
+            }
+            // Some changes happen in the same tick.
+            if step % 3 == 0 {
+                continue;
+            }
+            g.tick += 1;
+            build_sols(&g, &mut kept);
+            let mut fresh = All::default();
+            build_sols(&g, &mut fresh);
+            assert_eq!(kept.sols, fresh.sols, "step {step}");
+            assert!(kept.sols.iter().all(|s| kept.sol(s.id as i32) == Some(s)));
+            (most, least) = (most.max(kept.sols.len()), least.min(kept.sols.len()));
+        }
+        assert!(most > least + 5, "solids must come and go: {least} to {most}");
+    }
 }
