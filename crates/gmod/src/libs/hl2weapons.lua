@@ -1522,6 +1522,26 @@ CL.weapon_crossbow = {
 end
 local rpg_missile_died
 do
+-- Where a laser ends, and whether that is on something that can be hurt.
+function I.laser_end(owner, src, dir)
+	local tr = util.TraceLine({ start = src, endpos = src + dir * MAX_TRACE, filter = owner, mask = band(MASK_SHOT_, bnot(2)) })
+	local e = tr.Entity
+	return tr.HitPos, IsValid(e) and (e:IsPlayer() or e:IsNPC() or I.num(e, "prop:m_takedamage") ~= 0)
+end
+-- The rocket of a player or of an NPC. `passes`: only the world stops it until it lights up. `laser` returns what
+-- I.laser_end returns, or nothing while the rocket is not guided.
+function I.fire_missile(owner, pos, dir, dmg, passes, laser, weapon)
+	local m = ents.Create("rpg_missile")
+	if not IsValid(m) then return end
+	m:SetModel("models/weapons/w_missile_launch.mdl")
+	m:SetPos(pos)
+	m:SetAngles(dir:Angle())
+	m:SetOwner(owner)
+	m:Spawn()
+	local t = CurTime()
+	__lemni_hl2_proj_add(m, { kind = "missile", dir = Vector(dir), vel = dir * 300 + Vector(0, 0, 128), grav = 1, ply = owner, weapon = weapon, dmg = dmg, laser = laser, passes = passes, ignite = t + 0.3, die = t + 20 })
+	return m
+end
 local function rpg_laser(W)
 	local S, ply = W.s, W.ply
 	if not S.guiding or S.hideGuiding then
@@ -1530,11 +1550,11 @@ local function rpg_laser(W)
 	end
 	local src = ply:GetShootPos()
 	local fwd = eye_vectors(ply)
-	local tr = util.TraceLine({ start = src, endpos = src + fwd * MAX_TRACE, filter = ply, mask = band(MASK_SHOT_, bnot(2)) })
-	S.laserPos = tr.HitPos
-	E.setvec(W.i, "prop:m_vecLaserDot", tr.HitPos.x, tr.HitPos.y, tr.HitPos.z)
+	local pos, hurts = I.laser_end(ply, src, fwd)
+	S.laserPos, S.laserHurts = pos, hurts
+	E.setvec(W.i, "prop:m_vecLaserDot", pos.x, pos.y, pos.z)
 	if IsValid(S.dot) then
-		S.dot:SetPos(tr.HitPos)
+		S.dot:SetPos(pos)
 		E.setint(IDX[S.dot], "prop:m_bIsOn", 1)
 	end
 end
@@ -1603,19 +1623,15 @@ CL.weapon_rpg = {
 		S.np = t + 0.5
 		local f, r, u = eye_vectors(ply)
 		local muzzle = ply:GetShootPos() + f * 12 + r * 6 + u * -3
-		local m = ents.Create("rpg_missile")
-		if IsValid(m) then
-			m:SetModel("models/weapons/w_missile_launch.mdl")
-			m:SetPos(muzzle)
-			m:SetAngles(f:Angle())
-			m:SetOwner(ply)
-			m:Spawn()
-			local eye = ply:EyePos()
-			local tr = util.TraceLine({ start = eye, endpos = eye + f * 128, filter = W.e, mask = MASK_SHOT_ })
-			local grace = tr.Fraction == 1 and 0.3 or 0
+		local eye = ply:EyePos()
+		local tr = util.TraceLine({ start = eye, endpos = eye + f * 128, filter = W.e, mask = MASK_SHOT_ })
+		local gun = W.e
+		local m = I.fire_missile(ply, muzzle, f, W.D.damage > 0 and W.D.damage or 150, tr.Fraction == 1, function()
+			if IsValid(gun) and S.guiding and not S.hideGuiding then return S.laserPos, S.laserHurts end
+		end, gun)
+		if m then
 			S.missile = m
 			nvh(W, "m_hMissile", m)
-			__lemni_hl2_proj_add(m, { kind = "missile", vel = f * 300 + Vector(0, 0, 128), ply = ply, weapon = W.e, dmg = W.D.damage > 0 and W.D.damage or 150, ignite = t + 0.3, grace = t + grace, die = t + 20 })
 		end
 		take(W, 1, W.a1)
 		send(W, "ACT_VM_PRIMARYATTACK")
@@ -2331,13 +2347,16 @@ local function proj_explode(p, pos, dmg, radius)
 	if IsValid(e) then e:Remove() end
 	explode_base(pos, p.ply, IsValid(e) and e or p.ply, dmg, radius)
 end
-local function proj_move(p, dt, filter, mask)
+local function proj_move(p, dt, filter, mask, size)
 	local e = p.e
 	local from = e:GetPos()
 	if p.grav then p.vel = p.vel - Vector(0, 0, 600 * p.grav * dt) end
 	local to = from + p.vel * dt
-	local tr = util.TraceLine({ start = from, endpos = to, filter = filter, mask = mask or MASK_SHOT_ })
-	return tr, to
+	local q = { start = from, endpos = to, filter = filter, mask = mask or MASK_SHOT_ }
+	if not size then return util.TraceLine(q), to end
+	-- A hull, even without a size, stops at the collision box of a body. A line stops at its hitboxes.
+	q.mins, q.maxs = Vector(-size, -size, -size), Vector(size, size, size)
+	return util.TraceHull(q), to
 end
 local STEP = {}
 STEP.bolt = function(p, dt, t)
@@ -2379,32 +2398,37 @@ end
 STEP.missile = function(p, dt, t)
 	local e = p.e
 	if t > p.die then proj_explode(p, e:GetPos(), p.dmg, p.dmg * 2) return false end
-	if not p.lit and t >= p.ignite then
-		p.lit = true
+	if not p.grav then
+		local aim, hurts
+		if p.laser then aim, hurts = p.laser() end
+		if aim then
+			local pos = e:GetPos()
+			-- It chases the end of the laser only on something it can hurt, otherwise the point of the laser 256 units ahead of it.
+			if not hurts and IsValid(p.ply) then
+				local from = p.ply:WorldSpaceCenter()
+				local along = aim - from
+				local length = along:Length()
+				along:Normalize()
+				aim = from + along * (clamp((pos - from):Dot(along), 0, length) + 256)
+			end
+			p.dir = (p.dir * 0.875 + (aim - pos):GetNormalized() * 0.125):GetNormalized()
+			p.vel = p.dir * 1500
+		end
+	elseif t >= p.ignite then
+		p.grav, p.passes = nil, nil
+		p.vel = p.dir * 1500
 		e:SetModel("models/weapons/w_missile.mdl")
 		e:EmitSound("Missile.Ignite")
-		p.vel = p.vel:GetNormalized() * 400
 	end
-	if p.lit then
-		local spd = math.min(p.vel:Length() + 1500 * dt * 2, 1500)
-		local dir = p.vel:GetNormalized()
-		local W = IsValid(p.weapon) and state(p.weapon).hl2
-		if W and W.guiding and not W.hideGuiding and W.laserPos then
-			local want = (W.laserPos - e:GetPos()):GetNormalized()
-			dir = (dir + want * 0.25):GetNormalized()
-		end
-		p.vel = dir * spd
-	else
-		p.vel = p.vel - Vector(0, 0, 600 * 0.4 * dt)
-	end
-	local tr, to = proj_move(p, dt, { e, p.ply })
-	if tr.Hit and not (tr.HitSky) and (t >= p.grace or not (IsValid(tr.Entity) and tr.Entity == p.ply)) then
-		proj_explode(p, tr.HitPos + tr.HitNormal * 4, p.dmg, p.dmg * 2)
+	local tr, to = proj_move(p, dt, { e, p.ply }, p.passes and (MASK_SOLID_BRUSHONLY or 16395) or MASK_SOLID_, p.grav and 4 or 0)
+	if tr.Hit and not tr.HitSky then
+		e:SetPos(tr.HitPos)
+		proj_explode(p, tr.HitPos, p.dmg, p.dmg * 2)
 		return false
 	end
 	if tr.HitSky then e:Remove() return false end
 	e:SetPos(to)
-	e:SetAngles(p.vel:Angle())
+	e:SetAngles(p.dir:Angle())
 	return true
 end
 STEP.frag = function(p, dt, t)

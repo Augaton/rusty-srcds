@@ -17,7 +17,6 @@ local EF_BONEMERGE, EF_NODRAW, EF_BONEMERGE_FASTCULL = 1, 32, 128
 local NPCS = {}
 local ANIM = {}
 local SQUADS = {}
-local PROJ = {}
 
 local function valid(e)
 	local i = IDX[e]
@@ -1480,46 +1479,16 @@ function PROF.apply_spread(dir, spread, bias)
 	return dir + right * (x * spread) + up * (y * spread)
 end
 
-local function explode(pos, attacker, inflictor, dmg, radius)
-	local ed = EffectData()
-	ed:SetOrigin(pos)
-	ed:SetMagnitude(1)
-	ed:SetScale(1)
-	util.Effect("Explosion", ed, true, true)
-	sound.Play("BaseExplosionEffect.Sound", pos, 140, 100, 1)
-	util.BlastDamage(IsValid(inflictor) and inflictor or game.GetWorld(), IsValid(attacker) and attacker or game.GetWorld(), pos, radius, dmg)
-end
-
-local function fire_rocket(st, target)
-	local src = muzzle_pos(st)
-	local tp = target_pos(target)
-	local dir = (tp - src):GetNormalized()
-	local r = ents.Create("rpg_missile")
-	if IsValid(r) then
-		r:SetModel("models/weapons/w_missile_launch.mdl")
-		r:SetPos(src)
-		r:SetAngles(dir:Angle())
-		r:SetOwner(st.e)
-		r:Spawn()
-		r:SetSolid(0)
-		r:SetMoveType(0)
-	end
-	PROJ[#PROJ + 1] = { ent = r, pos = src, dir = dir, speed = 1200, attacker = st.e, dmg = st.wdef.dmg, t0 = CurTime(), filter = st.e }
-end
-
-local function proj_tick(now, dt)
-	for k = #PROJ, 1, -1 do
-		local p = PROJ[k]
-		local np = p.pos + p.dir * p.speed * dt
-		local tr = util.TraceLine({ start = p.pos, endpos = np, filter = { p.filter, p.ent }, mask = MASK_SHOT })
-		if tr.Hit or now - p.t0 > 8 then
-			explode(tr.HitPos, p.attacker, IsValid(p.ent) and p.ent or p.attacker, p.dmg, p.dmg * 2)
-			if IsValid(p.ent) then p.ent:Remove() end
-			table.remove(PROJ, k)
-		else
-			p.pos = np
-			if IsValid(p.ent) then p.ent:SetPos(np) end
-		end
+-- A citizen guides its rocket from 0.78 s after the shot, once its arm is back. Its laser swings around the enemy.
+local function citizen_laser(st)
+	local start = CurTime() + 0.78
+	return function()
+		local t, en = CurTime(), st.enemy
+		local m = st.mem[en]
+		if t < start or st.dead or not IsValid(st.e) or not IsValid(en) or not m or t - m.last > 0.6 then return end
+		local src = muzzle_pos(st)
+		local off = 18 * sin(t)
+		return I.laser_end(st.e, src, (target_pos(en) + V(off, off, off) - src):GetNormalized())
 	end
 end
 
@@ -1572,11 +1541,6 @@ local function shoot_once(st, target, now)
 		end
 		return
 	end
-	if wd.rocket then
-		fire_rocket(st, target)
-		emit(st, wd.sound, 100, CHAN_WEAPON)
-		return
-	end
 	local src = muzzle_pos(st)
 	local m = st.mem[target]
 	local lkp = m and m.pos or target:GetPos()
@@ -1601,6 +1565,11 @@ local function shoot_once(st, target, now)
 	if not perfect then dir = PROF.apply_spread(dir, spread * cm, bias * bm) end
 	dir:Normalize()
 	st.aimdir = dir
+	if wd.rocket then
+		st.missile = I.fire_missile(st.e, src, dir, wd.dmg, true, st.class == "npc_citizen" and citizen_laser(st) or nil)
+		emit(st, wd.sound, 100, CHAN_WEAPON)
+		return
+	end
 	local pellet = (wclass == "weapon_shotgun") and cone or 0
 	local hits = {}
 	st.e:FireBullets({
@@ -1620,7 +1589,8 @@ end
 local function fire_tick(st, now)
 	local t = st.firetarget
 	if not IsValid(t) or not alive(t) or st.dead then st.firing = false return end
-	if now < (st.next_shot or 0) then return end
+	-- A rocket launcher waits for the end of its last rocket.
+	if now < (st.next_shot or 0) or IsValid(st.missile) then return end
 	if st.brain ~= "turret" and not facing(st, t:GetPos(), 25) then return end
 	local wd = st.wdef
 	if not wd then st.firing = false return end
@@ -2967,7 +2937,6 @@ local function npc_frame(now)
 			if st.autoadv then anim_tick(st, dt) else st.autoadv = true end
 		end
 	end
-	if #PROJ > 0 then proj_tick(now, dt) end
 end
 
 do
