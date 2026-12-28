@@ -495,3 +495,46 @@ fn a_line_always_asks_for_the_hitboxes_and_a_hull_keeps_its_mask() {
     let (solid, shot, hitbox) = (0x200_400B, 0x4600_4003, 0x4000_0000);
     assert_eq!(masks, [solid | hitbox, shot, solid, shot]);
 }
+
+/// The numbers are those of the stock server.
+#[test]
+fn a_bullet_has_the_damage_type_of_its_ammo() {
+    let _alone = alone();
+    let e = env("bullets", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    g.set("shooter", ienv.get::<mlua::Function>("__lemni_ent").unwrap().call::<mlua::Value>((5, 1, "thing")).unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local E = I.E
+        E.trace_fill = nil
+        E.slow_fill = function() for k = 16, 32 do E.SLOWT[k] = 0 end return 1, -1 end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        GetConVarNumber = function() return 1 end
+        shooter.IsPlayer = function() return false end
+        function shoot(damage, ammo, damage_type)
+            local got
+            shooter:FireBullets({ Src = Vector(0, 0, 0), Dir = Vector(1, 0, 0), Damage = damage, AmmoType = ammo, DamageType = damage_type, Callback = function(_, _, d) got = { d:GetDamageType(), d:GetAmmoType() } end })
+            return got
+        end
+        "#,
+    );
+    const NEVERGIB: i64 = 4096;
+    const ALWAYSGIB: i64 = 8192;
+    for (bullet, damage_type, ammo) in [
+        ("5, 'Pistol'", 2 | NEVERGIB, 3),
+        ("16, 'Pistol'", 2 | NEVERGIB, 3),
+        ("16.01, 'Pistol'", 2 | ALWAYSGIB, 3),
+        ("-5, 'Pistol'", 2 | NEVERGIB, 3),
+        ("0, 'Pistol'", 2, 3),
+        ("20, 'Buckshot'", 536870914 | ALWAYSGIB, 7),
+        ("0, 'AirboatGun'", 33554432, 20),
+        ("20, '9mmRound'", 4098 | ALWAYSGIB, 23),
+        ("nil, nil", 2 | NEVERGIB, 3),
+        ("0, 'none'", 2, 3),
+        ("5, 'Pistol', 8", 2 | NEVERGIB, 3),
+    ] {
+        assert_eq!(e.run::<Vec<i64>>(&format!("return shoot({bullet})")), [damage_type, ammo], "{bullet}");
+    }
+}

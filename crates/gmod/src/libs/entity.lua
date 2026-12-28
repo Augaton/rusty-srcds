@@ -3530,7 +3530,11 @@ fire_bullets_body = function(self, bullet, suppress)
 	local ign = bullet.IgnoreEntity
 	local filter = (IsValid(ign) and ign ~= self) and { self, ign } or self
 	local ammoid = bullet.AmmoType and game.GetAmmoID(bullet.AmmoType) or -1
-	if damage == 0 and ammoid > 0 then damage = game.GetAmmoPlayerDamage(ammoid) end
+	local gib = 0
+	if damage ~= 0 then gib = damage > 16 and 8192 or 4096 elseif ammoid > 0 then damage = game.GetAmmoPlayerDamage(ammoid) end
+	if ammoid < 1 then ammoid = game.GetAmmoID("Pistol") end
+	-- The type is the one of the ammo. A damage that the script chose adds DMG_ALWAYSGIB or DMG_NEVERGIB.
+	local dmgtype = bit.bor(game.GetAmmoDamageType(ammoid), gib)
 	for shot = 1, n do
 		local d = spread_dir(dir, bullet.Spread, self, shot)
 		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
@@ -3538,7 +3542,7 @@ fire_bullets_body = function(self, bullet, suppress)
 		dmg:SetDamage(damage)
 		dmg:SetAttacker(attacker)
 		dmg:SetInflictor(inflictor)
-		dmg:SetDamageType(bullet.DamageType or DMG_BULLET or 2)
+		dmg:SetDamageType(dmgtype)
 		dmg:SetDamagePosition(tr.HitPos)
 		dmg:SetDamageForce(d * force * 100)
 		dmg:SetAmmoType(ammoid)
@@ -5304,7 +5308,7 @@ local function shoot(ply, w, def)
 		return
 	end
 	w:SetClip1(clip - 1)
-	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, DamageType = def.dmgtype, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
 	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
 	w:MuzzleFlash()
 	ply:SetAnimation(PLAYER_ATTACK1 or 5)
@@ -5668,7 +5672,7 @@ shoot = function(ply, w, def)
 		return
 	end
 	w:SetClip1(clip - 1)
-	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, DamageType = def.dmgtype, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
 	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
 	w:MuzzleFlash()
 	ply:SetAnimation(PLAYER_ATTACK1 or 5)

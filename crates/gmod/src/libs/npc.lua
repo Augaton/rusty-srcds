@@ -1601,8 +1601,8 @@ local function shoot_once(st, target, now)
 	local hits = {}
 	st.e:FireBullets({
 		Attacker = st.e, Inflictor = IsValid(w) and w or st.e, Num = wd.pellets or 1, Src = src, Dir = dir, Spread = V(pellet, pellet, 0),
-		Damage = wd.dmg or 3, Force = (wd.dmg or 3) * 2, DamageType = wd.dmgtype or DMG_BULLET, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
-		Callback = function(att, tr, dmg) hits[#hits + 1] = tr end,
+		Damage = wd.dmg or 3, Force = (wd.dmg or 3) * 2, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
+		Callback = function(att, tr, dmg) dmg:SetDamageType(wd.dmgtype or DMG_BULLET) hits[#hits + 1] = tr end,
 	})
 	weapon_effects(st, src, hits, wd)
 	emit(st, wd.sound, 100, CHAN_WEAPON)

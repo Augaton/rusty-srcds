@@ -12,7 +12,7 @@ local MAX_TRACE = 56755.84
 local MASK_SHOT_HULL_ = 100679691
 local MASK_SHOT_ = 1174421507
 local MASK_SOLID_ = 33570827
-local DMG_BULLET_, DMG_CLUB_, DMG_DISSOLVE_, DMG_NEVERGIB_ = 2, 128, 67108864, 4096
+local DMG_BULLET_, DMG_CLUB_, DMG_DISSOLVE_, DMG_NEVERGIB_, DMG_ALWAYSGIB_ = 2, 128, 67108864, 4096, 8192
 local PLAYER_ATTACK1_, PLAYER_RELOAD_ = 5, 7
 local IN_CMD = false
 
@@ -583,7 +583,10 @@ local function fb_callback(att, tr, dmg)
 	if not C then return end
 	local pd, others, impact, freq, we, tracer, src = C.pd, C.others, C.impact, C.freq, C.we, C.tracer, C.src
 	local ent = tr.Entity
-	if pd > 0 and IsValid(ent) and ent:IsPlayer() then dmg:SetDamage(pd) end
+	if pd > 0 and IsValid(ent) and ent:IsPlayer() then
+		dmg:SetDamage(pd)
+		dmg:SetDamageType(bor(dmg:GetDamageType(), pd > 16 and DMG_ALWAYSGIB_ or DMG_NEVERGIB_))
+	end
 	if #others > 0 then
 		if impact then impact(tr, others) end
 		impact_effect(tr, DMG_BULLET_, others)
