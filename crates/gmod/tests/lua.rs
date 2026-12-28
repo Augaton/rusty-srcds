@@ -221,3 +221,45 @@ fn removed_entities_equal_null() {
     set_serial(2);
     assert_eq!(same(), [true, true, true, false, false, false, true], "removed, and their places taken by others");
 }
+
+/// A host that accepts connections and never answers holds back its own requests only.
+#[test]
+fn a_silent_host_does_not_block_the_others() {
+    use std::io::{Read, Write};
+    let _alone = alone();
+    let e = env("http", cvar::Registry::new());
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let answers = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let globals = e.rt.lua.globals();
+    globals.set("SILENT", format!("http://127.0.0.1:{}/", silent.local_addr().unwrap().port())).unwrap();
+    globals.set("ANSWERS", format!("http://localhost:{}/", answers.local_addr().unwrap().port())).unwrap();
+    std::thread::spawn(move || {
+        for s in answers.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    e.run::<()>(
+        r#"
+        OK, FAILED = 0, 0
+        for i = 1, 6 do HTTP({ url = SILENT, timeout = 2, failed = function() FAILED = FAILED + 1 end }) end
+        for i = 1, 6 do HTTP({ url = ANSWERS, success = function(code, body) if code == 200 and body == "ok" then OK = OK + 1 end end }) end
+        "#,
+    );
+    let start = std::time::Instant::now();
+    let wait = |name: &str, want: i64| {
+        while e.run::<i64>(&format!("return {name}")) < want {
+            assert!(start.elapsed().as_secs() < 30, "{name} stays under {want}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            e.rt.think_at(1.0, 0.0, 1);
+        }
+        start.elapsed().as_secs_f32()
+    };
+    let t = wait("OK", 6);
+    assert!(t < 1.5, "the other host was served after {t} s");
+    // Four at a time, so the last two start once the first four have given up.
+    let t = wait("FAILED", 6);
+    assert!((3.5..15.0).contains(&t), "the silent host was given up after {t} s");
+    assert_eq!(e.rt.http_pending(), 0);
+}

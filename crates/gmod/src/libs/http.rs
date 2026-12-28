@@ -1,17 +1,21 @@
 use crate::{lua_tostring, Runtime};
 use mlua::{Function, Lua, RegistryKey, Table, Value};
-use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::sync::{mpsc, Arc};
+use parking_lot::{Condvar, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 use ureq::RequestExt;
 
 const USER_AGENT: &str = "Valve/Steam HTTP Client 1.0 (4000)";
-const WORKERS: usize = 4;
+/// A request keeps its thread until the answer or the timeout, so the limit is per host: one that does not answer
+/// only delays its own requests.
+const MAX_WORKERS: usize = 32;
+const MAX_PER_HOST: usize = 4;
 const BODY_LIMIT: u64 = 256 * 1024 * 1024;
 
 struct Job {
     id: u64,
+    host: String,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
@@ -32,11 +36,97 @@ struct Callbacks {
 pub static HTTP_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static DEFER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[derive(Default)]
+struct Host {
+    /// Requests of this host in `ready` or in progress.
+    active: usize,
+    waiting: VecDeque<Job>,
+}
+
+#[derive(Default)]
+struct Queue {
+    ready: VecDeque<Job>,
+    hosts: HashMap<String, Host>,
+    workers: usize,
+    idle: usize,
+    closed: bool,
+}
+
+struct Pool {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    done: Mutex<Vec<(u64, Outcome)>>,
+    agent: ureq::Agent,
+}
+
+impl Pool {
+    fn new() -> Self {
+        Self { queue: Default::default(), wake: Condvar::new(), done: Default::default(), agent: make_agent() }
+    }
+
+    fn submit(self: &Arc<Self>, job: Job) {
+        let mut q = self.queue.lock();
+        let host = q.hosts.entry(job.host.clone()).or_default();
+        if host.active >= MAX_PER_HOST {
+            host.waiting.push_back(job);
+            return;
+        }
+        host.active += 1;
+        q.ready.push_back(job);
+        if q.idle < q.ready.len() && q.workers < MAX_WORKERS {
+            let pool = self.clone();
+            let name = format!("lemni-http-{}", q.workers);
+            if std::thread::Builder::new().name(name).spawn(move || pool.work()).is_ok() {
+                q.workers += 1;
+            }
+        }
+        self.wake.notify_one();
+    }
+
+    fn work(&self) {
+        let mut q = self.queue.lock();
+        loop {
+            let Some(job) = q.ready.pop_front() else {
+                if q.closed {
+                    return;
+                }
+                q.idle += 1;
+                self.wake.wait(&mut q);
+                q.idle -= 1;
+                continue;
+            };
+            drop(q);
+            let (id, name) = (job.id, job.host.clone());
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| perform(&self.agent, job))).unwrap_or_else(|_| Outcome::Err("unsuccessful".into()));
+            self.done.lock().push((id, out));
+            HTTP_READY.store(true, std::sync::atomic::Ordering::Release);
+            q = self.queue.lock();
+            let Some(host) = q.hosts.get_mut(&name) else { continue };
+            // Behind the other hosts, so that a long list for one does not hold them back.
+            if let Some(next) = host.waiting.pop_front() {
+                q.ready.push_back(next);
+            } else {
+                host.active -= 1;
+                if host.active == 0 {
+                    q.hosts.remove(&name);
+                }
+            }
+        }
+    }
+}
+
 struct HttpState {
-    tx: Option<mpsc::Sender<Job>>,
-    done: Arc<Mutex<Vec<(u64, Outcome)>>>,
+    pool: Arc<Pool>,
     pending: HashMap<u64, Callbacks>,
     next_id: u64,
+}
+
+impl Drop for HttpState {
+    /// The threads finish the requests already made, then end.
+    fn drop(&mut self) {
+        self.pool.queue.lock().closed = true;
+        self.pool.wake.notify_all();
+    }
 }
 
 impl Runtime {
@@ -105,18 +195,32 @@ fn perform(agent: &ureq::Agent, job: Job) -> Outcome {
         b = b.header(k.as_str(), v.as_str());
     }
     let timeout = (job.timeout > 0.0).then(|| Duration::from_secs_f64(job.timeout.min(3600.0)));
+    macro_rules! run {
+        ($req:expr) => {
+            $req.with_agent(agent)
+                .configure()
+                .timeout_resolve(timeout)
+                .timeout_connect(timeout)
+                .timeout_send_request(timeout)
+                .timeout_send_body(timeout)
+                .timeout_recv_response(timeout)
+                .timeout_recv_body(timeout)
+                .build()
+                .run()
+        };
+    }
     let result = if has_body {
         let req = match b.body(job.body.unwrap_or_default()) {
             Ok(r) => r,
             Err(_) => return Outcome::Err("invalid request".into()),
         };
-        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).timeout_recv_body(timeout).build().run()
+        run!(req)
     } else {
         let req = match b.body(()) {
             Ok(r) => r,
             Err(_) => return Outcome::Err("invalid request".into()),
         };
-        req.with_agent(agent).configure().timeout_connect(timeout).timeout_recv_response(timeout).timeout_recv_body(timeout).build().run()
+        run!(req)
     };
     match result {
         Ok(mut resp) => {
@@ -138,33 +242,9 @@ fn perform(agent: &ureq::Agent, job: Job) -> Outcome {
     }
 }
 
-fn ensure_workers(st: &mut HttpState) -> mpsc::Sender<Job> {
-    if let Some(tx) = &st.tx {
-        return tx.clone();
-    }
-    let (tx, rx) = mpsc::channel::<Job>();
-    let rx = Arc::new(Mutex::new(rx));
-    let agent = make_agent();
-    for i in 0..WORKERS {
-        let rx = rx.clone();
-        let done = st.done.clone();
-        let agent = agent.clone();
-        let _ = std::thread::Builder::new().name(format!("lemni-http-{i}")).spawn(move || loop {
-            let job = { rx.lock().recv() };
-            let Ok(job) = job else { break };
-            let id = job.id;
-            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| perform(&agent, job))).unwrap_or_else(|_| Outcome::Err("unsuccessful".into()));
-            done.lock().push((id, out));
-            HTTP_READY.store(true, std::sync::atomic::Ordering::Release);
-        });
-    }
-    st.tx = Some(tx.clone());
-    tx
-}
-
 pub fn install(rt: &Runtime) -> mlua::Result<()> {
     let lua = &rt.lua;
-    lua.set_app_data(Mutex::new(HttpState { tx: None, done: Arc::new(Mutex::new(Vec::new())), pending: HashMap::new(), next_id: 0 }));
+    lua.set_app_data(Mutex::new(HttpState { pool: Arc::new(Pool::new()), pending: HashMap::new(), next_id: 0 }));
     lua.globals().set(
         "HTTP",
         lua.create_function(|lua, req: Value| {
@@ -223,21 +303,16 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             if body.is_none() && matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
                 body = Some(Vec::new());
             }
-            if ureq::http::Uri::try_from(url.as_str()).is_err() {
-                return fail_now("invalid url");
-            }
+            let Ok(uri) = ureq::http::Uri::try_from(url.as_str()) else { return fail_now("invalid url") };
+            let host = uri.host().unwrap_or_default().to_ascii_lowercase();
             let success_key = success.map(|f| lua.create_registry_value(f)).transpose()?;
             let failed_key = failed.map(|f| lua.create_registry_value(f)).transpose()?;
             let st_ref = lua.app_data_ref::<Mutex<HttpState>>().ok_or_else(|| mlua::Error::runtime("http state missing"))?;
             let mut st = st_ref.lock();
             st.next_id += 1;
             let id = st.next_id;
-            let tx = ensure_workers(&mut st);
             st.pending.insert(id, Callbacks { success: success_key, failed: failed_key });
-            if tx.send(Job { id, method, url, headers, body, timeout }).is_err() {
-                st.pending.remove(&id);
-                return Ok(false);
-            }
+            st.pool.submit(Job { id, host, method, url, headers, body, timeout });
             Ok(true)
         })?,
     )?;
@@ -265,7 +340,7 @@ fn pump_http(rt: &Runtime) {
     let ready: Vec<(Callbacks, Outcome)> = {
         let Some(st_ref) = lua.app_data_ref::<Mutex<HttpState>>() else { return };
         let mut st = st_ref.lock();
-        let done: Vec<(u64, Outcome)> = std::mem::take(&mut *st.done.lock());
+        let done: Vec<(u64, Outcome)> = std::mem::take(&mut *st.pool.done.lock());
         done.into_iter().filter_map(|(id, o)| st.pending.remove(&id).map(|cb| (cb, o))).collect()
     };
     for (cb, outcome) in ready {
