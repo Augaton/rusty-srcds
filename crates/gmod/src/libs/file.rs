@@ -285,7 +285,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 (Some(x), Some(y)) if x.is_dir() || allowed_write_ext(&b) => {
                     data_invalidate(&x);
                     data_invalidate(&y);
-                    if x.exists() && !y.exists() && std::fs::rename(&x, &y).is_ok() {
+                    // As on stock: rename() replaces the target on Linux and refuses it on Windows.
+                    if x.exists() && (cfg!(unix) || !y.exists()) && std::fs::rename(&x, &y).is_ok() {
                         return Ok(true);
                     }
                     let src = if x.exists() { shown_path(&x) } else { a.clone() };

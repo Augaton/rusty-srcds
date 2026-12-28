@@ -103,6 +103,27 @@ fn files_stay_in_the_data_folder() {
 }
 
 #[test]
+fn rename_treats_an_existing_target_as_stock_does() {
+    let _alone = alone();
+    let e = env("rename", cvar::Registry::new());
+    let (renamed, new, old): (bool, Option<String>, Option<String>) = e.run(
+        r#"
+        file.Write("save.json", "old")
+        file.Read("save.json", "DATA")
+        file.Write("save_tmp.json", "new")
+        return file.Rename("save_tmp.json", "save.json"), file.Read("save.json", "DATA"), file.Read("save_tmp.json", "DATA")
+        "#,
+    );
+    if cfg!(unix) {
+        assert_eq!((renamed, new.as_deref(), old.as_deref()), (true, Some("new"), None));
+    } else {
+        assert_eq!((renamed, new.as_deref(), old.as_deref()), (false, Some("old"), Some("new")));
+    }
+    let missing: (bool, Option<String>) = e.run(r#"return file.Rename("missing.json", "save.json"), file.Read("save.json", "DATA")"#);
+    assert_eq!(missing, (false, new), "a missing source leaves the target alone");
+}
+
+#[test]
 fn sql_cannot_leave_its_file() {
     let _alone = alone();
     let e = env("sql", cvar::Registry::new());
