@@ -1753,6 +1753,7 @@ function EntityMeta:SetAngles(a)
 	end
 	return raw_setangles(self, a)
 end
+I.E.setangles = EntityMeta.SetAngles
 
 function EntityMeta:GetMaterialType()
 	local m = emdl(self)

@@ -3503,8 +3503,7 @@ local VISF = {}
 local VISC, VISCT = {}, -1
 local function vis_raw(self, other, a, b)
 	if other:IsFlagSet(FL_NOTARGET or 128) then return false end
-	local s = self:EyePos()
-	local e = other:EyePos()
+	local s, e = E.eye(self), E.eye(other)
 	VISF[1], VISF[2] = nil, nil
 	local n = 0
 	if a and a >= 0 then n = n + 1 VISF[n] = a end
@@ -3535,7 +3534,7 @@ function EntityMeta:Visible(other)
 end
 end
 function EntityMeta:VisibleVec(v)
-	local tr = util.TraceLine({ start = self:EyePos(), endpos = v, filter = self, mask = MASK_BLOCKLOS })
+	local tr = util.TraceLine({ start = E.eye(self), endpos = v, filter = self, mask = MASK_BLOCKLOS })
 	return not tr.Hit
 end
 function EntityMeta:SetRenderFX(fx) local i = IDX[self] if i and i >= 0 then setpropi(i, "m_nRenderFX", tonumber(fx) or 0) end end

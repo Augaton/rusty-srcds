@@ -201,6 +201,9 @@ do
 	fold("Weapon", { "GetModel" }, function(e) return e:IsWeapon() end)
 	fold("Vehicle", { "GetForward", "GetRight", "GetVelocity" }, function(e) return e:IsVehicle() end)
 	fold("NextBot", { "EyePos", "GetGroundEntity", "GetVelocity", "IsOnGround", "SetVelocity" }, function(e) return e:IsNextBot() end)
+	-- What the engine sees from, for Visible and VisibleVec. An addon that redefines EyePos changes what Lua code reads, not
+	-- what the engine sees, as on stock: DrGBase looks for a bone there.
+	E.eye = rawget(EM, "EyePos")
 	local vm, nm = __lemni_metas.Vehicle, __lemni_metas.NextBot
 	if vm then rawset(vm, "GetVehicleEntryAnim", nil) end
 	if nm then rawset(nm, "PlaySequenceAndMove", nil) end

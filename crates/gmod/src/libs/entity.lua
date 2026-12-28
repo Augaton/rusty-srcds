@@ -3792,14 +3792,17 @@ function PhysMeta:GetPos()
 	local b = backend()
 	return b and b.getpos(__lemni_bi(self, e)) or e:GetPos()
 end
-function PhysMeta:SetPos(v, teleport) local e = pent(self) if IsValid(e) then e:SetPos(v) local b = backend() if b then b.setpos(__lemni_bi(self, e), v) end end end
+-- The engine moves the entity itself. An addon that redefines SetPos for its entities is not called, as on stock: DrGBase
+-- rebuilds the physics of its bots there, and it moves their physics object ten times per second.
+E.setpos, E.setangles = EntityMeta.SetPos, EntityMeta.SetAngles
+function PhysMeta:SetPos(v, teleport) local e = pent(self) if IsValid(e) then E.setpos(e, v) local b = backend() if b then b.setpos(__lemni_bi(self, e), v) end end end
 function PhysMeta:GetAngles()
 	local e = pent(self)
 	if not IsValid(e) then return Angle(0, 0, 0) end
 	local b = backend()
 	return b and b.getang(__lemni_bi(self, e)) or e:GetAngles()
 end
-function PhysMeta:SetAngles(a) local e = pent(self) if IsValid(e) then e:SetAngles(a) local b = backend() if b then b.setang(__lemni_bi(self, e), a) end end end
+function PhysMeta:SetAngles(a) local e = pent(self) if IsValid(e) then E.setangles(e, a) local b = backend() if b then b.setang(__lemni_bi(self, e), a) end end end
 function PhysMeta:GetVelocity() local b = backend() local e = pent(self) if b and IsValid(e) then return b.getvel(__lemni_bi(self, e)) end return IsValid(e) and e:GetVelocity() or Vector(0, 0, 0) end
 function PhysMeta:SetVelocity(v) local b = backend() local e = pent(self) if b and IsValid(e) then b.setvel(__lemni_bi(self, e), v) elseif IsValid(e) then e:SetVelocity(v) end end
 function PhysMeta:SetVelocityInstantaneous(v) self:SetVelocity(v) end
@@ -3921,8 +3924,8 @@ local function shadow_to(self, pos, ang, params)
 		E.setvec(i, "phys_shadow_pos", pos.x, pos.y, pos.z)
 		E.setvec(i, "phys_shadow_ang", ang.p, ang.y, ang.r)
 	else
-		if pos then e:SetPos(pos) end
-		if ang then e:SetAngles(ang) end
+		if pos then E.setpos(e, pos) end
+		if ang then E.setangles(e, ang) end
 	end
 end
 function PhysMeta:UpdateShadow(pos, ang, dt) shadow_to(self, pos, ang, { secondstoarrive = dt or 0.1, maxspeed = 100000, maxangular = 100000, dampfactor = 1 }) end

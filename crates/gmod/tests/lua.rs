@@ -483,6 +483,42 @@ fn finalizers_that_call_the_engine_do_not_crash_when_the_state_closes() {
     e.run::<()>("KEPT = {} for k = 1, 50 do KEPT[k] = newproxy(true) getmetatable(KEPT[k]).__gc = function() file.Exists('a.txt', 'DATA') end end");
 }
 
+/// On stock, the engine reads and moves entities without the functions that an addon redefines. DrGBase redefines SetPos to rebuild
+/// the physics of its bots, and EyePos to look for a bone.
+#[test]
+fn the_engine_does_not_call_the_entity_functions_that_an_addon_redefines() {
+    let _alone = alone();
+    let e = env("redefined", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    g.set("__lemni_ent", ienv.get::<mlua::Value>("__lemni_ent").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local E, EM = I.E, FindMetaTable("Entity")
+        moved, redefined, traced = {}, 0, {}
+        E.serial, E.get, E.pos = function() return 1 end, function() end, function(i) return i, 0, 0 end
+        E.setvec = function(i, k, x) if k == "origin" or k == "angles" then moved[#moved + 1] = k .. " " .. x end end
+        E.c_physvalid, E.physvalid = nil, function() return true end
+        E.trace_n = function(x, _, _, ex) traced[#traced + 1] = x .. " " .. ex return 1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, "", 0, 0, 0, 0, 0 end
+        EM.IsFlagSet, EM.GetMoveType = function() return false end, function() return MOVETYPE_VPHYSICS end
+        IsValid = function(e) return e ~= nil and e ~= NULL and I.IDX[e] ~= 0 end
+        a, b = __lemni_ent(10, 1, "thing"), __lemni_ent(20, 1, "thing")
+        for _, k in ipairs({ "SetPos", "SetAngles", "EyePos" }) do
+            local f = EM[k]
+            EM[k] = function(...) redefined = redefined + 1 return f(...) end
+        end
+        "#,
+    );
+    e.run::<()>("local p = a:GetPhysicsObject() p:SetPos(Vector(7, 0, 0)) p:SetAngles(Angle(8, 0, 0))");
+    assert_eq!(e.run::<Vec<String>>("return moved"), ["origin 7", "angles 8"], "the entity still moves");
+    assert!(e.run::<bool>("return a:Visible(b)"));
+    assert_eq!(e.run::<Vec<String>>("return traced"), ["10 20"], "from one eye to the other");
+    assert_eq!(e.run::<i64>("return redefined"), 0);
+    e.run::<()>("a:SetPos(Vector(9, 0, 0))");
+    assert_eq!(e.run::<i64>("return redefined"), 1, "Lua code still calls the redefined one");
+}
+
 /// The numbers are those of the stock server, played with the same entities.
 #[test]
 fn what_flies_falls_slides_bounces_and_rests() {
