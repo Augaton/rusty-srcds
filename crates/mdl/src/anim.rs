@@ -320,24 +320,26 @@ pub fn anim_pose(data: &[u8], anim: usize, frame: i32) -> Option<Vec<Option<([f3
     if block != 0 {
         let zero_index = r.i32(a + 92).unwrap_or(0);
         if frame == 0 && zero_index != 0 {
+            // Each bone has all its saved frames in a row: the first one is the pose, the others are skipped.
+            let saved = r.i16(a + 90).unwrap_or(1).max(1) as usize;
             let mut p = (a as i64 + zero_index as i64) as usize;
             for (i, b) in bones.iter().enumerate() {
                 if b.flags & BONE_HAS_SAVEFRAME_POS != 0 {
                     if let Some(v) = vec48(&r, p) {
                         out[i] = Some((v, out[i].map(|o| o.1).unwrap_or(b.quat)));
                     }
-                    p += 6;
+                    p += 6 * saved;
                 }
                 if b.flags & BONE_HAS_SAVEFRAME_ROT64 != 0 {
                     if let Some(q) = quat64(&r, p) {
                         out[i] = Some((out[i].map(|o| o.0).unwrap_or(b.pos), q));
                     }
-                    p += 8;
+                    p += 8 * saved;
                 } else if b.flags & BONE_HAS_SAVEFRAME_ROT32 != 0 {
                     if let Some(q) = quat32(&r, p) {
                         out[i] = Some((out[i].map(|o| o.0).unwrap_or(b.pos), q));
                     }
-                    p += 4;
+                    p += 4 * saved;
                 }
             }
         }
