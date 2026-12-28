@@ -35,6 +35,11 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register_command("lemni_acoustics_test", 0, "Print the acoustic occlusion (loss in dB and resulting voice volume) between every pair of players in range, and who is indoors.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("lemni_voice_capture", "0", 0, "Developer: append received voice packets to data/lemni_voice_capture.bin (up to 4 MB).");
     r.register("lemni_acoustics_range", "2000", 0, "Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do.");
+    r.register("lemni_voice_distance", "0", 0, "Voices get quieter with the distance and are not sent out of reach. Players choose how far theirs goes with lemni_voice whisper, talk or shout (lemni.ini gameplay voice_distance).");
+    r.register("lemni_voice_whisper", "100", 0, "How far the voice of a player who whispers goes, in units.");
+    r.register("lemni_voice_talk", "500", 0, "How far the voice of a player who talks goes, in units.");
+    r.register("lemni_voice_shout", "750", 0, "How far the voice of a player who shouts goes, in units.");
+    r.register("lemni_voice_shout_seconds", "10", 0, "A shout goes back to talk after this many seconds of silence (0 = never).");
     r.register("net_ratelimit", "0", 0, "Maximum net messages a player may send each second (0 = off). Extra messages are dropped before Lua receivers run.");
     r.register("net_ratelimit_bytes", "0", 0, "Maximum net message bytes a player may send each second (0 = off).");
     r.register("net_ratelimit_overrides", "", 0, "Per message limits per player and second, e.g. \"DarkRP_spawnProp:5, ulx_cmd:10\". Used even when net_ratelimit is 0.");

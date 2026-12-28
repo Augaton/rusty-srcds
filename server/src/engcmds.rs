@@ -533,7 +533,7 @@ impl Server {
                 }
                 crate::conln!("");
                 crate::conln!("  {}  {}", white("Options"), gray("(set in lemni.ini, change live in the console)"));
-                let opts: [(&str, &str); 19] = [
+                let opts: [(&str, &str); 20] = [
                     ("backdoor_guard", "Runtime backdoor guard: 0 off, 1 log, 2 block"),
                     ("net_ratelimit", "Max net messages per player per second (0 off)"),
                     ("net_ratelimit_bytes", "Max net bytes per player per second (0 off)"),
@@ -551,6 +551,7 @@ impl Server {
                     ("lemni_lua_gc_pause", "Lua garbage collector pause in percent"),
                     ("lemni_bot_wander", "Bots walk around on their own"),
                     ("lemni_acoustics", "Walls, doors and buildings muffle voice chat"),
+                    ("lemni_voice_distance", "Voices get quieter with the distance, players whisper, talk or shout"),
                     ("lemni_workshop_auto_download", "Players download mounted workshop content automatically"),
                     ("lemni_perf", "Print a frame time breakdown every 10 s"),
                 ];

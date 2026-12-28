@@ -589,6 +589,9 @@ impl Server {
             timeout: 0.0,
         };
         self.game.lock().players[slot] = Some(PlayerSlot::new(pd));
+        // What addons set for the voice of the player who had this slot before.
+        gmod::native::api::VOICE_STYLES.lock().remove(&slot);
+        crate::napi_host::voice_forget_levels(slot);
         gmod::userinfo_changed(slot + 1);
         self.clients[slot] = Some(client);
         gmod::set_net_listeners(true);

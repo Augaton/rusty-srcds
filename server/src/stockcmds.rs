@@ -83,6 +83,11 @@ impl Server {
             "addon_permissions",
             "lemni_acoustics",
             "lemni_acoustics_range",
+            "lemni_voice_distance",
+            "lemni_voice_whisper",
+            "lemni_voice_talk",
+            "lemni_voice_shout",
+            "lemni_voice_shout_seconds",
         ];
         let saved: Vec<(&str, String)> = INI_CVARS.iter().map(|k| (*k, self.cvars.string(k))).collect();
         f(self);

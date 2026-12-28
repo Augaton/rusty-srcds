@@ -2,6 +2,7 @@ use crate::engine::{EVal, TraceQuery};
 use crate::Ctx;
 use parking_lot::Mutex;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
@@ -120,6 +121,7 @@ pub fn bind(lua: &mlua::Lua) {
 /// Forgets what the modules of a closed Lua state registered: their callbacks still point into that state.
 pub fn clear() {
     TICKS.lock().clear();
+    VOICE_STYLES.lock().clear();
     *VOICE_HOOK.lock() = None;
     VOICE_HOOK_ON.store(false, std::sync::atomic::Ordering::Release);
     let commands = std::mem::take(&mut *COMMANDS.lock());
@@ -591,6 +593,28 @@ pub fn run_command(name: &str, args: &[String]) -> bool {
     let _ = std::panic::catch_unwind(|| unsafe { f(ptrs.len() as c_int, ptrs.as_ptr(), u as *mut c_void) });
     true
 }
+
+/// How a player speaks, as set from Lua.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct VoiceStyle {
+    /// 0 whisper, 1 talk, 2 shout.
+    pub mode: u8,
+    /// How far the voice goes, in units. 0: as far as the mode says.
+    pub range: f32,
+    /// 0 none, 1 radio, 2 megaphone, 3 robot, 4 mask.
+    pub effect: u8,
+    /// In semitones.
+    pub pitch: f32,
+}
+
+impl Default for VoiceStyle {
+    fn default() -> Self {
+        VoiceStyle { mode: 1, range: 0.0, effect: 0, pitch: 0.0 }
+    }
+}
+
+/// By player slot. Players who are not in it speak in the default way.
+pub static VOICE_STYLES: Mutex<BTreeMap<usize, VoiceStyle>> = Mutex::new(BTreeMap::new());
 
 pub fn run_voice_hook(talker: usize, pcm: &mut [f32], rate: i32) {
     if !VOICE_HOOK_ON.load(std::sync::atomic::Ordering::Acquire) {

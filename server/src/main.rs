@@ -2,6 +2,7 @@ mod banner;
 mod bdlex;
 mod netguard;
 mod acoustics;
+mod voicemod;
 mod voicefx;
 mod napi_host;
 mod lineedit;
@@ -199,6 +200,11 @@ fn main() -> Result<()> {
     cvars.set("addon_permissions", &lemni.addon_permissions.to_string());
     cvars.set("lemni_acoustics", if lemni.acoustics { "1" } else { "0" });
     cvars.set("lemni_acoustics_range", &lemni.acoustics_range.to_string());
+    cvars.set("lemni_voice_distance", if lemni.voice_distance { "1" } else { "0" });
+    cvars.set("lemni_voice_whisper", &lemni.voice_whisper.to_string());
+    cvars.set("lemni_voice_talk", &lemni.voice_talk.to_string());
+    cvars.set("lemni_voice_shout", &lemni.voice_shout.to_string());
+    cvars.set("lemni_voice_shout_seconds", &lemni.voice_shout_seconds.to_string());
     if lemni.perf_report {
         cvars.set("lemni_perf", "1");
     }

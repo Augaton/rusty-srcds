@@ -44,6 +44,11 @@ pub struct Settings {
     pub addon_permissions: i32,
     pub acoustics: bool,
     pub acoustics_range: i32,
+    pub voice_distance: bool,
+    pub voice_whisper: i32,
+    pub voice_talk: i32,
+    pub voice_shout: i32,
+    pub voice_shout_seconds: i32,
 }
 
 impl Default for Settings {
@@ -90,6 +95,11 @@ impl Default for Settings {
             addon_permissions: 0,
             acoustics: false,
             acoustics_range: 2000,
+            voice_distance: false,
+            voice_whisper: 100,
+            voice_talk: 500,
+            voice_shout: 750,
+            voice_shout_seconds: 10,
         }
     }
 }
@@ -166,8 +176,19 @@ superadmin_host = false
 ; lower how loud they hear each other, and being inside or outside a building counts too.
 ; Computed in Rust a few times per second; players behind thick walls are not sent at all.
 acoustics = false
-; Maximum distance in units for acoustic voice calculations.
+; Distance in units up to which doors, props and ways around walls count for voices.
+; Beyond it, only the walls in a straight line do.
 acoustics_range = 2000
+; Voices get quieter with the distance and are not sent out of reach. Players choose how far
+; theirs goes with the console command lemni_voice (whisper, talk or shout), for example
+; bind v lemni_voice to go from one to the next.
+voice_distance = false
+; How far each of them goes, in units.
+voice_whisper = 100
+voice_talk = 500
+voice_shout = 750
+; A shout goes back to talk after this many seconds of silence. 0 = never.
+voice_shout_seconds = 10
 
 [performance]
 ; Print a frame time breakdown every 10 seconds (console variable lemni_perf).
@@ -333,6 +354,11 @@ impl Settings {
             ("security", "anti_bhop") => self.anti_bhop = b.unwrap_or(self.anti_bhop),
             ("gameplay", "acoustics") => self.acoustics = b.unwrap_or(self.acoustics),
             ("gameplay", "acoustics_range") => self.acoustics_range = n.map(|v| v.clamp(100, 100000) as i32).unwrap_or(self.acoustics_range),
+            ("gameplay", "voice_distance") => self.voice_distance = b.unwrap_or(self.voice_distance),
+            ("gameplay", "voice_whisper") => self.voice_whisper = n.map(|v| v.clamp(1, 100000) as i32).unwrap_or(self.voice_whisper),
+            ("gameplay", "voice_talk") => self.voice_talk = n.map(|v| v.clamp(1, 100000) as i32).unwrap_or(self.voice_talk),
+            ("gameplay", "voice_shout") => self.voice_shout = n.map(|v| v.clamp(1, 100000) as i32).unwrap_or(self.voice_shout),
+            ("gameplay", "voice_shout_seconds") => self.voice_shout_seconds = n.map(|v| v.clamp(0, 3600) as i32).unwrap_or(self.voice_shout_seconds),
             ("security", "net_ratelimit") => self.net_ratelimit = n.map(|v| v.clamp(0, 100000) as i32).unwrap_or(self.net_ratelimit),
             ("security", "net_ratelimit_bytes") => self.net_ratelimit_bytes = n.map(|v| v.clamp(0, 1 << 30) as i32).unwrap_or(self.net_ratelimit_bytes),
             ("security", "net_ratelimit_overrides") => self.net_ratelimit_overrides = val.trim().to_string(),

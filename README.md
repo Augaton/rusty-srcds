@@ -29,6 +29,7 @@
 - [Superadmins as host](#superadmins-as-host)
 - [Binary modules](#binary-modules)
 - [Acoustic voice chat](#acoustic-voice-chat)
+- [Voice distance and voice changes](#voice-distance-and-voice-changes)
 - [Extending Rusty SRCDS](#extending-rusty-srcds)
 - [Steam authentication](#steam-authentication)
 - [Web requests](#web-requests)
@@ -134,6 +135,9 @@ Options that map to a console variable only change its default value, so `server
 | `superadmin_host` | `false` | Superadmins count as the listen server host. See [Superadmins as host](#superadmins-as-host). |
 | `acoustics` | `false` | Acoustic voice chat: walls, doors and buildings muffle and lower voices (`lemni_acoustics`), see [Acoustic voice chat](#acoustic-voice-chat). |
 | `acoustics_range` | `2000` | Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do (`lemni_acoustics_range`). |
+| `voice_distance` | `false` | Voices get quieter with the distance, and players whisper, talk or shout (`lemni_voice_distance`), see [Voice distance and voice changes](#voice-distance-and-voice-changes). |
+| `voice_whisper` / `voice_talk` / `voice_shout` | `100` / `500` / `750` | How far the voice of a player goes in each mode, in units (`lemni_voice_whisper`, `lemni_voice_talk`, `lemni_voice_shout`). |
+| `voice_shout_seconds` | `10` | A shout goes back to talk after this many seconds of silence, `0` for never (`lemni_voice_shout_seconds`). |
 
 ### [performance]
 
@@ -196,6 +200,11 @@ bot_wander = true
 superadmin_host = false
 acoustics = false
 acoustics_range = 2000
+voice_distance = false
+voice_whisper = 100
+voice_talk = 500
+voice_shout = 750
+voice_shout_seconds = 10
 
 [performance]
 perf_report = false
@@ -380,6 +389,9 @@ Every Rusty SRCDS command and setting below works in the server console, over rc
 | `lemni_superadmin_host` | `0` | Superadmins count as the listen server host (lemni.ini `superadmin_host`). |
 | `lemni_acoustics` | `0` | `1` turns on acoustic voice chat. See [Acoustic voice chat](#acoustic-voice-chat). |
 | `lemni_acoustics_range` | `2000` | Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do. |
+| `lemni_voice_distance` | `0` | `1` makes voices quieter with the distance and lets players whisper, talk or shout. See [Voice distance and voice changes](#voice-distance-and-voice-changes). |
+| `lemni_voice_whisper` / `lemni_voice_talk` / `lemni_voice_shout` | `100` / `500` / `750` | How far the voice of a player goes in each mode, in units. |
+| `lemni_voice_shout_seconds` | `10` | A shout goes back to talk after this many seconds of silence, `0` for never. |
 
 All stock srcds commands and console variables are available as usual.
 
@@ -469,6 +481,39 @@ The result is applied to the voice audio itself on the server: Rusty SRCDS decod
 
 Addons can read the result with `ply:GetAcousticVolume(talker)` and `ply:IsIndoors()`, override it with `lemni.SetVoiceLevel` and process the voice audio from a binary module, see [Extending Rusty SRCDS](#extending-rusty-srcds).
 
+## Voice distance and voice changes
+
+With `voice_distance = true` (in `[gameplay]`, or `lemni_voice_distance 1`), a voice is at its full volume close to the player, then gets quieter down to the end of its range. Players out of reach are not sent the voice at all, which saves bandwidth, and nothing is worked out for them.
+
+Each player chooses how far their voice goes with the console command `lemni_voice whisper`, `lemni_voice talk` or `lemni_voice shout`. Without argument it goes from one to the next, so one key is enough: `bind v lemni_voice`. A shout goes back to talk after 10 seconds of silence (`voice_shout_seconds`), and so does every mode when the player spawns, dies or changes job, and after a map change. The HUD of the client can read the mode with `ply:GetNW2String("lemni_voice", "talk")`.
+
+It adds to `acoustics` when both are on: walls muffle, distance only lowers. With the 3D voice of the gamemode, the game of the listener already lowers the voice with the distance, so the server only fades it over the last quarter of the range.
+
+`PlayerCanHearPlayersVoice` still counts:
+
+- an addon that returns `true`, like a radio, a phone or an intercom, makes the voice clear at any distance and through walls,
+- an addon that returns `false` makes it silent,
+- otherwise the distance decides, then the gamemode. A gamemode with its own voice distance, like DarkRP, must have it turned off for shouts to go farther.
+
+Remove other addons that handle voice distance: their `true` would be taken for a radio.
+
+Addons can change how a voice sounds, on the server and for everybody:
+
+```lua
+-- A mask that hides who is talking.
+function ITEM:OnEquip(ply)
+    lemni.SetVoiceEffect(ply, "mask")
+    lemni.SetVoicePitch(ply, -4)
+end
+
+-- Nobody shouts in the library.
+hook.Add("LemniVoiceMode", "library", function(ply, mode, old)
+    if mode == "shout" and ply:InLibrary() then return false end
+end)
+```
+
+`LemniVoiceMode` runs when a player uses `lemni_voice`, and `return false` refuses. When a voice is changed, the real one is never sent. The work runs on the thread of the acoustic voice chat, with at most 8 versions of a voice encoded at the same time, however many players listen.
+
 ## Extending Rusty SRCDS
 
 Rusty SRCDS can be extended without changing its source code, from Lua with the `lemni` library and from binary modules with the Rusty SRCDS native API. Both only exist on the server, nothing is sent to clients, and neither gives access to passwords or to anything outside the server process.
@@ -487,6 +532,10 @@ Rusty SRCDS can be extended without changing its source code, from Lua with the 
 | `lemni.SetClassHibernation(class, mode)` | Same as `SetHibernation` for every entity of a class, for example `lemni.SetClassHibernation("npc_vj_zombie", 2)`. |
 | `lemni.SetVoiceLevel(listener, talker, level)` | Forces how `listener` hears `talker`: `0` clear, `1` to `5` more and more muffled, `6` not sent at all, `nil` removes the override. Works with or without `acoustics`. |
 | `lemni.GetVoiceLevel(listener, talker)` | Current level (override or acoustic result). |
+| `lemni.SetVoiceMode(ply, mode)` / `lemni.GetVoiceMode(ply)` | `"whisper"`, `"talk"` or `"shout"`: how far the voice of the player goes when `lemni_voice_distance` is on. |
+| `lemni.SetVoiceRange(ply, units)` | Range of the voice of this player, whatever their mode. `nil` goes back to the mode. |
+| `lemni.SetVoiceEffect(ply, effect)` | Changes the voice of the player for everybody: `"radio"`, `"megaphone"`, `"robot"` or `"mask"`, `nil` for none. Works with or without `lemni_voice_distance`. |
+| `lemni.SetVoicePitch(ply, semitones)` | Lowers (down to `-12`) or raises (up to `12`) the voice of the player, `0` for their own. Works with or without `lemni_voice_distance`. |
 | `lemni.AcousticLoss(a, b)` | Acoustic loss in dB between two positions, players or entities. |
 | `lemni.IsIndoors(ply)` | `true` when the player is inside a building (acoustics on). |
 | `lemni.GetSetting(name)` / `lemni.SetSetting(name, value)` / `lemni.Settings()` | Read and change Rusty SRCDS options (`backdoor_guard`, `anti_esp`, `net_ratelimit`, `lemni_acoustics` and the other Rusty SRCDS variables). Stock and password variables are refused. |

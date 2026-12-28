@@ -70,6 +70,12 @@ pub fn voice_override(listener: usize, talker: usize) -> Option<u8> {
     VOICE_OVERRIDE.lock().as_ref().and_then(|m| m.get(&(listener, talker)).copied())
 }
 
+pub fn voice_forget_levels(slot: usize) {
+    if let Some(m) = VOICE_OVERRIDE.lock().as_mut() {
+        m.retain(|&(l, t), _| l != slot && t != slot);
+    }
+}
+
 pub fn has_voice_overrides() -> bool {
     VOICE_OVERRIDE.lock().as_ref().is_some_and(|m| !m.is_empty())
 }

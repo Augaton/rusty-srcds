@@ -231,6 +231,15 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         lua.create_function(|_, (idx, d): (usize, f32)| Ok(d.is_finite() && crate::native::api::HOST.get().is_some_and(|h| (h.stream_policy)(idx, d))))?,
     )?;
     e.set(
+        "lemni_voice_style",
+        lua.create_function(|_, (i, mode, range, effect, pitch): (usize, u8, f32, u8, f32)| {
+            if i >= 1 {
+                crate::native::api::VOICE_STYLES.lock().insert(i - 1, crate::native::api::VoiceStyle { mode, range, effect, pitch });
+            }
+            Ok(())
+        })?,
+    )?;
+    e.set(
         "lemni_voice_set",
         lua.create_function(|_, (l, t, lv): (usize, usize, i32)| Ok(l >= 1 && t >= 1 && crate::native::api::HOST.get().is_some_and(|h| (h.voice_set_level)(l - 1, t - 1, lv.clamp(-1, 6)))))?,
     )?;

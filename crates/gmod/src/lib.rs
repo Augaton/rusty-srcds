@@ -702,6 +702,7 @@ impl Runtime {
         crate::iload(&lua, include_str!("libs/perms.lua"), "=lemni_perms").exec()?;
         crate::iload(&lua, include_str!("libs/acoustics.lua"), "=lemni_acoustics").exec()?;
         crate::iload(&lua, include_str!("libs/lemniapi.lua"), "=lemni_api").exec()?;
+        crate::iload(&lua, include_str!("libs/voice.lua"), "=lemni_voice").exec()?;
         Ok(())
     }
 

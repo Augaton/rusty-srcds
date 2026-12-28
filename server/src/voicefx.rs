@@ -1,17 +1,87 @@
 use opus_pure::{Application, Bandwidth, OpusDecoder, OpusEncoder, MAX_PACKET_BYTES};
+use crate::voicemod::{changes, Changer, VoiceStyle};
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::collections::HashMap;
 
 pub const LEVELS: usize = 6;
 pub const MUTED: u8 = 6;
 const RATE: i32 = 24000;
 const FRAME: usize = 480;
-const DEC_RATE: i32 = 16000;
+pub const DEC_RATE: i32 = 16000;
 const DEC_FRAME: usize = 320;
 /// Frames of 20 ms that one player may send in `WINDOW` ticks. Speech is 50 per second; a few bytes are enough for a
 /// frame, so without a limit one player could keep this thread busy and delay the voice of all.
 const MAX_FRAMES: usize = 200;
 const WINDOW: u64 = 66;
 const PRESETS: [(f32, f32, bool); LEVELS] = [(1.0, 0.0, false), (0.92, 6000.0, false), (0.8, 3800.0, false), (0.66, 2500.0, false), (0.5, 1600.0, true), (0.36, 950.0, true)];
+
+/// A voice gets quieter with the distance by steps of this many dB, down to the last step at the end of its range.
+const STEP_DB: f32 = 3.0;
+const STEPS: u8 = 7;
+/// Up to this part of its range, a voice is at its full volume.
+const CLOSE: f32 = 0.25;
+/// The same for a voice in 3D, that the game of the listener already lowers with the distance.
+const CLOSE_3D: f32 = 0.75;
+/// Versions of one voice encoded at the same time. With more, the closest ones are heard as one.
+const MAX_SOUNDS: usize = 8;
+
+/// How a listener hears a voice: muffled by walls (level) and quieter with the distance (step), as one number. 0 is the
+/// voice as it came.
+pub fn sound(level: u8, step: u8) -> u8 {
+    level + step * LEVELS as u8
+}
+
+fn parts(sound: u8) -> (usize, u8) {
+    (sound as usize % LEVELS, sound / LEVELS as u8)
+}
+
+fn step_volume(step: u8) -> f32 {
+    10f32.powf(-STEP_DB * step as f32 / 20.0)
+}
+
+/// Whether anything is left to hear.
+pub fn audible(level: u8, step: u8) -> bool {
+    level_volume(level) * step_volume(step) > 0.05
+}
+
+/// Whether a voice at this part of its range is heard, given whether it was. The edge is not the same both ways, or it
+/// would come and go.
+pub fn in_reach(before: bool, part: f32) -> bool {
+    part <= if before { 1.05 } else { 1.0 }
+}
+
+/// How much quieter a voice is at this part of its range. The step before stays as long as the new one is so close that
+/// it would keep changing.
+pub fn next_step(old: Option<u8>, part: f32, in_3d: bool) -> u8 {
+    let close = if in_3d { CLOSE_3D } else { CLOSE };
+    let exact = ((part - close) / (1.0 - close) * STEPS as f32).clamp(0.0, STEPS as f32);
+    old.filter(|&o| (exact - o as f32).abs() < 0.7).unwrap_or(exact.round() as u8)
+}
+
+/// Makes the closest sounds one until few enough are left to encode.
+pub fn merge_sounds(sounds: &mut [u8]) {
+    let mut count: Vec<(u8, usize)> = Vec::new();
+    for &s in sounds.iter().filter(|&&s| s != 0) {
+        match count.iter_mut().find(|c| c.0 == s) {
+            Some(c) => c.1 += 1,
+            None => count.push((s, 1)),
+        }
+    }
+    let apart = |a: u8, b: u8| {
+        let ((la, sa), (lb, sb)) = (parts(a), parts(b));
+        la.abs_diff(lb) * 2 + sa.abs_diff(sb) as usize
+    };
+    while count.len() > MAX_SOUNDS {
+        let pairs = (0..count.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
+        let Some((i, j)) = pairs.min_by_key(|&(i, j)| (apart(count[i].0, count[j].0), count[i].1.min(count[j].1))) else { return };
+        // The one that fewer listeners hear goes away.
+        let (gone, kept) = if count[i].1 < count[j].1 { (i, j) } else { (j, i) };
+        let (from, to) = (count[gone].0, count[kept].0);
+        sounds.iter_mut().filter(|s| **s == from).for_each(|s| *s = to);
+        count[kept].1 += count[gone].1;
+        count.remove(gone);
+    }
+}
 
 /// Loss in dB from which a voice is not sent at all.
 pub const MUTED_LOSS: f32 = 48.0;
@@ -54,7 +124,7 @@ pub fn level_volume(level: u8) -> f32 {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Biquad {
+pub struct Biquad {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -65,14 +135,21 @@ struct Biquad {
 }
 
 impl Biquad {
-    fn lowpass(cutoff: f32) -> Self {
+    pub fn lowpass(cutoff: f32) -> Self {
+        Self::new(cutoff, false)
+    }
+    pub fn highpass(cutoff: f32) -> Self {
+        Self::new(cutoff, true)
+    }
+    fn new(cutoff: f32, high: bool) -> Self {
         let w = 2.0 * std::f32::consts::PI * (cutoff / DEC_RATE as f32).min(0.45);
         let (s, c) = w.sin_cos();
         let alpha = s / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
         let a0 = 1.0 + alpha;
-        Biquad { b0: (1.0 - c) / 2.0 / a0, b1: (1.0 - c) / a0, b2: (1.0 - c) / 2.0 / a0, a1: -2.0 * c / a0, a2: (1.0 - alpha) / a0, z1: 0.0, z2: 0.0 }
+        let b1 = if high { -1.0 - c } else { 1.0 - c } / a0;
+        Biquad { b0: b1.abs() / 2.0, b1, b2: b1.abs() / 2.0, a1: -2.0 * c / a0, a2: (1.0 - alpha) / a0, z1: 0.0, z2: 0.0 }
     }
-    fn run(&mut self, x: f32) -> f32 {
+    pub fn run(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -93,8 +170,10 @@ struct Chain {
 }
 
 impl Chain {
-    fn new(level: usize) -> Option<Self> {
+    fn new(sound: u8) -> Option<Self> {
+        let (level, step) = parts(sound);
         let (gain, cutoff, cascade) = PRESETS[level];
+        let gain = gain * step_volume(step);
         let half = level >= 5;
         let (rate, bw, bps) = if half { (8000, Bandwidth::Narrowband, 12000) } else { (16000, Bandwidth::Wideband, 16000) };
         let mut enc = OpusEncoder::new(rate, 1, Application::Voip).ok()?;
@@ -131,7 +210,8 @@ impl Chain {
 
 struct Talker {
     dec: OpusDecoder,
-    chains: Vec<Option<Chain>>,
+    changer: Changer,
+    chains: BTreeMap<u8, Chain>,
     last_tick: u64,
     frames: (u64, usize),
     frame: u64,
@@ -220,11 +300,11 @@ impl VoiceFx {
         self.talkers.remove(&slot);
     }
 
-    pub fn process(&mut self, talker: usize, tick: u64, data: &[u8], levels: &[u8]) -> Option<Vec<(u8, Vec<u8>)>> {
+    pub fn process(&mut self, talker: usize, tick: u64, data: &[u8], style: &VoiceStyle, sounds: &[u8]) -> Option<Vec<(u8, Vec<u8>)>> {
         let parsed = parse(data)?;
         let t = match self.talkers.entry(talker) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, chains: (0..LEVELS).map(|_| None).collect(), last_tick: tick, frames: (tick, 0), frame: 0 }),
+            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, changer: Changer::default(), chains: BTreeMap::new(), last_tick: tick, frames: (tick, 0), frame: 0 }),
         };
         if tick >= t.frames.0 + WINDOW {
             t.frames = (tick, 0);
@@ -235,12 +315,11 @@ impl VoiceFx {
         }
         if tick > t.last_tick + WINDOW {
             let _ = t.dec.reset_state();
-            for c in t.chains.iter_mut() {
-                *c = None;
-            }
+            t.chains.clear();
+            t.changer = Changer::default();
         }
         t.last_tick = tick;
-        let mut outs: Vec<(u8, Vec<u8>)> = levels.iter().map(|&l| (l, Vec::with_capacity(data.len()))).collect();
+        let mut outs: Vec<(u8, Vec<u8>)> = sounds.iter().map(|&s| (s, Vec::with_capacity(data.len()))).collect();
         for (_, p) in outs.iter_mut() {
             p.extend_from_slice(parsed.head);
             p.push(0x06);
@@ -251,7 +330,7 @@ impl VoiceFx {
         for (seq, frame) in &parsed.frames {
             let Some(frame) = frame else {
                 let _ = t.dec.reset_state();
-                t.chains.iter_mut().flatten().for_each(Chain::restart);
+                t.chains.values_mut().for_each(Chain::restart);
                 for (_, p) in outs.iter_mut() {
                     p.extend_from_slice(&0xffffu16.to_le_bytes());
                     p.extend_from_slice(&seq.to_le_bytes());
@@ -263,14 +342,14 @@ impl VoiceFx {
                 return None;
             }
             gmod::native::api::run_voice_hook(talker, &mut pcm, DEC_RATE);
+            t.changer.run(style, &mut pcm);
             t.frame += 1;
-            for (l, p) in outs.iter_mut() {
-                let li = *l as usize;
-                if t.chains[li].is_none() {
-                    t.chains[li] = Chain::new(li);
-                }
-                let c = t.chains[li].as_mut()?;
-                // Nobody heard this level for a while.
+            for (s, p) in outs.iter_mut() {
+                let c = match t.chains.entry(*s) {
+                    Entry::Occupied(o) => o.into_mut(),
+                    Entry::Vacant(v) => v.insert(Chain::new(*s)?),
+                };
+                // Nobody heard this sound for a while.
                 if c.last + 1 != t.frame {
                     c.restart();
                 }
@@ -297,7 +376,7 @@ impl VoiceFx {
 }
 
 pub enum Job {
-    Voice { talker: usize, tick: u64, data: Vec<u8>, levels: Vec<u8>, targets: Vec<(usize, bool, u8)> },
+    Voice { talker: usize, tick: u64, data: Vec<u8>, style: VoiceStyle, sounds: Vec<u8>, targets: Vec<(usize, bool, u8)> },
     Forget(usize),
 }
 
@@ -324,14 +403,18 @@ impl Worker {
                 while let Ok(j) = jrx.recv() {
                     match j {
                         Job::Forget(s) => fx.forget(s),
-                        Job::Voice { talker, tick, data, levels, targets } => {
+                        Job::Voice { talker, tick, data, style, sounds, targets } => {
                             // The decoder reads what a player sent: a panic there must not end the voice of all.
-                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.process(talker, tick, &data, &levels)));
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.process(talker, tick, &data, &style, &sounds)));
                             let outs = r.unwrap_or_else(|_| {
                                 fx.forget(talker);
                                 None
                             });
                             let outs = outs.unwrap_or_default();
+                            // Their real voice is not for the others to hear.
+                            if outs.is_empty() && changes(&style) {
+                                continue;
+                            }
                             if dtx.send(Done { talker, targets, outs, orig: data }).is_err() {
                                 break;
                             }
@@ -392,7 +475,7 @@ mod tests {
             let mut fx = VoiceFx::default();
             let t = std::time::Instant::now();
             for (tick, p) in &pk {
-                fx.process(0, *tick, p, &levels).unwrap();
+                fx.process(0, *tick, p, &VoiceStyle::default(), &levels).unwrap();
             }
             eprintln!("pipeline levels {:?}: {:.3}% of a core per talker", levels, t.elapsed().as_secs_f64() / audio * 100.0);
         }
@@ -422,15 +505,15 @@ mod tests {
         let mut fx = VoiceFx::default();
         // Speech: 5 frames each tenth of a second, for 10 seconds.
         for i in 0..100u64 {
-            assert!(fx.process(0, i * 66 / 10, &packet(&[frame; 5]), &[1]).is_some(), "packet {i}");
+            assert!(fx.process(0, i * 66 / 10, &packet(&[frame; 5]), &VoiceStyle::default(), &[1]).is_some(), "packet {i}");
         }
         // One player sends 100 frames per packet, 10 packets in the same second.
         let sent = packet(&[frame; 100]);
-        let ok = (0..10).filter(|i| fx.process(1, 1000 + i, &sent, &[1]).is_some()).count();
+        let ok = (0..10).filter(|i| fx.process(1, 1000 + i, &sent, &VoiceStyle::default(), &[1]).is_some()).count();
         assert_eq!(ok, 2);
         // The others still speak, and so does this one later.
-        assert!(fx.process(0, 1010, &packet(&[frame; 5]), &[1]).is_some());
-        assert!(fx.process(1, 1100, &packet(&[frame; 5]), &[1]).is_some());
+        assert!(fx.process(0, 1010, &packet(&[frame; 5]), &VoiceStyle::default(), &[1]).is_some());
+        assert!(fx.process(1, 1100, &packet(&[frame; 5]), &VoiceStyle::default(), &[1]).is_some());
     }
 
     #[test]
@@ -523,7 +606,7 @@ mod tests {
         let mut decs: Vec<OpusDecoder> = (0..LEVELS).map(|_| OpusDecoder::new(RATE, 1).unwrap()).collect();
         let mut sum = [(0f32, 0f32); LEVELS];
         for (i, pkt) in voice(40).iter().enumerate() {
-            let mut all = fx.process(0, i as u64 * 4, pkt, &[1, 2, 3, 4, 5]).expect("processed");
+            let mut all = fx.process(0, i as u64 * 4, pkt, &VoiceStyle::default(), &[1, 2, 3, 4, 5]).expect("processed");
             all.push((0, pkt.clone()));
             for (l, p) in all {
                 let (e, h) = energy(&p, &mut decs[l as usize]);
@@ -541,7 +624,7 @@ mod tests {
         let pk = voice(12);
         let run = |level_of: &dyn Fn(usize) -> u8| {
             let mut fx = VoiceFx::default();
-            pk.iter().enumerate().map(|(i, p)| fx.process(0, i as u64 * 4, p, &[level_of(i)]).unwrap().remove(0).1).last().unwrap()
+            pk.iter().enumerate().map(|(i, p)| fx.process(0, i as u64 * 4, p, &VoiceStyle::default(), &[level_of(i)]).unwrap().remove(0).1).last().unwrap()
         };
         let first_time = run(&|i| if i == 11 { 3 } else { 1 });
         let again = run(&|i| if i == 11 || i < 4 { 3 } else { 1 });
@@ -553,10 +636,84 @@ mod tests {
         let plain = &voice(1)[0];
         let frames = &plain[8 + 3 + 3..plain.len() - 4];
         let (rate, quiet): (&[u8], &[u8]) = (&[0x0B, 0xC0, 0x5D], &[0x00, 0x80, 0x07]);
-        let out = VoiceFx::default().process(0, 0, &steam_packet(&[rate, quiet], frames, quiet), &[4]).expect("processed").remove(0).1;
+        let out = VoiceFx::default().process(0, 0, &steam_packet(&[rate, quiet], frames, quiet), &VoiceStyle::default(), &[4]).expect("processed").remove(0).1;
         let p = parse(&out).expect("valid packet");
         assert_eq!((&p.head[8..], p.tail, p.frames.len()), (&[rate, quiet].concat()[..], quiet, 3));
         assert!(parse(&steam_packet(&[&[0x0B]], frames, &[])).is_none() && parse(&steam_packet(&[], frames, &[0x00])).is_none());
+    }
+
+    #[test]
+    fn a_voice_fades_until_the_end_of_its_range() {
+        for (in_3d, close) in [(false, CLOSE), (true, CLOSE_3D)] {
+            assert_eq!([0.0, close, 1.0].map(|p| next_step(None, p, in_3d)), [0, 0, STEPS]);
+            let all: Vec<u8> = (0..=100).map(|i| next_step(None, i as f32 / 100.0, in_3d)).collect();
+            assert!(all.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1), "{all:?}");
+        }
+        assert_eq!((in_reach(false, 1.01), in_reach(true, 1.01), in_reach(true, 1.1)), (false, true, false));
+        // Half a step farther is not enough to change, a whole one is.
+        let one = (1.0 - CLOSE) / STEPS as f32;
+        assert_eq!((next_step(Some(2), CLOSE + 2.6 * one, false), next_step(Some(2), CLOSE + 3.0 * one, false)), (2, 3));
+        assert!(audible(0, STEPS) && audible(5, 0) && !audible(5, STEPS));
+    }
+
+    #[test]
+    fn a_quieter_step_is_really_quieter() {
+        let mut fx = VoiceFx::default();
+        let sounds: Vec<u8> = (0..=STEPS).map(|s| sound(0, s)).collect();
+        let mut decs: Vec<OpusDecoder> = sounds.iter().map(|_| OpusDecoder::new(RATE, 1).unwrap()).collect();
+        let mut sum = vec![0f32; sounds.len()];
+        for (i, pkt) in voice(30).iter().enumerate() {
+            for (k, (_, p)) in fx.process(0, i as u64 * 4, pkt, &VoiceStyle::default(), &sounds).expect("processed").iter().enumerate() {
+                sum[k] += energy(p, &mut decs[k]).0;
+            }
+        }
+        for w in sum.windows(2) {
+            let db = 10.0 * (w[0] / w[1]).log10();
+            assert!((STEP_DB - 1.0..STEP_DB + 1.0).contains(&db), "{db} dB, {sum:?}");
+        }
+    }
+
+    #[test]
+    fn walking_away_does_not_click() {
+        let pk = voice(60);
+        // The largest jumps from one sample to the next, as heard by somebody whose step changes every 6 packets.
+        let jumps = |step_of: &dyn Fn(usize) -> u8| {
+            let (mut fx, mut dec, mut prev) = (VoiceFx::default(), OpusDecoder::new(RATE, 1).unwrap(), 0f32);
+            let mut all: Vec<f32> = Vec::new();
+            for (i, p) in pk.iter().enumerate() {
+                let out = fx.process(0, i as u64 * 4, p, &VoiceStyle::default(), &[sound(0, step_of(i))]).unwrap().remove(0).1;
+                for f in parse(&out).unwrap().frames.into_iter().filter_map(|f| f.1) {
+                    let mut pcm = [0f32; FRAME];
+                    dec.decode(f, FRAME, &mut pcm).unwrap();
+                    for s in pcm {
+                        all.push((s - prev).abs());
+                        prev = s;
+                    }
+                }
+            }
+            let skip = all.len() / 10;
+            all.into_iter().skip(skip).fold(0f32, f32::max)
+        };
+        let (steady, walking) = (jumps(&|_| 1), jumps(&|i| 1 + (i / 6 % 2) as u8));
+        assert!(walking < steady * 1.2, "{walking} against {steady}");
+    }
+
+    #[test]
+    fn few_enough_sounds_are_encoded() {
+        let mut few = vec![0, sound(0, 1), sound(2, 3), sound(0, 1)];
+        merge_sounds(&mut few);
+        assert_eq!(few, [0, sound(0, 1), sound(2, 3), sound(0, 1)]);
+        let before: Vec<u8> = (0..40).map(|i| sound(i % 6, i % 8)).collect();
+        let mut after = before.clone();
+        merge_sounds(&mut after);
+        let mut left: Vec<u8> = after.iter().copied().filter(|&s| s != 0).collect();
+        left.sort_unstable();
+        left.dedup();
+        assert_eq!(left.len(), MAX_SOUNDS);
+        for (b, a) in before.iter().zip(&after) {
+            assert_eq!(*b == 0, *a == 0, "only the voice as it came is free");
+            assert!(parts(*b).0.abs_diff(parts(*a).0) <= 2 && parts(*b).1.abs_diff(parts(*a).1) <= 4, "{b} heard as {a}");
+        }
     }
 
     #[test]

@@ -329,6 +329,7 @@ impl Server {
         let range = self.cvars.float("lemni_acoustics_range").max(100.0);
         let listeners: Vec<usize> = self.clients.iter().flatten().filter(|c| c.signon >= SIGNON_FULL).map(|c| c.slot).collect();
         let mut per: HashMap<usize, Vec<(usize, u8)>> = HashMap::new();
+        let reaches: Vec<Option<f32>> = talkers.iter().map(|&t| self.voice_reach(t)).collect();
         {
             let mut g = self.game.lock();
             if self.tick >= self.ac.occ.0 {
@@ -342,14 +343,18 @@ impl Server {
                     turns.insert(slot, g.ac_turns(eye));
                 }
             };
-            for &t in talkers {
+            for (&t, reach) in talkers.iter().zip(reaches) {
                 let a = g.viewer_eye(t + 1);
                 let far = range + TURN_RANGE;
                 let near = |o: &&Occluder| (0..3).all(|k| o.lo[k] <= a[k] + far && o.hi[k] >= a[k] - far);
                 let occ: Vec<Occluder> = all.iter().filter(near).copied().collect();
                 for &l in listeners.iter().filter(|&&l| l != t) {
                     let b = g.viewer_eye(l + 1);
-                    let loss = if len(sub(a, b)) > range {
+                    let away = len(sub(a, b));
+                    let loss = if reach.is_some_and(|r| away > r * 1.1 + 100.0) {
+                        // Not heard at all. A little farther than that, to know before they come into reach.
+                        f32::MAX
+                    } else if away > range {
                         // Too far for the details, but not a reason to hear through walls, nor to lose a voice.
                         g.ac_wall_loss(a, b, 60.0).min(crate::voicefx::MUTED_LOSS - 1.0)
                     } else {
