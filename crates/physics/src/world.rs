@@ -36,6 +36,8 @@ const SETTLE_MAX_SPEED: f32 = 4.0;
 const SETTLE_MAX_MOVE: f32 = 0.05;
 const SETTLE_MAX_SPIN: f32 = 0.15;
 const SETTLE_MAX_TURN: f32 = 0.004;
+/// The same four limits for the solids of a ragdoll: they tremble faster, between their joints and the ground, without going anywhere.
+const SETTLE_RAGDOLL: (f32, f32, f32, f32) = (20.0, 0.5, 3.0, 0.05);
 const MAX_SPRING_RELATIVE_DAMPING: f32 = 1000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -200,6 +202,8 @@ struct BodyExtra {
     pre_stamp: u32,
     terrain_penetration_until: f32,
     friction_scale: f32,
+    /// Its joints are those of a ragdoll: they hold without the extra steps that jointed vehicles need.
+    ragdoll: bool,
     motion_lin: Vector,
     motion_ang: Vector,
     motion_on: bool,
@@ -381,6 +385,8 @@ pub struct PhysWorld {
     step_id: u32,
     settle: HashMap<RigidBodyHandle, (Vector, Rotation, u8)>,
     settle_steps: u32,
+    /// Bodies put to sleep by `sleep` since the last step.
+    sleep_asked: HashSet<RigidBodyHandle>,
     max_events: usize,
     min_event_speed: f32,
     broken: Vec<BrokenConstraint>,
@@ -449,6 +455,7 @@ impl PhysWorld {
             step_id: 1,
             settle: HashMap::default(),
             settle_steps: 0,
+            sleep_asked: HashSet::default(),
             max_events: 512,
             min_event_speed: 5.0 * INCHES_TO_METERS,
             broken: Vec::new(),
@@ -1593,8 +1600,9 @@ impl PhysWorld {
 
     pub fn sleep(&mut self, id: BodyId) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
-            if b.is_dynamic() {
+            if b.is_dynamic() && !b.is_sleeping() {
                 b.sleep();
+                self.sleep_asked.insert(id.0);
             }
         }
     }
@@ -2119,6 +2127,7 @@ impl PhysWorld {
             return;
         }
         self.note_touched();
+        self.start_asked_sleep();
         self.update_terrain_recovery(dt);
         self.update_player_penetration();
         let idle = self.world.islands.active_bodies().next().is_none()
@@ -2139,6 +2148,7 @@ impl PhysWorld {
             self.world
                 .islands
                 .active_bodies()
+                .filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll))
                 .filter_map(|h| self.world.bodies.get(h))
                 .filter(|b| b.is_dynamic() && b.additional_solver_iterations() >= JOINT_EXTRA_ITERATIONS && !b.is_sleeping())
                 .map(|b| b.linvel().length())
@@ -2246,11 +2256,26 @@ impl PhysWorld {
         self.note_touched();
     }
 
+    /// A body asked to sleep keeps its contacts and its joints until its whole island sleeps, which is this very step if nothing else moves in it.
+    fn start_asked_sleep(&mut self) {
+        if self.sleep_asked.is_empty() {
+            return;
+        }
+        let asked = std::mem::take(&mut self.sleep_asked);
+        let awake: Vec<RigidBodyHandle> = self.world.islands.active_bodies().filter(|h| asked.contains(h)).collect();
+        for h in awake {
+            if let Some(b) = self.world.bodies.get_mut(h).filter(|b| b.is_sleeping()) {
+                let a = b.activation_mut();
+                a.sleeping = false;
+                a.at_rest = true;
+            }
+        }
+    }
+
+    /// Tells rapier which bodies are at rest despite their jitter. It then puts to sleep the islands where every body is:
+    /// a part of an island put to sleep alone would lose its contacts and its joints.
     fn settle_sleep(&mut self) {
-        let max_v = SETTLE_MAX_SPEED * INCHES_TO_METERS;
-        let max_d = SETTLE_MAX_MOVE * INCHES_TO_METERS;
         let mut next: HashMap<RigidBodyHandle, (Vector, Rotation, u8)> = HashMap::default();
-        let mut still: HashSet<RigidBodyHandle> = HashSet::default();
         let active: Vec<RigidBodyHandle> = self.world.islands.active_bodies().collect();
         for h in active {
             let Some(b) = self.world.bodies.get(h) else { continue };
@@ -2259,63 +2284,21 @@ impl PhysWorld {
             }
             let p = b.translation();
             let r = *b.rotation();
-            let calm = b.linvel().length() < max_v && b.angvel().length() < SETTLE_MAX_SPIN;
+            let (max_v, max_d, spin, turn) = if self.extra(h).is_some_and(|e| e.ragdoll) { SETTLE_RAGDOLL } else { (SETTLE_MAX_SPEED, SETTLE_MAX_MOVE, SETTLE_MAX_SPIN, SETTLE_MAX_TURN) };
+            let calm = b.linvel().length() < max_v * INCHES_TO_METERS && b.angvel().length() < spin;
             let n = match self.settle.get(&h) {
-                Some((p0, r0, n0)) if calm && (p - *p0).length() < max_d && r0.angle_between(r) < SETTLE_MAX_TURN => n0.saturating_add(1),
+                Some((p0, r0, n0)) if calm && (p - *p0).length() < max_d * INCHES_TO_METERS && r0.angle_between(r) < turn => n0.saturating_add(1),
                 _ => 0,
             };
-            if n >= SETTLE_WINDOWS {
-                still.insert(h);
-            }
             next.insert(h, (p, r, n));
+            let at_rest = n >= SETTLE_WINDOWS;
+            if b.activation().at_rest != at_rest {
+                if let Some(b) = self.world.bodies.get_mut(h) {
+                    b.activation_mut().at_rest = at_rest;
+                }
+            }
         }
         self.settle = next;
-        if still.is_empty() {
-            return;
-        }
-        let mut done: HashSet<RigidBodyHandle> = HashSet::default();
-        let starts: Vec<RigidBodyHandle> = still.iter().copied().collect();
-        for start in starts {
-            if done.contains(&start) {
-                continue;
-            }
-            let mut group = vec![start];
-            let mut seen: HashSet<RigidBodyHandle> = HashSet::default();
-            seen.insert(start);
-            let mut ok = true;
-            let mut i = 0;
-            while i < group.len() {
-                let h = group[i];
-                i += 1;
-                for (a, b, _, _) in self.world.impulse_joints.attached_joints(h) {
-                    let o = if a == h { b } else { a };
-                    if seen.insert(o) {
-                        let Some(ob) = self.world.bodies.get(o) else { continue };
-                        if !ob.is_dynamic() || ob.is_sleeping() {
-                            continue;
-                        }
-                        if !still.contains(&o) {
-                            ok = false;
-                        }
-                        group.push(o);
-                    }
-                }
-            }
-            for h in &group {
-                done.insert(*h);
-            }
-            if !ok {
-                continue;
-            }
-            for h in group {
-                if let Some(b) = self.world.bodies.get_mut(h) {
-                    if b.is_dynamic() {
-                        b.sleep();
-                    }
-                }
-                self.settle.remove(&h);
-            }
-        }
     }
 
     fn update_tension_springs(&mut self) {

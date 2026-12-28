@@ -1091,3 +1091,32 @@ fn shadows_do_not_report_their_contacts() {
     assert!(seen.contains(&(1, 3)), "the prop and the NPC: {seen:?}");
     assert!(!seen.contains(&(1, 2)), "the player and the NPC: {seen:?}");
 }
+
+#[test]
+fn a_body_put_to_sleep_keeps_its_joints_while_the_others_move() {
+    let mut w = PhysWorld::new();
+    w.add_static(&CollisionShape::cuboid([-2000.0, -2000.0, -10.0], [2000.0, 2000.0, 0.0]), [0.0; 3], [0.0; 3], 0);
+    let s = CollisionShape::cuboid([-8.0, -4.0, -4.0], [8.0, 4.0, 4.0]);
+    let b: Vec<_> = (0..4).map(|i| w.add_body(&s, 10.0, [i as f32 * 20.0, 0.0, 4.5], [0.0; 3], 1).unwrap()).collect();
+    for i in 1..4 {
+        w.add_ragdoll_joint(physics::RagdollJoint { child: b[i], parent: b[i - 1], parent_frame_pos: [20.0, 0.0, 0.0], parent_frame_quat: [0.0, 0.0, 0.0, 1.0], min_deg: [-40.0; 3], max_deg: [40.0; 3], friction: [0.2; 3], user_data: 1 }).unwrap();
+    }
+    settle(&mut w, 5);
+    w.sleep(b[1]);
+    assert!(w.is_asleep(b[1]), "a script that asks right after the call sees it asleep");
+    w.set_velocity(b[0], [-400.0, 0.0, 100.0]);
+    for step in 0..66 {
+        w.step(DT);
+        for i in 1..4 {
+            let (p, c) = (w.get_pos(b[i - 1]).unwrap(), w.get_pos(b[i]).unwrap());
+            let d = (0..3).map(|k| (p[k] - c[k]).powi(2)).sum::<f32>().sqrt();
+            assert!((d - 20.0).abs() < 2.0 && c[2] > 0.0, "step {step}: solid {i} at {c:?}, {d} units from the one that holds it");
+        }
+    }
+    // Nothing moves any more: all of them sleep, and at once when a script asks for it.
+    for h in &b {
+        w.sleep(*h);
+    }
+    w.step(DT);
+    assert!(b.iter().all(|h| w.is_asleep(*h)) && !w.any_active());
+}

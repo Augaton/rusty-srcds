@@ -67,6 +67,9 @@ impl PhysWorld {
                 }
             }
         }
+        for b in [j.parent, j.child] {
+            self.extra_mut(b.0).ragdoll = true;
+        }
         let params = ConstraintParams { force_limit: 0.0, torque_limit: 0.0, nocollide: false, user_data: j.user_data };
         self.insert_joint(ConstraintKind::BallSocket, j.parent, j.child, joint, params)
     }

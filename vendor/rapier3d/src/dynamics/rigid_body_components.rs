@@ -1344,6 +1344,10 @@ pub struct RigidBodyActivation {
     /// Is this body currently sleeping?
     pub sleeping: bool,
 
+    /// The caller judged that this body is at rest: it is ready to sleep whatever its jitter.
+    /// It stays simulated until its whole island is ready. Cleared when it sleeps or is woken up.
+    pub at_rest: bool,
+
     /// Pose at the previous step: the sleep check measures actual per-step displacement,
     /// solver position corrections included (those never show up in the velocities).
     pub(crate) sleep_prev_pose: Pose,
@@ -1384,6 +1388,7 @@ impl RigidBodyActivation {
             time_until_sleep: Self::default_time_until_sleep(),
             time_since_can_sleep: 0.0,
             sleeping: false,
+            at_rest: false,
             sleep_prev_pose: Pose::IDENTITY,
         }
     }
@@ -1396,6 +1401,7 @@ impl RigidBodyActivation {
             time_until_sleep: Self::default_time_until_sleep(),
             time_since_can_sleep: Self::default_time_until_sleep(),
             sleeping: true,
+            at_rest: false,
             sleep_prev_pose: Pose::IDENTITY,
         }
     }
@@ -1422,6 +1428,7 @@ impl RigidBodyActivation {
 
         if strong {
             self.time_since_can_sleep = 0.0;
+            self.at_rest = false;
         }
     }
 
@@ -1429,6 +1436,7 @@ impl RigidBodyActivation {
     #[inline]
     pub fn sleep(&mut self) {
         self.sleeping = true;
+        self.at_rest = false;
         self.time_since_can_sleep = self.time_until_sleep;
     }
 
@@ -1451,7 +1459,7 @@ impl RigidBodyActivation {
         // A manual `RigidBody::sleep()` pins sleep eligibility until something wakes the
         // body: the velocity/drift gates must not cancel it (a teleport right before
         // sleeping trips the drift gate, keeping the body simulated while flagged asleep).
-        if self.sleeping {
+        if self.sleeping || self.at_rest {
             self.time_since_can_sleep = self.time_until_sleep;
             return;
         }
