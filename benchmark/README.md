@@ -1,10 +1,37 @@
-# Lemni SRCDS benchmarks
+# Rusty SRCDS benchmarks
 
-Measured results of Lemni SRCDS 1.2.0 against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). Lemni was tested with the release build (the same `windows.zip` that is published on the CDN).
+Measured results against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). There are two sets:
 
-Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the share of one core used by the server process (100% = one full core).
+- **Linux, Rusty SRCDS 1.3.2**, on 27 December 2026, against both branches of the stock server, with 42 stress tests: [linux.md](linux.md).
+- **Windows, Lemni SRCDS 1.2.0**, the version Rusty SRCDS is based on: all the other pages. They were not measured again since.
 
-## Summary
+The machine, the system and the version differ, so do not compare a number of one set with a number of the other. CPU is the share of one core used by the server process (100% = one full core).
+
+## Summary: Linux, Rusty SRCDS 1.3.2
+
+AMD Ryzen 5 3600X, 32 GB RAM, Debian 13, 4 threads for each server.
+
+| Test | Stock 32-bit | Stock 64-bit | Rusty 1.3.2 |
+|---|---:|---:|---:|
+| 100 players, 2000 frozen props | 105.0% to 105.2% | 108.0% to 108.2% | 48.2% to 50.5% |
+| 100 players, 150 props | 104.7% to 105.0% | 107.0% to 107.5% | 44.7% |
+| 300 props falling | 98.5% to 99.7% | 98.4% to 98.7% | 29.7% to 30.0% |
+| 3000 frozen props, one player | 11.0% to 11.2% | 14.1% to 14.7% | 4.4% to 4.6% |
+| 24 bots | 9.1% to 9.2% | 8.9% to 9.2% | 8.6% to 9.1% |
+| 40 NPCs | 3.2% to 3.4% | 4.4% to 4.9% | 2.5% to 3.2% |
+| Idle with one bot | 1.5% to 1.7% | 2.9% to 3.0% | 1.5% to 1.6% |
+| Ticks per second, 300 props falling | 11.3 to 18.9 | 9.0 to 9.5 | 66.0 |
+| RAM, 100 players, 150 props | 316 MB to 326 MB | 343 MB to 344 MB | 242 MB |
+| RAM, idle with one bot | 189 MB to 191 MB | 211 MB | 164 MB |
+| `util.TraceLine` | 5.54 us | 4.76 us | 1.23 us |
+| `ents.FindByClass` | 5.23 us | 4.24 us | 0.80 us |
+| `timer.Simple` | 0.58 us | 0.35 us | 0.25 us |
+
+Stock is still better at some things, such as explosions among hundreds of props: see [the list](linux.md#where-stock-is-still-better).
+
+## Summary: Windows, Lemni SRCDS 1.2.0
+
+Intel Core i5-12400F, 32 GB RAM, Windows 10. Lemni was tested with its release build.
 
 | Test | Stock | Lemni 1.2.0 |
 |---|---:|---:|
@@ -27,6 +54,10 @@ Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the s
 
 ## Details
 
+- [Linux](linux.md): Rusty SRCDS 1.3.2, everything in one page
+
+Windows, Lemni SRCDS 1.2.0:
+
 - [CPU usage](cpu.md): 100 clients, bots, idle
 - [Physics](physics.md): prop piles
 - [Vehicles](vehicles.md): parked LVS vehicles and traces
@@ -35,6 +66,5 @@ Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the s
 - [Networking](networking.md): 100 clients, bandwidth, joining
 - [Lua API timings](lua.md): 28 common calls, stock against Lemni
 - [Memory and boot](memory_boot.md)
-- [Linux](linux.md): version 1.3.2 against both branches of the stock server, with 42 stress tests
 
 The Lua test scripts are in [scripts](scripts). Numbers move a few percent from run to run on any server; where it matters, every run is listed.
