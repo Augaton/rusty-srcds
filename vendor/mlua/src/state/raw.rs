@@ -66,6 +66,7 @@ impl Drop for RawLua {
 
             let mem_state = MemoryState::get(self.main_state());
 
+            (*self.extra.get()).closing = true;
             ffi::lua_close(self.main_state());
 
             // Deallocate `MemoryState`
@@ -1094,6 +1095,11 @@ impl RawLua {
     pub(crate) fn create_callback(&self, func: Callback) -> Result<Function> {
         unsafe extern "C-unwind" fn call_callback(state: *mut ffi::lua_State) -> c_int {
             let upvalue = get_userdata::<CallbackUpvalue>(state, ffi::lua_upvalueindex(1));
+            // A finalizer that runs while the state closes: most functions take a `Lua` and release it,
+            // which would close the state a second time
+            if (*(*upvalue).extra.get()).closing {
+                return 0;
+            }
             callback_error_ext(state, (*upvalue).extra.get(), |extra, nargs| {
                 // Lua ensures that `LUA_MINSTACK` stack spaces are available (after pushing arguments)
                 // The lock must be already held as the callback is executed

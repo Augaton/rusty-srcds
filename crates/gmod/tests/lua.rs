@@ -472,6 +472,17 @@ fn local_addresses_get_no_web_request() {
     assert!(service.accept().is_err(), "the service was reached");
 }
 
+/// The state closes at each change of map. The finalizer of a `Path` frees it in the engine, and closed the state a second time.
+#[test]
+fn finalizers_that_call_the_engine_do_not_crash_when_the_state_closes() {
+    let _alone = alone();
+    let e = env("finalizers", cvar::Registry::new());
+    e.run::<()>("ran = 0 for _ = 1, 3 do local p = newproxy(true) getmetatable(p).__gc = function() ran = ran + 1 file.Exists('a.txt', 'DATA') end end");
+    e.run::<()>("collectgarbage() collectgarbage()");
+    assert_eq!(e.run::<i64>("return ran"), 3, "they run while the state is open");
+    e.run::<()>("KEPT = {} for k = 1, 50 do KEPT[k] = newproxy(true) getmetatable(KEPT[k]).__gc = function() file.Exists('a.txt', 'DATA') end end");
+}
+
 /// The numbers are those of the stock server, played with the same entities.
 #[test]
 fn what_flies_falls_slides_bounces_and_rests() {
