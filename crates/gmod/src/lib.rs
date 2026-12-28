@@ -1,7 +1,7 @@
 pub mod engine;
 mod ffiapi;
 pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
-mod fswatch;
+pub mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
 pub use libs::cvars::set_lua_archive_saved;
@@ -52,7 +52,7 @@ pub struct Shared {
     pub included: HashMap<String, Option<std::time::SystemTime>>,
     pub refresh_handled: std::collections::HashSet<String>,
     pub ext: ExtState,
-    pub watch: fswatch::Watcher,
+    pub watch: Arc<Mutex<fswatch::Watcher>>,
     pub watch_n: usize,
     pub unwatched: Vec<String>,
     pub disk_of: HashMap<String, std::path::PathBuf>,
@@ -386,7 +386,7 @@ impl Ctx {
         {
             let mut sh = self.shared.lock();
             if !sh.included.contains_key(&full) {
-                let dp = sh.vfs.disk_path(&full, PathId::Game).map(|d| if d.is_relative() { std::env::current_dir().map(|c| c.join(&d)).unwrap_or(d) } else { d });
+                let dp = sh.vfs.disk_path(&full, PathId::Game).map(fswatch::absolute);
                 let mt = dp.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
                 if let Some(d) = dp {
                     sh.by_disk.insert(fswatch::norm(&d), full.clone());
@@ -875,7 +875,7 @@ impl Runtime {
     pub fn autorefresh(&self) -> Vec<String> {
         let vfs = self.shared.lock().vfs.clone();
         let n = self.shared.lock().included.len();
-        if self.shared.lock().watch.take_refail() {
+        if self.shared.lock().watch.lock().take_refail(fswatch::Reader::Server) {
             self.shared.lock().watch_n = usize::MAX;
         }
         if n != self.shared.lock().watch_n {
@@ -884,15 +884,14 @@ impl Runtime {
             let mut roots: HashMap<std::path::PathBuf, Vec<String>> = HashMap::new();
             let mut unwatched = Vec::new();
             for (p, d) in paths {
-                let depth = p.split('/').filter(|c| !c.is_empty()).count();
                 let d = d.or_else(|| vfs.disk_path(&p, PathId::Game));
-                match d.and_then(|d| d.ancestors().nth(depth).map(|r| r.to_path_buf())) {
+                match d.and_then(|d| fswatch::mount_root(&p, &d)) {
                     Some(r) => roots.entry(r).or_default().push(p),
                     None => unwatched.push(p),
                 }
             }
             for (r, files) in roots {
-                if !sh.watch.watch(&r) {
+                if !sh.watch.lock().watch(&r) {
                     unwatched.extend(files);
                 }
             }
@@ -901,7 +900,8 @@ impl Runtime {
         }
         let (dirty, unwatched) = {
             let sh = self.shared.lock();
-            (sh.watch.take_changes(), if sh.unwatched.is_empty() { Vec::new() } else { sh.unwatched.clone() })
+            let dirty = sh.watch.lock().take_changes(fswatch::Reader::Server);
+            (dirty, if sh.unwatched.is_empty() { Vec::new() } else { sh.unwatched.clone() })
         };
         if dirty.is_none() && unwatched.is_empty() {
             return Vec::new();
