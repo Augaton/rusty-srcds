@@ -261,8 +261,13 @@ function Matrix(t)
 	return m
 end
 
-function VM:GetField(r, c) return data(self)[(floor(r) - 1) * 4 + floor(c)] end
-function VM:SetField(r, c, v) data(self)[(floor(r) - 1) * 4 + floor(c)] = tonumber(v) or 0 end
+-- The values are in a C array, which has no bounds of its own: any other index would reach the server's memory.
+local function field(r, c)
+	r, c = floor(r), floor(c)
+	return r >= 1 and r <= 4 and c >= 1 and c <= 4 and (r - 1) * 4 + c or nil
+end
+function VM:GetField(r, c) local d, i = data(self), field(r, c) return i and d[i] or 0 end
+function VM:SetField(r, c, v) local d, i = data(self), field(r, c) if i then d[i] = tonumber(v) or 0 end end
 function VM:Identity() local d = data(self) local i = ident() for k = 1, 16 do d[k] = i[k] end end
 function VM:Zero() local d = data(self) for k = 1, 16 do d[k] = 0 end end
 function VM:IsIdentity()
@@ -470,6 +475,19 @@ do
 		end
 		function EM:OBBMins() return bound(self, "prop:m_vecMins") end
 		function EM:OBBMaxs() return bound(self, "prop:m_vecMaxs") end
+		function EM:GetUp()
+			local _, _, _, c = xform(self)
+			return MV(c[3], c[6], c[9])
+		end
+		function EM:NearestPoint(pos)
+			local px, py, pz, c = xform(self)
+			local x, y, z = pos.x - px, pos.y - py, pos.z - pz
+			local a, b = bound(self, "prop:m_vecMins"), bound(self, "prop:m_vecMaxs")
+			local lx = min(max(c[1] * x + c[4] * y + c[7] * z, a.x), b.x)
+			local ly = min(max(c[2] * x + c[5] * y + c[8] * z, a.y), b.y)
+			local lz = min(max(c[3] * x + c[6] * y + c[9] * z, a.z), b.z)
+			return MV(px + c[1] * lx + c[2] * ly + c[3] * lz, py + c[4] * lx + c[5] * ly + c[6] * lz, pz + c[7] * lx + c[8] * ly + c[9] * lz)
+		end
 		local mvec, sqrtf = E.mvec, math.sqrt
 		local WMASK = bit.bor(CONTENTS_WATER or 32, CONTENTS_SLIME or 16)
 		E.waterlevel = function(e, i)

@@ -383,6 +383,15 @@ static void callhook(lua_State *L, int event, BCLine line)
   }
 }
 
+/* Rusty SRCDS: long C loops call this now and then. The freeze watchdog sets a
+** count hook from its own thread, and only Lua instructions would run it.
+*/
+void lj_dispatch_poll(lua_State *L)
+{
+  if ((G(L)->hookmask & LUA_MASKCOUNT))
+    callhook(L, LUA_HOOKCOUNT, -1);
+}
+
 /* -- Dispatch callbacks -------------------------------------------------- */
 
 /* Calculate number of used stack slots in the current frame. */

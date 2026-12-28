@@ -354,43 +354,17 @@ function AI.find_cover_node(st, near, threat, threat_eye, mind, maxd)
 	if my < 0 then return nil end
 	maxd = (maxd and maxd > 0) and maxd or 784
 	if mind > 0.5 * maxd then mind = 0.5 * maxd end
-	local hull = p.hull
-	local now = CurTime()
-	local open = { { my, 0 } }
-	local visited = { [my] = true }
 	local mind2, maxd2 = mind * mind, maxd * maxd
-	while #open > 0 do
-		local bi, bd = 1, open[1][2]
-		for k = 2, #open do if open[k][2] < bd then bi, bd = k, open[k][2] end end
-		local idx = open[bi][1]
-		table.remove(open, bi)
-		local x, y, z = __lemni_ainet.pos(idx, hull)
-		local np = V(x, y, z)
+	local np
+	local idx = __lemni_ainet.search(p, my, near.x, near.y, near.z, AI.search_rand, function(_, x, y, z)
+		np = V(x, y, z)
 		local d = near:DistToSqr(np)
-		if d >= mind2 and d < maxd2 then
-			if AI.is_cover(st, threat_eye, AI.eye(st, np)) then
-				__lemni_ainet.lock(idx, now + 1)
-				AI.search_rand = idx
-				return np, idx
-			end
-		end
-		local links = __lemni_ainet.usable(p, idx)
-		local n = #links
-		for k = 0, n - 1 do
-			local nid = links[((k + AI.search_rand) % n) + 1]
-			if not visited[nid] then
-				local nd = __lemni_ainet.node(nid)
-				if nd and nd.type ~= 4 and not __lemni_ainet.locked(nid, now) then
-					local ox, oy, oz = __lemni_ainet.pos(nid, hull)
-					local op = V(ox, oy, oz)
-					local dd = near:DistToSqr(op)
-					if dd < threat:DistToSqr(op) * 1.5 then open[#open + 1] = { nid, dd } end
-				end
-				visited[nid] = true
-			end
-		end
-	end
-	return nil
+		return d >= mind2 and d < maxd2 and AI.is_cover(st, threat_eye, AI.eye(st, np))
+	end, threat.x, threat.y, threat.z)
+	if not idx then return nil end
+	__lemni_ainet.lock(idx, CurTime() + 1)
+	AI.search_rand = idx
+	return np, idx
 end
 
 function AI.find_los_node(st, threat, threat_eye, mind, maxd, block, flank, ref, param)
@@ -399,47 +373,22 @@ function AI.find_los_node(st, threat, threat_eye, mind, maxd, block, flank, ref,
 	local pos = st.e:GetPos()
 	local my = __lemni_ainet.nearest(p, pos.x, pos.y, pos.z, true)
 	if my < 0 then return nil end
-	local hull = p.hull
-	local now = CurTime()
-	local open = { { my, 0 } }
-	local visited = { [my] = true }
-	while #open > 0 do
-		local bi, bd = 1, open[1][2]
-		for k = 2, #open do if open[k][2] < bd then bi, bd = k, open[k][2] end end
-		local idx = open[bi][1]
-		table.remove(open, bi)
-		local x, y, z = __lemni_ainet.pos(idx, hull)
-		local np = V(x, y, z)
-		if idx ~= my then
-			local skip = false
-			if flank == 1 and ref and np:Distance(ref) < param then skip = true end
-			if flank == 2 and ref then
-				local a = (ref - threat):GetNormalized()
-				local b = (np - threat):GetNormalized()
-				if math.deg(math.acos(math.Clamp(a:Dot(b), -1, 1))) < param then skip = true end
-			end
-			local nd = __lemni_ainet.node(idx)
-			if not skip and not __lemni_ainet.locked(idx, now) and nd.type ~= 4 then
-				local td = np:Distance(threat)
-				if td < maxd and td > mind and AI.test_shoot(st, np, threat_eye) then
-					__lemni_ainet.lock(idx, now + (block or 0))
-					AI.search_rand = idx
-					return np, idx
-				end
-			end
+	local np
+	local idx = __lemni_ainet.search(p, my, pos.x, pos.y, pos.z, AI.search_rand, function(_, x, y, z)
+		np = V(x, y, z)
+		if flank == 1 and ref and np:Distance(ref) < param then return false end
+		if flank == 2 and ref then
+			local a = (ref - threat):GetNormalized()
+			local b = (np - threat):GetNormalized()
+			if math.deg(math.acos(math.Clamp(a:Dot(b), -1, 1))) < param then return false end
 		end
-		local links = __lemni_ainet.usable(p, idx)
-		local n = #links
-		for k = 0, n - 1 do
-			local nid = links[((k + AI.search_rand) % n) + 1]
-			if not visited[nid] then
-				local ox, oy, oz = __lemni_ainet.pos(nid, hull)
-				open[#open + 1] = { nid, pos:DistToSqr(V(ox, oy, oz)) }
-				visited[nid] = true
-			end
-		end
-	end
-	return nil
+		local td = np:Distance(threat)
+		return td < maxd and td > mind and AI.test_shoot(st, np, threat_eye)
+	end)
+	if not idx then return nil end
+	__lemni_ainet.lock(idx, CurTime() + (block or 0))
+	AI.search_rand = idx
+	return np, idx
 end
 
 function AI.test_lateral_cover(st, from, to, mind)

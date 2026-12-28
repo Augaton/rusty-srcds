@@ -4,6 +4,7 @@ use parking_lot::RwLock;
 use proto::{classify, split, PacketKind};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,14 @@ fn raw_send(socket: &UdpSocket, data: &[u8], to: SocketAddr) {
 pub enum Inbound {
     Connectionless { from: SocketAddr, data: Vec<u8> },
     Netchan { from: SocketAddr, data: Vec<u8> },
+}
+
+impl Inbound {
+    fn data(&self) -> &[u8] {
+        match self {
+            Inbound::Connectionless { data, .. } | Inbound::Netchan { data, .. } => data,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -174,6 +183,14 @@ fn disable_connreset(s: &UdpSocket) {
     }
 }
 
+/// Without its network threads the server hears and answers nobody: a panic in one costs a packet, not the thread.
+pub fn keep_running(f: impl Fn()) {
+    while std::panic::catch_unwind(std::panic::AssertUnwindSafe(&f)).is_err() {
+        tracing::error!("internal error in the network thread, it goes on: please report the lines above");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, Receiver<Inbound>) {
     let socket = Arc::new(socket);
     let (tx, rx) = crossbeam_channel::bounded(65536);
@@ -185,7 +202,7 @@ pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, R
         .name("net-send".into())
         .spawn(move || {
             crate::settings::pin_helper(0);
-            send_loop(s2, orx, split_rate)
+            keep_running(|| send_loop(s2.clone(), orx.clone(), split_rate.clone()))
         })
         .unwrap();
     let h2 = handle.clone();
@@ -194,14 +211,14 @@ pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, R
         .name("net-recv".into())
         .spawn(move || {
             crate::settings::pin_helper(0);
-            recv_loop(socket, tx, query, h2)
+            keep_running(|| recv_loop(socket.clone(), tx.clone(), query.clone(), h2.clone()))
         })
         .unwrap();
     std::thread::Builder::new()
         .name("net-p2p".into())
         .spawn(move || {
             crate::settings::pin_helper(0);
-            p2p_loop(tx2, q2, h3)
+            keep_running(|| p2p_loop(tx2.clone(), q2.clone(), h3.clone()))
         })
         .unwrap();
     (handle, rx)
@@ -308,6 +325,25 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
     }
 }
 
+/// Memory for the packets that wait for the next tick. A map change can take many seconds, and a flood of large
+/// packets during it must not fill the memory of the machine.
+const MAX_WAITING_BYTES: usize = 64 << 20;
+static WAITING_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+fn deliver(tx: &Sender<Inbound>, p: Inbound) {
+    let n = p.data().len();
+    if WAITING_BYTES.fetch_add(n, Relaxed) + n > MAX_WAITING_BYTES || tx.try_send(p).is_err() {
+        WAITING_BYTES.fetch_sub(n, Relaxed);
+    }
+}
+
+/// The next packet that arrived.
+pub fn next_packet(rx: &Receiver<Inbound>) -> Option<Inbound> {
+    let p = rx.try_recv().ok()?;
+    WAITING_BYTES.fetch_sub(p.data().len(), Relaxed);
+    Some(p)
+}
+
 pub static INFO_SERVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &Sender<Inbound>, query: &Arc<RwLock<QueryState>>, out: &NetHandle) {
@@ -345,10 +381,10 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
                     crate::steam::handle_incoming(&data, from);
                     return;
                 }
-                let _ = tx.try_send(Inbound::Connectionless { from, data });
+                deliver(tx, Inbound::Connectionless { from, data });
             }
             Some(PacketKind::Compressed) | Some(PacketKind::Netchan) => {
-                let _ = tx.try_send(Inbound::Netchan { from, data });
+                deliver(tx, Inbound::Netchan { from, data });
             }
             _ => {}
         }
@@ -358,6 +394,21 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packets_that_wait_for_a_tick_have_a_limit_in_memory() {
+        let (tx, rx) = crossbeam_channel::bounded(65536);
+        let from = SocketAddr::from(([127, 0, 0, 1], 1));
+        for _ in 0..100 {
+            deliver(&tx, Inbound::Netchan { from, data: vec![0; 1 << 20] });
+        }
+        assert_eq!(rx.len(), 64);
+        assert!(next_packet(&rx).is_some());
+        deliver(&tx, Inbound::Netchan { from, data: vec![0; 1 << 20] });
+        assert_eq!(rx.len(), 64, "a packet that was read leaves its place");
+        while next_packet(&rx).is_some() {}
+        assert_eq!(WAITING_BYTES.load(Relaxed), 0);
+    }
 
     #[test]
     fn split_packets_are_counted_until_they_are_complete_or_forgotten() {

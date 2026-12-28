@@ -61,7 +61,8 @@ pub struct EngineState {
 
 impl Server {
     pub fn log_printf(&mut self, text: &str) {
-        let t = format!("{}\n", text.trim_end_matches('\n'));
+        // Names, chat and reasons come from the players: a line break would let them write entries of their own.
+        let t = format!("{}\n", crate::session::one_line(text.trim_end_matches('\n')));
         self.log_raw(&t);
     }
 

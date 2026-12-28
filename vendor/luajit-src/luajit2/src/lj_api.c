@@ -1163,6 +1163,8 @@ LUA_API void lua_call(lua_State *L, int nargs, int nresults)
   lj_checkapi(L->status == LUA_OK || L->status == LUA_ERRERR,
 	      "thread called in wrong state %d", L->status);
   lj_checkapi_slot(nargs+1);
+  if (LJ_UNLIKELY(lj_state_cstack_full()))
+    lj_err_msg(L, LJ_ERR_STKOV);
   lj_vm_call(L, api_call_base(L, nargs), nresults+1);
 }
 
@@ -1175,6 +1177,12 @@ LUA_API int lua_pcall(lua_State *L, int nargs, int nresults, int errfunc)
   lj_checkapi(L->status == LUA_OK || L->status == LUA_ERRERR,
 	      "thread called in wrong state %d", L->status);
   lj_checkapi_slot(nargs+1);
+  if (LJ_UNLIKELY(lj_state_cstack_full())) {
+    L->top -= nargs+1;
+    setstrV(L, L->top, lj_err_str(L, LJ_ERR_STKOV));
+    incr_top(L);
+    return LUA_ERRRUN;
+  }
   if (errfunc == 0) {
     ef = 0;
   } else {
@@ -1209,6 +1217,11 @@ LUA_API int lua_cpcall(lua_State *L, lua_CFunction func, void *ud)
   int status;
   lj_checkapi(L->status == LUA_OK || L->status == LUA_ERRERR,
 	      "thread called in wrong state %d", L->status);
+  if (LJ_UNLIKELY(lj_state_cstack_full())) {
+    setstrV(L, L->top, lj_err_str(L, LJ_ERR_STKOV));
+    incr_top(L);
+    return LUA_ERRRUN;
+  }
   status = lj_vm_cpcall(L, func, ud, cpcall);
   if (status) hook_restore(g, oldh);
   return status;

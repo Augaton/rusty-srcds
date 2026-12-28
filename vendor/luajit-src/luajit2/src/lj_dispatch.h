@@ -133,6 +133,7 @@ LJ_FUNC void lj_dispatch_init(GG_State *GG);
 LJ_FUNC void lj_dispatch_init_hotcount(global_State *g);
 #endif
 LJ_FUNC void lj_dispatch_update(global_State *g);
+LJ_FUNC void lj_dispatch_poll(lua_State *L);
 
 /* Instruction dispatch callback for hooks or when recording. */
 LJ_FUNCA void LJ_FASTCALL lj_dispatch_ins(lua_State *L, const BCIns *pc);

@@ -3,9 +3,9 @@ use bitbuf::{BitReader, BitWriter};
 use netchan::{NetChannel, Received};
 use proto::msg::{self, Bits, Msg};
 use proto::{lzss, split};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const SIGNON_CONNECTED: u8 = 2;
 pub const SIGNON_NEW: u8 = 3;
@@ -20,6 +20,16 @@ const MAX_USERINFO_KEYS: usize = 512;
 /// at 240 kB, so an addon that works there never comes near.
 const MAX_RELIABLE_BACKLOG: usize = 1 << 20;
 
+/// Largest message a player may send, decompressed. The stock client gives up well before.
+pub const MAX_INCOMING: usize = 4 << 20;
+
+/// Messages of one player that may wait for the game to handle them. A normal player never has more than a few.
+const MAX_PENDING_EVENTS: usize = 32768;
+
+/// Time the game spends on the messages of one player in each tick. What is left waits for the next tick, in
+/// order, so a player who sends thousands of them slows their own messages instead of the server.
+const EVENT_TIME: Duration = Duration::from_millis(2);
+
 /// The same while the player still loads: string tables, sounds and entity baselines go through the same queue.
 const MAX_SIGNON_BACKLOG: usize = 16 << 20;
 
@@ -32,6 +42,11 @@ pub fn clean_name(s: &str) -> String {
         n.push_str("unnamed");
     }
     n
+}
+
+/// Text a player chose, on one line and without terminal codes, for the console and the logs.
+pub fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
 /// Whether a client in signon state `current` may announce `state`. The client drives the handshake, so without
@@ -80,7 +95,20 @@ pub struct Client {
     pub send_table_crc: Option<u32>,
     pub split_seq: i32,
     pub traffic: [u64; 4],
-    pub pending_events: Vec<ClientEvent>,
+    pending_events: VecDeque<ClientEvent>,
+    /// Tick of the last handled message, and the time spent on those of that tick.
+    event_time: (u64, Duration),
+    /// The same for reading packets, before any message is handled.
+    read_time: (u64, Duration),
+    /// Too many messages wait: the server drops the player on its next tick.
+    pub flooding: bool,
+    /// Start of the current second and console commands received since.
+    pub commands: (u64, u32),
+    /// Files asked for, as transfer and index, that wait for `pump_downloads`.
+    pub downloads: VecDeque<(u32, u32)>,
+    pub download_job: Option<crossbeam_channel::Receiver<DownloadBatch>>,
+    /// Asked to spawn, for this map, before Steam confirmed the account.
+    pub spawn_held: Option<i32>,
     pub user_id: i32,
     pub frames: world::ClientFrames,
     pub tables_tick: u64,
@@ -95,6 +123,13 @@ pub struct Client {
     pub rate: f32,
     pub update_rate: f32,
     pub overflowed: bool,
+}
+
+/// Files read and compressed on their own thread, and the requests it left for the next batch. A file is `None`
+/// when it could not be read.
+pub struct DownloadBatch {
+    pub files: Vec<(u32, String, Option<netchan::PreparedFile>)>,
+    pub rest: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +148,7 @@ pub enum ClientEvent {
 impl Client {
     pub fn new(slot: usize, addr: SocketAddr, name: String, steam_id: u64, challenge: u32) -> Self {
         let mut chan = NetChannel::new(challenge);
+        chan.max_incoming = MAX_INCOMING;
         if crate::net::p2p_id(&addr).is_some() {
             chan.frag_size = netchan::P2P_FRAG_SIZE;
             chan.max_fragments_per_packet = 8;
@@ -152,7 +188,14 @@ impl Client {
             send_table_crc: None,
             split_seq: 1,
             traffic: [0; 4],
-            pending_events: Vec::new(),
+            pending_events: VecDeque::new(),
+            event_time: (0, Duration::ZERO),
+            read_time: (0, Duration::ZERO),
+            flooding: false,
+            commands: (0, 0),
+            downloads: VecDeque::new(),
+            download_job: None,
+            spawn_held: None,
             user_id: 0,
             frames: world::ClientFrames::default(),
             tables_tick: 0,
@@ -206,8 +249,47 @@ impl Client {
         Ok(())
     }
 
+    /// Whether the packets of this player already took their time in this tick, or the player is about to be
+    /// dropped. Further packets are then ignored, like lost ones: what is reliable is sent again.
+    pub fn reading_too_long(&mut self, tick: u64) -> bool {
+        if self.read_time.0 != tick {
+            self.read_time = (tick, Duration::ZERO);
+        }
+        self.flooding || self.read_time.1 >= EVENT_TIME
+    }
+
+    pub fn reading_took(&mut self, d: Duration) {
+        self.read_time.1 += d;
+    }
+
+    /// The next message to handle in this tick, or `None` when there is none or the player used up their time.
+    pub fn next_event(&mut self, tick: u64) -> Option<ClientEvent> {
+        if self.event_time.0 != tick {
+            self.event_time = (tick, Duration::ZERO);
+        }
+        if self.event_time.1 >= EVENT_TIME {
+            return None;
+        }
+        self.pending_events.pop_front()
+    }
+
+    pub fn event_took(&mut self, d: Duration) {
+        self.event_time.1 += d;
+    }
+
+    pub fn has_events(&self) -> bool {
+        !self.pending_events.is_empty()
+    }
+
     fn consume(&mut self, r: &mut BitReader) {
+        // Messages that wait for nothing cost time too: client settings count one by one.
+        let mut read = 0;
         while r.remaining() >= msg::NETMSG_TYPE_BITS as usize {
+            read += 1;
+            if self.pending_events.len() >= MAX_PENDING_EVENTS || read > MAX_PENDING_EVENTS {
+                self.flooding = true;
+                return;
+            }
             let m = match msg::decode(r, msg::Dir::ClientToServer) {
                 Ok(m) => m,
                 Err(e) => {
@@ -219,6 +301,7 @@ impl Client {
                 Msg::ListenEvents(mask) => self.listen_events = mask,
                 Msg::SetConVar(vars) => {
                     self.userinfo_dirty = true;
+                    read += vars.len();
                     for (k, mut v) in vars {
                         if self.userinfo.len() >= MAX_USERINFO_KEYS && !self.userinfo.contains_key(&k) {
                             continue;
@@ -226,7 +309,7 @@ impl Client {
                         if k.eq_ignore_ascii_case("name") {
                             v = clean_name(&v);
                             if !self.name.is_empty() && self.name != *v {
-                                self.pending_events.push(ClientEvent::NameChange(self.name.clone(), v.clone()));
+                                self.pending_events.push_back(ClientEvent::NameChange(self.name.clone(), v.clone()));
                             }
                             self.name = v.clone();
                         }
@@ -244,19 +327,21 @@ impl Client {
                         self.userinfo_gen += 1;
                     }
                 }
-                Msg::SignonState { state, spawn_count } => self.pending_events.push(ClientEvent::Signon(state, spawn_count)),
+                Msg::SignonState { state, spawn_count } => self.pending_events.push_back(ClientEvent::Signon(state, spawn_count)),
                 Msg::Tick { tick, .. } => self.acked_tick = tick,
-                Msg::StringCmd(s) => self.pending_events.push(ClientEvent::StringCmd(s)),
-                Msg::Disconnect(s) => self.pending_events.push(ClientEvent::Disconnect(s)),
+                Msg::StringCmd(s) => self.pending_events.push_back(ClientEvent::StringCmd(s)),
+                Msg::Disconnect(s) => self.pending_events.push_back(ClientEvent::Disconnect(s)),
                 Msg::Move { new_commands, backup_commands, data } => {
-                    self.pending_events.push(ClientEvent::UserCmds { new: new_commands, backup: backup_commands, data })
+                    self.pending_events.push_back(ClientEvent::UserCmds { new: new_commands, backup: backup_commands, data })
                 }
-                Msg::GModClientToServer(b) => self.pending_events.push(ClientEvent::GMod(b)),
-                Msg::ClcVoiceData(b) => self.pending_events.push(ClientEvent::Voice(b)),
-                Msg::File { transfer_id, request: Some((_, idx)) } => self.pending_events.push(ClientEvent::FileRequest(transfer_id, idx)),
+                Msg::GModClientToServer(b) => self.pending_events.push_back(ClientEvent::GMod(b)),
+                Msg::ClcVoiceData(b) => self.pending_events.push_back(ClientEvent::Voice(b)),
+                Msg::File { transfer_id, request: Some((_, idx)) } => self.pending_events.push_back(ClientEvent::FileRequest(transfer_id, idx)),
                 Msg::ClientInfo(ci) => {
-                    self.send_table_crc = Some(ci.send_table_crc);
-                    self.pending_events.push(ClientEvent::ClientInfo(ci.send_table_crc));
+                    // Once per connection: the server logs it.
+                    if self.send_table_crc.replace(ci.send_table_crc).is_none() {
+                        self.pending_events.push_back(ClientEvent::ClientInfo(ci.send_table_crc));
+                    }
                 }
                 _ => {}
             }
@@ -325,6 +410,26 @@ mod tests {
         let held = c.chan.pending_message_bytes();
         c.queue_reliable(&kilobyte);
         assert_eq!(c.chan.pending_message_bytes(), held, "nothing more is stored for a player about to be dropped");
+    }
+
+    #[test]
+    fn a_player_has_a_share_of_each_tick() {
+        let mut c = Client::new(0, "127.0.0.1:27005".parse().unwrap(), "a".into(), 0, 1);
+        let mut w = BitWriter::new();
+        for _ in 0..MAX_PENDING_EVENTS + 10 {
+            msg::encode(&Msg::StringCmd("x".into()), &mut w);
+        }
+        c.consume(&mut BitReader::new(w.as_bytes()));
+        assert!(c.flooding, "what waits is bounded");
+        assert!(c.next_event(1).is_some());
+        c.event_took(EVENT_TIME);
+        assert!(c.next_event(1).is_none(), "the rest waits for the next tick");
+        assert!(c.next_event(2).is_some());
+        let mut n = 2;
+        while c.next_event(3).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, MAX_PENDING_EVENTS, "nothing is lost");
     }
 
     #[test]

@@ -26,6 +26,10 @@ pub use crate::session::Client;
 
 /// Longest text that fits a chat or HUD user message next to its other fields (255 bytes in all).
 const MAX_USER_TEXT: usize = 249;
+/// The server gives up after more panics than this in this time, and drops a player whose messages cause a few.
+const MAX_PANICS: usize = 10;
+const PANIC_WINDOW: Duration = Duration::from_secs(10);
+const PLAYER_PANICS: usize = 3;
 
 fn fit_user_text(s: &str) -> &str {
     &s[..s.floor_char_boundary(MAX_USER_TEXT)]
@@ -44,6 +48,10 @@ pub struct Server {
     challenges: a2s::ChallengeTable,
     /// Start of the current second and connections refused since: see `log_refusal`.
     refusals: std::cell::Cell<(Instant, u32)>,
+    /// Addresses that connected lately, with the start of their window: see `connect_allowed`.
+    connects: HashMap<std::net::IpAddr, (Instant, u32)>,
+    /// Player whose messages are being handled: a panic at that time is held against them. See `run`.
+    serving: Option<i32>,
     pub console_rx: Receiver<String>,
     pub quit: bool,
     empty_ticks: u64,
@@ -208,6 +216,10 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     r.register("sv_alltalk", "0", n, "Players can hear all other players, no team restrictions");
     r.register("sv_voicecodec", "", 0, "Voice codec sent to clients (empty = stock Steam voice, vaudio_opus, vaudio_speex).");
     r.register("sv_voicequality", "3", 0, "Voice quality hint sent with the codec.");
+    r.register("sv_quota_stringcmdspersecond", "256", 0, "How many string commands per second clients are allowed to submit, 0 to disallow all string commands");
+    r.register("sv_quota_stringcmd_kick", "0", 0, "If set to above 0, kick the player if they exceed sv_quota_stringcmdspersecond");
+    r.register("sv_max_connects_sec", "2.0", 0, "Maximum connections per second to respond to from a single IP address.");
+    r.register("sv_max_connects_window", "4", 0, "Window over which to average connections per second averages.");
     r.register("sv_voice_maxrate", "16000", 0, "Max voice bytes per second per talker.");
 }
 
@@ -242,6 +254,8 @@ impl Server {
             tick: 0,
             steam_id,
             challenges: Default::default(),
+            connects: HashMap::new(),
+            serving: None,
             refusals: std::cell::Cell::new((Instant::now(), 0)),
             console_rx,
             quit: false,
@@ -458,6 +472,19 @@ impl Server {
         self.net.send(to, &connless::encode_reject(client_challenge, reason));
     }
 
+    /// `sv_max_connects_sec`, averaged over `sv_max_connects_window` seconds. 0 means no limit.
+    fn connect_allowed(&mut self, ip: std::net::IpAddr) -> bool {
+        let rate = self.cvars.float("sv_max_connects_sec");
+        if rate <= 0.0 {
+            return true;
+        }
+        let window = self.cvars.float("sv_max_connects_window").clamp(1.0, 60.0);
+        self.connects.retain(|_, (since, _)| since.elapsed().as_secs_f32() < window);
+        let (_, n) = self.connects.entry(ip).or_insert((Instant::now(), 0));
+        *n += 1;
+        *n as f32 <= (rate * window).max(1.0)
+    }
+
     fn handle_connect(&mut self, from: SocketAddr, data: &[u8]) {
         let mut c = match connless::parse_connect(data) {
             Ok(c) => c,
@@ -482,6 +509,13 @@ impl Server {
         }
         if c.protocol != PROTOCOL_VERSION {
             self.reject(from, c.client_challenge, &format!("Server uses protocol version {PROTOCOL_VERSION}"));
+            return;
+        }
+        // From here on a connection runs hooks and may take a slot. The challenge proves that the address is real.
+        if !self.connect_allowed(from.ip()) {
+            if self.log_refusal() {
+                info!("ignoring {from}: more connections than sv_max_connects_sec allows");
+            }
             return;
         }
         let pw = self.cvars.string("sv_password");
@@ -606,21 +640,24 @@ impl Server {
 
     pub fn handle_netchan(&mut self, from: SocketAddr, data: &[u8]) {
         let Some(slot) = self.clients.iter().position(|c| c.as_ref().is_some_and(|c| c.addr == from)) else { return };
-        let mut data = data.to_vec();
-        if proto::classify(&data) == Some(proto::PacketKind::Compressed) {
-            match proto::lzss::decompress(&data[4..], 1 << 22) {
-                Ok(d) => data = d,
-                Err(_) => return,
-            }
-        }
-        let (events, convars) = {
+        let convars = {
             let c = self.clients[slot].as_mut().unwrap();
-            if let Err(e) = c.process_packet(&data) {
+            if c.reading_too_long(self.tick) {
+                return;
+            }
+            self.serving = Some(c.user_id);
+            let t = Instant::now();
+            let plain = match proto::classify(data) {
+                Some(proto::PacketKind::Compressed) => proto::lzss::decompress(&data[4..], crate::session::MAX_INCOMING).ok(),
+                _ => None,
+            };
+            let r = c.process_packet(plain.as_deref().unwrap_or(data));
+            c.reading_took(t.elapsed());
+            if let Err(e) = r {
                 tracing::debug!("netchan from {from}: {e}");
                 return;
             }
-            let changed = std::mem::take(&mut c.userinfo_dirty);
-            (std::mem::take(&mut c.pending_events), if changed { Some((c.userinfo.clone(), c.name.clone())) } else { None })
+            std::mem::take(&mut c.userinfo_dirty).then(|| (c.userinfo.clone(), c.name.clone()))
         };
         if let Some((convars, name)) = convars {
             let mut g = self.game.lock();
@@ -630,14 +667,42 @@ impl Server {
             }
             gmod::userinfo_changed(slot + 1);
         }
-        let user = self.clients[slot].as_ref().map(|c| c.user_id);
-        for ev in events {
-            // One of these events may have disconnected the client: the rest must not run on an empty slot.
-            if user.is_none() || self.clients[slot].as_ref().map(|c| c.user_id) != user {
-                break;
-            }
+        self.run_events(slot);
+    }
+
+    /// Handles the waiting messages of a player, as far as their share of this tick goes.
+    fn run_events(&mut self, slot: usize) {
+        let Some(user) = self.clients[slot].as_ref().map(|c| c.user_id) else { return };
+        self.serving = Some(user);
+        // A message may disconnect the player: the rest must not run on an empty slot, or on somebody else.
+        while let Some(ev) = self.clients[slot].as_mut().filter(|c| c.user_id == user).and_then(|c| c.next_event(self.tick)) {
+            let t = Instant::now();
+            // The freeze watchdog blames the Lua that runs when its time is over. Many messages in a row are not
+            // a loop in the hook that handles one of them.
+            crate::luawatch::beat();
             self.handle_client_event(slot, ev);
+            if let Some(c) = self.clients[slot].as_mut() {
+                c.event_took(t.elapsed());
+            }
         }
+    }
+
+    /// `sv_quota_stringcmdspersecond`, as on stock: the commands beyond it are ignored.
+    fn command_allowed(&mut self, slot: usize) -> bool {
+        let limit = self.cvars.int("sv_quota_stringcmdspersecond").max(0) as u32;
+        let (tick, window) = (self.tick, (self.cfg.tickrate as u64).max(1));
+        let Some(c) = self.clients[slot].as_mut() else { return false };
+        if tick >= c.commands.0 + window {
+            c.commands = (tick, 0);
+        }
+        c.commands.1 += 1;
+        if c.commands.1 <= limit {
+            return true;
+        }
+        if self.cvars.int("sv_quota_stringcmd_kick") > 0 {
+            self.kick_slot(slot, "Issued too many commands to server");
+        }
+        false
     }
 
     fn server_info(&self, slot: usize) -> proto::msg::ServerInfo {
@@ -959,21 +1024,96 @@ Server Number: {}
         self.lua_synced = (net_strings.len(), cs_files.len());
     }
 
+    /// A request is a few bytes and a map is tens of megabytes, so a player's files are read one batch at a time.
     fn serve_download(&mut self, slot: usize, tid: u32, idx: u32) {
-        let name = {
-            let g = self.game.lock();
-            g.tables.tables.first().and_then(|t| t.get(idx as usize)).map(|e| e.string.clone())
-        };
-        let data = name.as_deref().filter(|n| self.cvars.bool("sv_allowdownload") && download_allowed(n)).and_then(|n| self.download_data(n));
         let Some(c) = self.clients[slot].as_mut() else { return };
-        match (name, data) {
-            (Some(n), Some(d)) => {
-                info!("sending {} ({} bytes, transfer {tid}) to {}", n, d.len(), c.name);
-                c.chan.queue_file_id(&n, d, tid);
+        if c.downloads.len() < MAX_DOWNLOADS && !c.downloads.iter().any(|&(_, i)| i == idx) {
+            c.downloads.push_back((tid, idx));
+        }
+    }
+
+    /// Lets in the players that waited for Steam. Those it refuses are dropped by `steam::on_validate`; one it does not
+    /// answer for keeps waiting, since nobody is kicked for the slowness of Steam.
+    fn release_spawns(&mut self) {
+        for slot in 0..self.clients.len() {
+            let Some(c) = self.clients[slot].as_mut() else { continue };
+            let Some(spawn_count) = c.spawn_held else { continue };
+            if !crate::steam::unconfirmed(slot) && !c.chan.has_pending_reliable() {
+                c.spawn_held = None;
+                self.serving = Some(c.user_id);
+                self.handle_client_event(slot, ClientEvent::Signon(SIGNON_SPAWN, spawn_count));
             }
-            (n, _) => {
-                info!("refused download {:?} (index {idx}) for {}", n, c.name);
-                c.queue_reliable(&[Msg::File { transfer_id: tid, request: None }]);
+        }
+    }
+
+    fn pump_downloads(&mut self) {
+        use crossbeam_channel::TryRecvError;
+        for slot in 0..self.clients.len() {
+            let Some(c) = self.clients[slot].as_mut() else { continue };
+            match c.download_job.as_ref().map(|rx| rx.try_recv()) {
+                Some(Err(TryRecvError::Empty)) => continue,
+                Some(Err(TryRecvError::Disconnected)) => c.download_job = None,
+                Some(Ok(batch)) => {
+                    c.download_job = None;
+                    for r in batch.rest.into_iter().rev() {
+                        c.downloads.push_front(r);
+                    }
+                    for (tid, name, file) in batch.files {
+                        match file {
+                            Some(f) => {
+                                info!("sending {name} ({} bytes, transfer {tid}) to {}", f.size(), c.name);
+                                c.chan.queue_prepared_file(f);
+                            }
+                            None => {
+                                info!("refused download \"{name}\" (transfer {tid}) for {}", c.name);
+                                c.queue_reliable(&[Msg::File { transfer_id: tid, request: None }]);
+                            }
+                        }
+                    }
+                }
+                None => {}
+            }
+            if c.downloads.is_empty() || c.chan.pending_file_bytes() >= DOWNLOAD_AHEAD {
+                continue;
+            }
+            let (compress_min, frag_size) = (c.chan.compress_min, c.chan.frag_size);
+            let n = c.downloads.len().min(DOWNLOAD_BATCH);
+            let asked: Vec<(u32, u32)> = c.downloads.drain(..n).collect();
+            let allowed = self.cvars.bool("sv_allowdownload");
+            // Name of each file, and its contents when they are not on disk.
+            let wanted: Vec<(u32, u32, String, bool, Option<Vec<u8>>)> = {
+                let g = self.game.lock();
+                asked
+                    .into_iter()
+                    .map(|(tid, idx)| {
+                        let name = g.tables.tables.first().and_then(|t| t.get(idx as usize)).map(|e| e.string.clone()).unwrap_or_default();
+                        let ok = allowed && download_allowed(&name);
+                        let pack = self.lua_packs.iter().find(|(n, _)| ok && n.eq_ignore_ascii_case(&name)).map(|(_, d)| d.clone());
+                        (tid, idx, name, ok, pack)
+                    })
+                    .collect()
+            };
+            let vfs = self.vfs.clone();
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            let job = move || {
+                crate::settings::pin_helper(1);
+                let mut batch = crate::session::DownloadBatch { files: Vec::new(), rest: Vec::new() };
+                let mut size = 0;
+                for (tid, idx, name, ok, pack) in wanted {
+                    if size >= DOWNLOAD_AHEAD {
+                        batch.rest.push((tid, idx));
+                        continue;
+                    }
+                    let data = pack.or_else(|| vfs.read(&name, vfs::PathId::Game).filter(|d| ok && !d.is_empty()));
+                    let file = data.map(|d| netchan::PreparedFile::new(&name, d, tid, compress_min, frag_size));
+                    size += file.as_ref().map_or(0, |f| f.size());
+                    batch.files.push((tid, name, file));
+                }
+                let _ = tx.send(batch);
+            };
+            match std::thread::Builder::new().name("download".into()).spawn(job) {
+                Ok(_) => c.download_job = Some(rx),
+                Err(e) => warn!("could not start the download thread: {e}"),
             }
         }
     }
@@ -986,13 +1126,6 @@ Server Number: {}
         h.update(self.cfg.game_dir.to_string_lossy().as_bytes());
         let d = h.finalize();
         format!("data/lemni/{}", d.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
-    }
-
-    fn download_data(&self, name: &str) -> Option<Vec<u8>> {
-        if let Some((_, d)) = self.lua_packs.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
-            return Some(d.clone());
-        }
-        self.vfs.read(name, vfs::PathId::Game).filter(|d| !d.is_empty())
     }
 
     fn engine_client_files(&self, rt: &gmod::Runtime) -> Vec<String> {
@@ -1862,6 +1995,14 @@ Server Number: {}
                     tracing::debug!("{}: ignoring signon state {state} (map {spawn_count}) in state {}", c.name, c.signon);
                     return;
                 }
+                // Addons read the rights of a player from its Steam ID as soon as it spawns.
+                if state == SIGNON_SPAWN && crate::steam::unconfirmed(slot) {
+                    if let Some(c) = self.clients[slot].as_mut() {
+                        info!("{} waits for Steam to confirm its account", c.name);
+                        c.spawn_held = Some(spawn_count);
+                    }
+                    return;
+                }
                 self.luasend_signon(slot, state);
                 let name = self.clients[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
                 info!("{name} signon state {state}");
@@ -1995,9 +2136,13 @@ Server Number: {}
                 }
                 self.refresh_query();
             }
-            ClientEvent::Disconnect(reason) => self.drop_client(slot, &reason),
+            ClientEvent::Disconnect(reason) => self.drop_client(slot, &crate::session::one_line(&reason)),
             ClientEvent::FileRequest(tid, idx) => self.serve_download(slot, tid, idx),
-            ClientEvent::StringCmd(s) => self.client_command(slot, &s),
+            ClientEvent::StringCmd(s) => {
+                if self.command_allowed(slot) {
+                    self.client_command(slot, &s);
+                }
+            }
             ClientEvent::ClientInfo(crc) => {
                 if crc != 0x546b_7a01 {
                     warn!("client sendtable crc {crc:08x} differs from server tables");
@@ -3102,6 +3247,10 @@ Server Number: {}
     }
 
     fn drop_overflowed(&mut self) {
+        let flooding: Vec<_> = self.clients.iter().flatten().filter(|c| c.flooding).map(|c| c.slot).collect();
+        for slot in flooding {
+            self.kick_slot(slot, "sent too many messages");
+        }
         let overflowed: Vec<_> = self.clients.iter().flatten().filter(|c| c.overflowed).map(|c| (c.slot, c.name.clone(), c.chan.pending_message_bytes())).collect();
         for (slot, name, bytes) in overflowed {
             self.kick_slot(slot, &format!("{name} overflowed reliable buffer ({bytes} bytes)"));
@@ -3272,7 +3421,43 @@ Server Number: {}
         trim_memory();
     }
 
+    /// A panic costs the tick it happens in, not the server. Many in a row mean that something stays broken: the
+    /// process then ends, and the supervisor starts a new one.
     pub fn run(&mut self) {
+        let mut lately: Vec<(Instant, Option<i32>)> = Vec::new();
+        crate::luawatch::forgive_panics(true);
+        while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_loop())).is_err() {
+            let player = self.serving.take();
+            lately.retain(|(t, _)| t.elapsed() < PANIC_WINDOW);
+            lately.push((Instant::now(), player));
+            if lately.len() > MAX_PANICS {
+                tracing::error!("{} internal errors in {} seconds: the server ends here", lately.len(), PANIC_WINDOW.as_secs());
+                crate::luawatch::blame_last_panic();
+                crate::watchdog::exit_now(101);
+            }
+            tracing::error!("internal error in this tick, the server goes on: please report the lines above");
+            crate::console::end_capture();
+            self.clean_after_panic(player.filter(|p| lately.iter().filter(|(_, x)| *x == Some(*p)).count() >= PLAYER_PANICS));
+        }
+        crate::luawatch::forgive_panics(false);
+    }
+
+    fn clean_after_panic(&mut self, guilty: Option<i32>) {
+        for slot in 0..self.clients.len() {
+            if guilty.is_some() && self.clients[slot].as_ref().map(|c| c.user_id) == guilty {
+                self.kick_slot(slot, "Your messages caused an internal error");
+            }
+            // The panic may have cut a disconnection in two.
+            let ghost = self.clients[slot].is_none() && self.game.lock().players.get(slot).is_some_and(|p| p.as_ref().is_some_and(|p| !p.data.bot));
+            if ghost {
+                self.remove_player_entity(slot);
+                self.game.lock().players[slot] = None;
+                self.update_userinfo(slot);
+            }
+        }
+    }
+
+    fn run_loop(&mut self) {
         crate::set_ftz_daz();
         #[cfg(windows)]
         unsafe {
@@ -3313,17 +3498,27 @@ Server Number: {}
             if !self.eng.killed {
                 let pending = self.inbound.len();
                 for _ in 0..pending {
-                    match self.inbound.try_recv() {
-                        Ok(Inbound::Connectionless { from, data }) => self.handle_connectionless(from, &data),
-                        Ok(Inbound::Netchan { from, data }) => {
+                    match crate::net::next_packet(&self.inbound) {
+                        Some(Inbound::Connectionless { from, data }) => self.handle_connectionless(from, &data),
+                        Some(Inbound::Netchan { from, data }) => {
                             let ti = Instant::now();
                             self.handle_netchan(from, &data);
                             self.fphase[3] += ti.elapsed().as_secs_f64() * 1000.0;
                         }
-                        Err(_) => break,
+                        None => break,
                     }
                 }
+                for slot in 0..self.clients.len() {
+                    if self.clients[slot].as_ref().is_some_and(|c| c.has_events()) {
+                        self.run_events(slot);
+                    }
+                }
+                self.release_spawns();
+                self.pump_downloads();
             }
+            self.serving = None;
+            // Reading what the players sent is not the work of the Lua that runs next.
+            crate::luawatch::beat();
             if self.eng.killed {
                 next += tick_interval;
                 if next < Instant::now() {
@@ -3654,6 +3849,12 @@ pub fn trim_memory() {
 
 #[cfg(feature = "sysalloc")]
 pub fn trim_memory() {}
+
+/// Files a player may wait for: the whole download list.
+const MAX_DOWNLOADS: usize = 8192;
+/// Requests read by one download thread, and bytes ready to send after which it stops.
+const DOWNLOAD_BATCH: usize = 64;
+const DOWNLOAD_AHEAD: usize = 1 << 20;
 
 fn download_allowed(name: &str) -> bool {
     let n = name.replace('\\', "/").to_ascii_lowercase();

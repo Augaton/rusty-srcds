@@ -112,3 +112,46 @@ fn rejects_wrong_challenge_and_stale() {
     assert!(c.process(&p).is_ok());
     assert!(matches!(c.process(&p), Err(NetError::Stale(..))));
 }
+
+/// A packet that opens a transfer of `total` bytes and carries none of it.
+fn header_only(from: &mut NetChannel, total: u32) -> Vec<u8> {
+    let mut pkt = from.transmit(None)[..17].to_vec();
+    let mut w = BitWriter::new();
+    w.write_ubits(0, SUBCHANNEL_BITS);
+    w.write_bit(true);
+    w.write_bit(true);
+    w.write_ubits(0, START_FRAGMENT_BITS);
+    w.write_ubits(1, NUM_FRAGMENT_BITS);
+    w.write_bit(false);
+    w.write_bit(false);
+    w.write_ubits(total, SIZE_BITS);
+    pkt[8] = FLAG_CHALLENGE | FLAG_RELIABLE;
+    pkt.extend_from_slice(w.as_bytes());
+    let sum = short_checksum(&pkt[11..]);
+    pkt[9..11].copy_from_slice(&sum.to_le_bytes());
+    pkt
+}
+
+#[test]
+fn an_announced_size_costs_nothing_and_has_a_limit() {
+    let mut a = NetChannel::new(1);
+    let mut b = NetChannel::new(1);
+    let t = Instant::now();
+    for _ in 0..2000 {
+        let p = header_only(&mut a, MAX_TRANSFER_SIZE as u32);
+        assert!(matches!(b.process(&p), Err(NetError::Fragment("chunk truncated"))));
+    }
+    assert!(t.elapsed().as_secs() < 5, "2000 headers of 256 MB took {:?}", t.elapsed());
+    b.max_incoming = 1 << 20;
+    let p = header_only(&mut a, (1 << 20) + 1);
+    assert!(matches!(b.process(&p), Err(NetError::Fragment("bad transfer size"))));
+    // A block in one piece that decompresses to more than the limit.
+    let mut c = NetChannel::new(1);
+    let mut w = BitWriter::new();
+    w.write_bytes(&vec![7u8; 2 << 20]);
+    c.queue_reliable_bits(&w);
+    let mut d = NetChannel::new(1);
+    d.max_incoming = 1 << 20;
+    let (_, got) = pump(&mut c, &mut d, 0, 100);
+    assert!(got.is_empty());
+}

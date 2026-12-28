@@ -83,6 +83,20 @@ struct OutTransfer {
     frag: usize,
 }
 
+/// A file already compressed for sending. Compressing a map takes most of a second, so not on the game thread.
+pub struct PreparedFile(OutTransfer);
+
+impl PreparedFile {
+    /// `frag_size` is the one of the channel that will send it.
+    pub fn new(name: &str, data: Vec<u8>, id: u32, compress_min: usize, frag_size: usize) -> Self {
+        Self(OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), compress_min, frag_size))
+    }
+
+    pub fn size(&self) -> usize {
+        self.0.data.len()
+    }
+}
+
 impl OutTransfer {
     fn new(raw: Vec<u8>, file: Option<FileInfo>, compress_min: usize, frag: usize) -> Self {
         let uncompressed_size = raw.len() as u32;
@@ -106,13 +120,13 @@ impl OutTransfer {
 }
 
 struct InTransfer {
-    buf: Vec<u8>,
+    total: usize,
     compressed: bool,
     uncompressed_size: u32,
     file: Option<FileInfo>,
-    num_fragments: u32,
-    received: Vec<bool>,
-    received_count: u32,
+    /// The fragments that arrived. Nothing is reserved for the others: the total comes from the sender, and a
+    /// packet of a few bytes would cost megabytes.
+    parts: std::collections::BTreeMap<usize, Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +183,8 @@ pub struct NetChannel {
     pub frag_size: usize,
     pub pipeline: usize,
     pub compress_min: usize,
+    /// Largest transfer accepted from the other side, before and after decompression.
+    pub max_incoming: usize,
     pub checksum: bool,
     pub last_received: Instant,
     pub stats: Stats,
@@ -204,6 +220,7 @@ impl NetChannel {
             frag_size: FRAG_SIZE,
             pipeline: 1,
             compress_min: 1024,
+            max_incoming: MAX_TRANSFER_SIZE,
             checksum: true,
             last_received: Instant::now(),
             stats: Stats::default(),
@@ -318,9 +335,13 @@ impl NetChannel {
         self.reliable.append(msg);
     }
 
-    pub fn queue_file_id(&mut self, name: &str, data: Vec<u8>, id: u32) {
-        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min, self.frag_size);
-        self.waiting[STREAM_FILE].push_back(t);
+    /// The same for files. They have no limit of their own: whoever queues them must look at this.
+    pub fn pending_file_bytes(&self) -> usize {
+        self.waiting[STREAM_FILE].iter().map(|t| t.data.len()).sum()
+    }
+
+    pub fn queue_prepared_file(&mut self, file: PreparedFile) {
+        self.waiting[STREAM_FILE].push_back(file.0);
     }
 
     pub fn queue_file(&mut self, name: &str, data: Vec<u8>) -> u32 {
@@ -532,12 +553,12 @@ impl NetChannel {
             let compressed = r.read_bit()?;
             let uncompressed_size = if compressed { r.read_ubits(SIZE_BITS)? } else { 0 };
             let len = r.read_varint32()? as usize;
-            if len > MAX_TRANSFER_SIZE || len * 8 > r.remaining() {
+            if len > self.max_incoming || len * 8 > r.remaining() {
                 return Err(NetError::Fragment("single block too large"));
             }
             let mut buf = vec![0u8; len];
             r.read_bytes_into(&mut buf)?;
-            let data = finish(buf, compressed, uncompressed_size)?;
+            let data = finish(buf, compressed, uncompressed_size, self.max_incoming)?;
             out.push(if stream == STREAM_FILE { Received::File { info: FileInfo { transfer_id: 0, name: String::new() }, data } } else { Received::Messages(data) });
             return Ok(());
         }
@@ -555,40 +576,27 @@ impl NetChannel {
             let compressed = r.read_bit()?;
             let uncompressed_size = if compressed { r.read_ubits(SIZE_BITS)? } else { 0 };
             let total = r.read_ubits(SIZE_BITS)? as usize;
-            if total == 0 || total > MAX_TRANSFER_SIZE || (compressed && uncompressed_size as usize > MAX_TRANSFER_SIZE) {
+            if total == 0 || total > self.max_incoming || (compressed && uncompressed_size as usize > self.max_incoming) {
                 return Err(NetError::Fragment("bad transfer size"));
             }
-            let nf = total.div_ceil(self.frag_size) as u32;
-            self.incoming[stream] = Some(InTransfer {
-                buf: vec![0u8; total],
-                compressed,
-                uncompressed_size,
-                file,
-                num_fragments: nf,
-                received: vec![false; nf as usize],
-                received_count: 0,
-            });
+            self.incoming[stream] = Some(InTransfer { total, compressed, uncompressed_size, file, parts: Default::default() });
         }
         let fs = self.frag_size;
         let t = self.incoming[stream].as_mut().ok_or(NetError::Fragment("chunk without header"))?;
-        if num == 0 || start + num > t.num_fragments {
+        let (start, end) = (start as usize, (start + num) as usize);
+        let fragments = t.total.div_ceil(fs);
+        if num == 0 || end > fragments {
             return Err(NetError::Fragment("chunk out of range"));
         }
-        let off = start as usize * fs;
-        let end = ((start + num) as usize * fs).min(t.buf.len());
-        if end * 8 - off * 8 > r.remaining() {
+        if ((end * fs).min(t.total) - start * fs) * 8 > r.remaining() {
             return Err(NetError::Fragment("chunk truncated"));
         }
-        r.read_bytes_into(&mut t.buf[off..end])?;
-        for f in start..start + num {
-            if !t.received[f as usize] {
-                t.received[f as usize] = true;
-                t.received_count += 1;
-            }
+        for f in start..end {
+            t.parts.insert(f, r.read_bytes(fs.min(t.total - f * fs))?);
         }
-        if t.received_count == t.num_fragments {
+        if t.parts.len() == fragments {
             let t = self.incoming[stream].take().unwrap();
-            let data = finish(t.buf, t.compressed, t.uncompressed_size)?;
+            let data = finish(t.parts.into_values().collect::<Vec<_>>().concat(), t.compressed, t.uncompressed_size, self.max_incoming)?;
             out.push(match t.file {
                 Some(info) => Received::File { info, data },
                 None => Received::Messages(data),
@@ -670,9 +678,9 @@ impl NetChannel {
     }
 }
 
-fn finish(buf: Vec<u8>, compressed: bool, uncompressed_size: u32) -> Result<Vec<u8>, NetError> {
+fn finish(buf: Vec<u8>, compressed: bool, uncompressed_size: u32, limit: usize) -> Result<Vec<u8>, NetError> {
     if compressed && lzss::is_compressed(&buf) {
-        let max = (uncompressed_size as usize).max(1).min(MAX_TRANSFER_SIZE);
+        let max = (uncompressed_size as usize).max(1).min(limit);
         lzss::decompress(&buf, max).map_err(|_| NetError::Decompress)
     } else {
         Ok(buf)

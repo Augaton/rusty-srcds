@@ -2,8 +2,11 @@ use crate::{lua_tostring, Runtime};
 use mlua::{Function, Lua, RegistryKey, Table, Value};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::RequestExt;
 
 const USER_AGENT: &str = "Valve/Steam HTTP Client 1.0 (4000)";
@@ -174,8 +177,45 @@ fn encode_params(lua: &Lua, t: &Table) -> String {
     parts.join("&")
 }
 
+/// An address of this machine or of its local network.
+fn is_local(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            // 100.64.0.0/10 is the inside of a provider, and of tunnels such as Tailscale.
+            a == 0 || v.is_loopback() || v.is_private() || v.is_link_local() || v.is_broadcast() || (a == 100 && b & 0xc0 == 64)
+        }
+        IpAddr::V6(v) => v.is_loopback() || v.is_unspecified() || v.segments()[0] & 0xfe00 == 0xfc00 || v.segments()[0] & 0xffc0 == 0xfe80,
+    }
+}
+
+/// Leaves out local addresses, as srcds does: an addon that loads a URL chosen by a player must not reach the services
+/// behind the firewall. Done here rather than on the URL, so that it also covers redirections and the names that lead
+/// to a local address.
+#[derive(Debug, Default)]
+struct PublicOnly(DefaultResolver);
+
+impl Resolver for PublicOnly {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let all = self.0.resolve(uri, config, timeout)?;
+        if crate::LOCAL_HTTP.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(all);
+        }
+        let mut public = self.empty();
+        for a in all.iter().filter(|a| !is_local(a.ip())) {
+            public.push(*a);
+        }
+        if public.is_empty() {
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            TOLD.call_once(|| tracing::warn!("Refused a web request to {}: local addresses need the launch option -allowlocalhttp", uri.host().unwrap_or("?")));
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(public)
+    }
+}
+
 fn make_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .user_agent(USER_AGENT)
         .max_redirects(10)
@@ -184,8 +224,8 @@ fn make_agent() -> ureq::Agent {
         .max_idle_connections(2)
         .max_idle_connections_per_host(1)
         .max_idle_age(Duration::from_secs(10))
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), PublicOnly::default())
 }
 
 fn perform(agent: &ureq::Agent, job: Job) -> Outcome {

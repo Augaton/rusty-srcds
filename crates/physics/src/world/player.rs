@@ -287,7 +287,7 @@ impl PhysWorld {
         let ctr = [(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5];
         let hm = to_m(half);
         let cb = ColliderBuilder::cuboid(hm.x, hm.y, hm.z)
-            .translation(to_m(ctr))
+            .translation(point_m(ctr))
             .mass(mass.max(1.0))
             .friction(0.0)
             .restitution(0.0)
@@ -346,7 +346,7 @@ impl PhysWorld {
         let d = [position[0] - cur[0], position[1] - cur[1], position[2] - cur[2]];
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 24.0 * 24.0 {
             if let Some(b) = self.world.bodies.get_mut(id.0) {
-                b.set_translation(to_m(position), true);
+                b.set_translation(point_m(position), true);
                 b.set_linvel(Vector::ZERO, true);
             }
             c.frozen = true;
@@ -358,7 +358,7 @@ impl PhysWorld {
 
     pub fn player_teleport(&mut self, id: BodyId, position: [f32; 3]) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.set_translation(to_m(position), true);
+            b.set_translation(point_m(position), true);
             b.set_linvel(Vector::ZERO, true);
         }
         if let Some(c) = self.players.get_mut(&id.0) {
@@ -418,7 +418,7 @@ impl PhysWorld {
             };
             let Some(b) = self.world.bodies.get(h) else { continue };
             let cur = b.translation();
-            let delta = to_m(c.target) - cur;
+            let delta = point_m(c.target) - cur;
             let mut fraction = 1.0f32;
             if c.secs > 0.0 {
                 fraction = (dt / c.secs).min(1.0);

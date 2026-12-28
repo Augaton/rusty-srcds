@@ -337,6 +337,40 @@ impl<'a> Pathfinder<'a> {
         true
     }
 
+    /// Offers the nodes that can be reached from `start` to `test`, nearest to `from` first, until it accepts one.
+    /// In search of cover from `threat`, `start` is offered too, and nodes near the threat are not crossed.
+    /// `turn` changes which link of a node is followed first, so that several NPCs do not all pick the same node.
+    pub fn search_nodes(&mut self, start: usize, from: [f32; 3], threat: Option<[f32; 3]>, turn: usize, mut test: impl FnMut(usize, [f32; 3]) -> bool) -> Option<usize> {
+        let dist2 = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]) as f64 * (a[i] - b[i]) as f64).sum::<f64>();
+        let free = |s: &Self, n: usize| s.net.nodes[n].ntype != NODE_CLIMB && !s.net.nodes[n].is_locked(s.npc.now);
+        // Distances are never negative, so their bits sort like them. At the same distance the first one found wins.
+        let mut open = std::collections::BinaryHeap::from([std::cmp::Reverse((0u64, 0usize, start))]);
+        let mut seen = vec![false; self.net.nodes.len()];
+        *seen.get_mut(start)? = true;
+        let mut found = 0;
+        while let Some(std::cmp::Reverse((_, _, node))) = open.pop() {
+            let offered = if threat.is_some() { true } else { node != start && free(self, node) };
+            if offered && test(node, self.node_pos(node)) {
+                return Some(node);
+            }
+            let net = self.net;
+            let usable: Vec<usize> = net.nodes[node].links.iter().filter(|&&l| self.is_link_usable(l as usize, node)).map(|&l| net.links[l as usize].dest_of(node)).collect();
+            for k in 0..usable.len() {
+                let n = usable[(k + turn) % usable.len()];
+                if std::mem::replace(&mut seen[n], true) {
+                    continue;
+                }
+                let p = self.node_pos(n);
+                let d = dist2(from, p);
+                if threat.is_none_or(|t| free(self, n) && d < dist2(t, p) * 1.5) {
+                    found += 1;
+                    open.push(std::cmp::Reverse((d.to_bits(), found, n)));
+                }
+            }
+        }
+        None
+    }
+
     pub fn check_stale_route(&self, a: [f32; 3], b: [f32; 3], move_types: u32) -> bool {
         let mut p = self.probe();
         if move_types & CAP_MOVE_GROUND != 0 && !p.move_limit(NAV_GROUND, a, b, MASK_NPCSOLID, -1, 100.0, 0).blocked() {

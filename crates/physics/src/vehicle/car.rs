@@ -357,7 +357,7 @@ impl CarSys for CarSystem {
             let inv_eff = 1.0 / ws.mass.max(1e-3);
             let j = dt * w.spring_constant * x - dt * damp * vr / (1.0 + dt * damp * inv_eff);
             let f = j / dt.max(1e-6);
-            let fb = (-f).clamp(-w.max_body_force, w.max_body_force);
+            let fb = within(-f, w.max_body_force);
             let mut fbd = fb * dt;
             impulse_at(wd, w.body, mul(dn, j), ws.com);
             if wd.body_contacts(w.body).iter().any(|c| c.other != self.body && dot(c.normal, up).abs() >= crate::world::WHEEL_GROUND_DOT) {
@@ -401,7 +401,7 @@ impl CarSys for CarSystem {
                 let rr = (w.radius * INCHES_TO_METERS).max(1e-3);
                 let inertia = 0.4 * ws.mass * rr * rr;
                 let inv_lon = 1.0 / (share + ws.mass) + rr * rr / inertia.max(1e-6);
-                let jl = (-lon / inv_lon).clamp(-lim, lim);
+                let jl = within(-lon / inv_lon, lim);
                 impulse_at(wd, w.body, mul(fwd, jl), cp);
                 impulse_at(wd, c.other, mul(fwd, -jl), cp);
                 let lat_lim = if crate::vehicle::smooth() { lim * SMOOTH_GRIP } else { lim };
@@ -416,7 +416,7 @@ impl CarSys for CarSystem {
                     }
                     let other_v = wd.get_velocity_at_point(other, mul(cp, METERS_TO_INCHES)).map(|v| mul(v, INCHES_TO_METERS)).unwrap_or([0.0; 3]);
                     let lat = dot(sub(point_velocity(wd, self.body, cp), other_v), d);
-                    let next = (acc - lat / inv).clamp(-lim, lim);
+                    let next = within(acc - lat / inv, lim);
                     let dj = next - acc;
                     g.4 = next;
                     impulse_at(wd, self.body, mul(d, dj), cp);
@@ -440,7 +440,7 @@ impl CarSys for CarSystem {
                         let (_, base) = self.track_and_base();
                         let v = v_fwd.abs().max(0.1);
                         let cap = SMOOTH_LAT_ACCEL / v;
-                        let target = (-v_fwd * sa.tan() / base.max(0.5)).clamp(-cap, cap).to_degrees();
+                        let target = within(-v_fwd * sa.tan() / base.max(0.5), cap).to_degrees();
                         let drifting = self.wheels.iter().any(|w| w.fixed);
                         let fade_in = smoothstep((speed_ips - SMOOTH_YAW_MIN_SPEED) / 300.0);
                         let straight = 1.0 - smoothstep(sa.abs() / SMOOTH_YAW_STRAIGHT);
@@ -454,7 +454,7 @@ impl CarSys for CarSystem {
                         let d = y - self.smooth_yaw;
                         if !drifting && d.abs() < SMOOTH_YAW_SPIKE {
                             let m = SMOOTH_YAW_ACCEL * dt / fade_in.max(0.05);
-                            y = self.smooth_yaw + d.clamp(-m, m);
+                            y = self.smooth_yaw + within(d, m);
                         }
                         yv = mul(up, y);
                     }

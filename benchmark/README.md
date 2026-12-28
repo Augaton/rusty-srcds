@@ -2,7 +2,7 @@
 
 Measured results against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). There are two sets:
 
-- **Linux, Rusty SRCDS 1.3.2**, on 27 December 2026, against both branches of the stock server, with 42 stress tests: [linux.md](linux.md).
+- **Linux, Rusty SRCDS 1.3.2**, on 27 December 2026, against both branches of the stock server, with 42 stress tests: [linux.md](linux.md). It also holds the first measures of 1.3.3: traces, hostile players, and [NPCs that fight](linux.md#npcs-that-fight-133) with VJ Base and DrGBase.
 - **Windows, Lemni SRCDS 1.2.0**, the version Rusty SRCDS is based on: all the other pages. They were not measured again since.
 
 The machine, the system and the version differ, so do not compare a number of one set with a number of the other. CPU is the share of one core used by the server process (100% = one full core).

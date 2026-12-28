@@ -43,13 +43,9 @@ impl NavWorld for EngWorld {
         h.fraction >= 1.0 && !h.startsolid
     }
 
-    fn ground_height(&self, pos: Vec3) -> Option<f32> {
-        let h = self.trace(pos + Vec3::new(0.0, 0.0, 1.0), pos - Vec3::new(0.0, 0.0, 32768.0), Vec3::ZERO, Vec3::ZERO, MASK_NAV);
-        if h.fraction < 1.0 && !h.startsolid {
-            Some(h.endpos[2])
-        } else {
-            None
-        }
+    fn trace_down(&self, from: Vec3, to: Vec3) -> Option<f32> {
+        let h = self.trace(from, to, Vec3::ZERO, Vec3::ZERO, MASK_NAV);
+        (!h.startsolid).then_some(h.endpos[2])
     }
 }
 
@@ -417,7 +413,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         wr(lua, |m| {
             if let Some(a) = ai(m, id) {
                 let corner = c.and_then(|c| if c >= 0 { Corner::from_index(c as usize) } else { None });
-                m.place_on_ground(a, corner, |p| w.ground_height(p + Vec3::new(0.0, 0.0, nav::HALF_HUMAN_HEIGHT)));
+                m.place_on_ground(a, corner, |p| w.ground_height(p));
             }
         })?;
         Ok(())

@@ -73,6 +73,8 @@ fn generate(g: &mut Game) -> String {
     if seeds.is_empty() {
         return "no player spawn points or walkable seeds to generate from".into();
     }
+    // On a large map this takes minutes: it is not a freeze.
+    crate::luawatch::disarm();
     let w = GenW { cm, disp: g.dispcol.clone() };
     let t = Instant::now();
     let (mut mesh, rep) = nav::generate(&w, &seeds, &GenOptions::default());

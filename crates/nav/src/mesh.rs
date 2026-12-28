@@ -11,7 +11,24 @@ use crate::types::*;
 pub trait NavWorld {
     fn hull_clear(&self, start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3) -> bool;
     fn line_clear(&self, start: Vec3, end: Vec3) -> bool;
-    fn ground_height(&self, pos: Vec3) -> Option<f32>;
+    /// Straight down: the height where the trace stops, or nothing when it starts inside the ground or a wall.
+    fn trace_down(&self, from: Vec3, to: Vec3) -> Option<f32>;
+
+    /// `CNavMesh::GetGroundHeight`. It starts above `pos` and tries again higher when that is inside something:
+    /// the feet of an NPC are often a little under the terrain.
+    fn ground_height(&self, pos: Vec3) -> Option<f32> {
+        const UP: f32 = HALF_HUMAN_HEIGHT + 1e-3;
+        let (mut from, mut to) = (pos.with_z(pos.z + UP), pos.with_z(pos.z - 10000.0));
+        while to.z - pos.z < 100.0 {
+            let hit = self.trace_down(from, to);
+            if let Some(z) = hit.filter(|&z| z <= to.z || from.z - z >= HALF_HUMAN_HEIGHT) {
+                return Some(z);
+            }
+            to.z = hit.unwrap_or(from.z);
+            from.z = to.z + UP;
+        }
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -864,5 +881,41 @@ impl NavMesh {
             .map(|(b, c)| (1u32 << b, *c))
             .collect();
         s
+    }
+}
+
+#[cfg(test)]
+mod ground_tests {
+    use super::*;
+
+    /// Solid slabs, from the first height to the second.
+    struct Slabs(&'static [(f32, f32)]);
+    impl NavWorld for Slabs {
+        fn hull_clear(&self, _: Vec3, _: Vec3, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn line_clear(&self, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn trace_down(&self, from: Vec3, to: Vec3) -> Option<f32> {
+            if self.0.iter().any(|s| s.0 < from.z && from.z < s.1) {
+                return None;
+            }
+            Some(self.0.iter().map(|s| s.1).filter(|&top| top <= from.z).fold(to.z, f32::max))
+        }
+    }
+
+    #[test]
+    fn the_ground_is_found_from_a_little_under_it() {
+        let at = |slabs, z| Slabs(slabs).ground_height(Vec3::new(0.0, 0.0, z));
+        let floor: &[(f32, f32)] = &[(-100.0, 0.0)];
+        for z in [0.0, 10.0, 500.0, -0.5, -5.0, -30.0, -60.0] {
+            assert_eq!(at(floor, z), Some(0.0), "{z}");
+        }
+        // Not enough room to stand under the table: the ground is its top.
+        assert_eq!(at(&[(-100.0, 0.0), (30.0, 40.0)], 0.0), Some(40.0));
+        assert_eq!(at(&[(-100.0, 0.0), (80.0, 90.0)], 0.0), Some(0.0));
+        assert_eq!(at(&[(-100.0, 500.0)], 0.0), None, "deep inside a wall");
+        assert_eq!(at(&[], 0.0), Some(-10000.0), "nothing below");
     }
 }

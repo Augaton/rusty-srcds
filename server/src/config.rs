@@ -103,6 +103,7 @@ pub fn parse(args: &[String]) -> LaunchConfig {
                 "insecure" => c.insecure = true,
                 "p2p" => c.p2p = true,
                 "noworkshop" => c.no_workshop = true,
+                "allowlocalhttp" => gmod::LOCAL_HTTP.store(true, std::sync::atomic::Ordering::Relaxed),
                 "disableluarefresh" => c.lua_refresh = false,
                 "datadir" => c.data_dir = Some(PathBuf::from(take())),
                 _ => {}

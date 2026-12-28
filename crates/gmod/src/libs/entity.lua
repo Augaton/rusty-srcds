@@ -1448,8 +1448,15 @@ function EntityMeta:NextThink(t)
 	if i then THINK_NEXT[i] = think_tick(t) end
 end
 E.think_wep = setmetatable({}, { __mode = "k" })
+-- Time until the next ENT:Think when it asks for nothing, as measured on stock: a nextbot thinks at each tick,
+-- an NPC when its own AI does.
+E.think_wait = setmetatable({}, { __mode = "k", __index = function(t, e)
+	local w = e:IsNextBot() and 0 or e:IsNPC() and 0.1 or 0.2
+	t[e] = w
+	return w
+end })
 function __lemni_ent_think(now)
-	local THINK_WEP = E.think_wep
+	local THINK_WEP, THINK_WAIT = E.think_wep, E.think_wait
 	local sn = (E.sweep_n or 0) + 1
 	if sn >= 66 then
 		sn = 0
@@ -1505,8 +1512,11 @@ function __lemni_ent_think(now)
 					end
 					local ok, r = pcall(f, e)
 					if not ok then ErrorNoHalt(tostring(r) .. "\n") end
-					if not (ok and r == true) then
+					local wait = THINK_WAIT[e]
+					if not ok then
 						THINK_NEXT[idx] = think_tick(now + 0.2)
+					elseif wait < 0.2 and not THINK_NEXT[idx] or r ~= true and wait > 0 then
+						THINK_NEXT[idx] = think_tick(now + wait)
 					end
 					if far and THINK_NEXT[idx] then
 						THINK_NEXT[idx] = math.max(THINK_NEXT[idx], think_tick(now + (hib_iv or 1)))

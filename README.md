@@ -31,6 +31,7 @@
 - [Acoustic voice chat](#acoustic-voice-chat)
 - [Extending Rusty SRCDS](#extending-rusty-srcds)
 - [Steam authentication](#steam-authentication)
+- [Web requests](#web-requests)
 - [Automatic updates](#automatic-updates)
 - [Console commands](#console-commands)
 - [Running several servers on one machine](#running-several-servers-on-one-machine)
@@ -247,7 +248,7 @@ Set `smooth_vehicles = false` for the exact stock handling.
 
 ## Anti-crash
 
-With `auto_restart = true` (the default), Rusty SRCDS runs the server under a small supervisor. If the server crashes or stops unexpectedly, it is started again after a few seconds, with the same launch options. Stopping it on purpose (`quit`, `exit`, Ctrl+C or the stop button of your host panel) stops it for good.
+With `auto_restart = true` (the default), Rusty SRCDS runs the server under a small supervisor. If the server crashes or stops unexpectedly, it is started again after about a second, with the same launch options. Stopping it on purpose (`quit`, `exit`, Ctrl+C or the stop button of your host panel) stops it for good.
 
 If the server keeps crashing right after starting (for example a broken addon or a port already in use), the delay grows up to 60 seconds between attempts instead of restarting in a loop.
 
@@ -255,7 +256,11 @@ Set `auto_restart = false`, or add `-norestart` to the launch options, to disabl
 
 When the server crashes, the console (and `lemni_crash.log`) shows the Lua file and line that was running, for example `addons/myaddon/lua/autorun/server/sv_props.lua:128`, so you know which addon to look at.
 
-Infinite loops cannot freeze the server: Lua code that runs `lua_loop_timeout` seconds (10 by default) without the server finishing a frame is stopped with a normal Lua error naming the file and line, and the server keeps running. This also works inside loops compiled by LuaJIT.
+Infinite loops cannot freeze the server: Lua code that runs `lua_loop_timeout` seconds (10 by default) without the server finishing a frame is stopped with a normal Lua error naming the file and line, and the server keeps running. This also works inside loops compiled by LuaJIT, in a `string.find` or `string.gsub` whose pattern takes too long, and in an SQL query that never ends.
+
+If nothing can stop what freezes the server (a binary module, for example), the process is ended after 60 seconds without a tick, or six times `lua_loop_timeout` if that is longer, and the supervisor starts it again.
+
+An internal error of the server costs the tick it happens in, and the server goes on. After more than 10 in 10 seconds it restarts instead. A player whose messages cause several of them is dropped.
 
 With `crash_quarantine = true` (the default), the hook or timer that crashed or froze the server is removed after recovering (right away for a freeze, after the restart for a crash) and a console line names it. The removed ones are listed in `garrysmod/data/lemni_quarantine.txt`: delete a line to allow that hook or timer again, for example after updating the addon.
 
@@ -292,9 +297,13 @@ On Linux, modules that look up `lua_shared.so` by path themselves (for example t
 
 ## Steam authentication
 
-Players are validated by Steam like on the stock server. A player whose Steam ticket is rejected, or whom Steam reports as banned, logged in elsewhere or no longer owning the game, is disconnected. A player is never kicked just because Steam is slow to answer.
+Players are validated by Steam like on the stock server. A player whose Steam ticket is rejected, or whom Steam reports as banned, logged in elsewhere or no longer owning the game, is disconnected. A player is never kicked just because Steam is slow to answer, but waits on the loading screen: nobody enters the game under a Steam ID that is not confirmed.
 
 Players are refused until the server is logged on to Steam, so nobody can join with a fake Steam ID during startup or while Steam is down. If Steam cannot be loaded at startup, the server retries every 60 seconds. Start the server with `-insecure` to let players in without a working Steam connection (tickets are still checked when Steam is available, VAC is off), or use `sv_lan 1` for a LAN server.
+
+## Web requests
+
+Like on the stock server, `http.Fetch`, `http.Post` and `HTTP` cannot reach the server itself or its local network (`127.0.0.1`, `192.168.x.x`...). If an addon needs a program on the same machine, a bot or a web panel for example, add the launch option `-allowlocalhttp`.
 
 ## Automatic updates
 

@@ -78,6 +78,26 @@ A regular server gives 15.2 ms.
 | 3000 frozen props, one player | 228 to 230 MB | 255 to 257 MB | 200 to 203 MB | 201 MB |
 | Idle with one bot | 189 to 191 MB | 211 MB | 163 to 168 MB | 164 MB |
 
+## NPCs that fight, 1.3.3
+
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. Two camps fight in front of 8 players, and nobody dies. Each server had 2 threads (1 core), both ran at the same time on different cores. One run of 10 seconds each. Stock 32-bit was not measured.
+
+- **VJ Base** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=131759821)) and **DrGBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=1560118657)) are the versions of December 2026 from their GitHub repositories. Their AI is written in Lua, and runs for each NPC.
+- VJ humans carry weapons and look for cover, VJ creatures only bite. DrGBase uses NextBots, with its own zombies, antlions and headcrabs.
+
+| | Stock 64-bit CPU | Rusty CPU | Stock 64-bit, 99% of ticks under | Rusty, 99% of ticks under | Stock 64-bit, longest tick | Rusty, longest tick |
+|---|---:|---:|---:|---:|---:|---:|
+| 40 HL2 soldiers and citizens | 44% | 20% | 15.2 ms | 16.3 ms | 16 ms | 25 ms |
+| 120 HL2 soldiers and citizens | 118% | 36% | 25.1 ms | 15.7 ms | 27 ms | 27 ms |
+| 40 VJ Base humans | 70% | 16% | 22.4 ms | 16.2 ms | 26 ms | 55 ms |
+| 120 VJ Base humans | 107% | 28% | 61.8 ms | 15.7 ms | 70 ms | 46 ms |
+| 40 VJ Base creatures | 36% | 20% | 15.2 ms | 16.3 ms | 17 ms | 22 ms |
+| 120 VJ Base creatures | 93% | 66% | 28.9 ms | 20.0 ms | 35 ms | 31 ms |
+| 40 DrGBase NextBots | 33% | 22% | 33.8 ms | 35.4 ms | 55 ms | 146 ms |
+| 120 DrGBase NextBots | 80% | 54% | 151.8 ms | 120.7 ms | 210 ms | 146 ms |
+
+DrGBase updates the AI of all its NextBots in the same tick, once per second, on both servers: these are the long ticks. On Rusty the first two or three are the longest, about 130, 65 and 45 ms with 40 NextBots, because the Lua code is not compiled yet. With 120 of them neither server keeps a regular pace.
+
 ## Lua timings
 
 Microseconds per call, best of three starts, without load.
@@ -244,6 +264,28 @@ The stock server looks cheaper in some of these floods because it leaves most of
 | Damaged map | **crashed** | **crashed** | 66 tps, 15 ms | 66 tps, 18 ms |
 | Empty map | 66 tps, 15 ms | 66 tps, 17 ms | 66 tps, 15 ms | 66 tps, 15 ms |
 | Six map changes with 20 players | 54 tps, 114 ms | 54 tps, 119 ms | 66 tps, 120 ms | 66 tps, 96 ms |
+
+### Hostile player and faults, 1.3.3
+
+One player is in the game and sends as much as it can, with 4 normal players connected. Stock was not measured here. "Before" is 1.3.2 with a part of the work of 1.3.3.
+
+| | Before | Rusty 1.3.3 |
+|---|---:|---:|
+| Asks for the same files again and again | 25 tps, 878 ms | 67 tps, 22 ms |
+| Announces transfers of 256 MB | **hung** | 67 tps, 28 ms |
+| 60,000 net messages per packet | **hung** | 67 tps, 25 ms |
+| 60,000 unknown commands per packet | **hung** | 67 tps, 22 ms |
+| 60,000 empty voice messages per packet | **hung** for 21 s | 67 tps, 24 ms |
+| Connection requests from one address | 5 tps, 870 ms | 67 tps, 21 ms |
+
+Other checks on 1.3.3:
+
+- 64 faults in Lua, one after the other in the same server: errors in all kinds of hooks, endless recursion, endless loops, engine limits, removed objects. The server survived all of them. With `lua_loop_timeout = 2`, the longest stop was 5.3 seconds.
+- The process ended by a signal (6, 4, 7, 8, 11) or by a module that calls `exit`: it came back by itself each time. A server that had run for more than 30 seconds was without a tick for 2.0 seconds.
+- 25 starts with damaged files (`sv.db`, `lemni.ini`, `server.cfg`, map, navigation mesh, addons, models, binary module) or without disk space, file descriptors or memory: the server started and ran each time.
+- Four hostile players at once, 4 to 8 seconds for each kind of message (random messages, net messages, real console commands of the server, file requests, names, chat, voice): 67 ticks per second each time, no packet lost, longest tick 47 ms.
+- 24 clients that stop reading while they join, during a script that sends 1.3 MB per second to everybody: 67 ticks per second, longest tick 124 ms. The memory went up to 657 MB, the clients were dropped, and it came back to 176 MB.
+- 1.6 million calls to 2097 native Lua functions with absurd arguments: no crash and no freeze.
 
 ## Where stock is still better
 

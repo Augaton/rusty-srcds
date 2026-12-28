@@ -122,7 +122,7 @@ impl PhyFile {
         let solid_count = rd_i32(data, 8)?.max(0) as usize;
         let checksum = rd_i32(data, 12)?;
         let mut off = 16usize;
-        let mut solids = Vec::with_capacity(solid_count);
+        let mut solids = Vec::new();
         for i in 0..solid_count {
             let size = rd_i32(data, off)?;
             if size < 0 {
@@ -202,7 +202,7 @@ fn parse_solid(d: &[u8]) -> Result<PhySolid, String> {
         if solid.model_type != 0 {
             return Ok(solid);
         }
-        &d[28..]
+        d.get(28..).ok_or("solid header cut")?
     } else {
         d
     };

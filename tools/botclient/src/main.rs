@@ -55,6 +55,130 @@ fn chaos() -> &'static Chaos {
     })
 }
 
+/// What a hostile player can send once in game: BOT_FLOOD=<kind>:<messages per packet>:<milliseconds between packets>.
+/// Big packets are compressed and split, as the game does. The kinds are listed in `flood_msg`.
+struct Flood {
+    kind: String,
+    count: usize,
+    every: Duration,
+}
+
+fn flood() -> Option<&'static Flood> {
+    static F: std::sync::OnceLock<Option<Flood>> = std::sync::OnceLock::new();
+    F.get_or_init(|| {
+        let v = std::env::var("BOT_FLOOD").ok()?;
+        let mut it = v.split(':');
+        let kind = it.next()?.to_string();
+        let count = it.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+        let every = Duration::from_millis(it.next().and_then(|n| n.parse().ok()).unwrap_or(15));
+        Some(Flood { kind, count, every })
+    })
+    .as_ref()
+}
+
+fn flood_msg(kind: &str, i: usize) -> Msg {
+    match kind {
+        // Asks for files of the download list, the same ones again and again.
+        "files" => Msg::File { transfer_id: i as u32, request: Some((false, (i % 16) as u32)) },
+        "names" => Msg::SetConVar(vec![("name".into(), format!("n{}", i % 10))]),
+        "info" => Msg::ClientInfo(Box::new(ClientInfo { server_count: 0, send_table_crc: 1, is_hltv: false, friends_id: 0, friends_name: String::new(), custom_files: [None; 4] })),
+        "luaerr" => Msg::GModClientToServer(Bits::from_bytes(b"\x02error\0".to_vec())),
+        "luafiles" => Msg::GModClientToServer(proto::gmod::encode_file_request(&[(i % 5) as u16 + 1])),
+        "voice" => Msg::ClcVoiceData(Bits { data: vec![1], bits: 1 }),
+        "say" => Msg::StringCmd("say x".into()),
+        "unknown" => Msg::StringCmd("x".into()),
+        k if k.starts_with("cmd=") => Msg::StringCmd(k[4..].into()),
+        "kill" => Msg::StringCmd("kill".into()),
+        // An empty net message. The number of the network string follows the name: net9.
+        k if k.starts_with("net") => Msg::GModClientToServer(Bits::from_bytes(vec![0, k[3..].parse().unwrap_or(1), 0])),
+        "move" => Msg::Move { new_commands: 15, backup_commands: 7, data: Bits { data: vec![0; 64], bits: 512 } },
+        // Forged log lines and terminal escapes.
+        "inject" => Msg::StringCmd("say hi\nL 01/01/2026 - 00:00:00: forged line\u{1b}[31mred".into()),
+        // Well-formed messages of every type with hostile values.
+        "fuzz" => fuzz_msg(),
+        // Net messages for every network string, with random contents.
+        "nets" => {
+            let mut b = vec![0u8];
+            b.extend_from_slice(&(1 + rand::random::<u16>() % 400).to_le_bytes());
+            b.extend(fuzz_bytes(300));
+            Msg::GModClientToServer(Bits::from_bytes(b))
+        }
+        // The commands of the file BOT_CMDS, one per line, with hostile arguments.
+        "cmds" => {
+            static L: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+            let l = L.get_or_init(|| std::env::var("BOT_CMDS").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.lines().map(String::from).collect()).unwrap_or_default());
+            let mut c = l.get(rand::random::<usize>() % l.len().max(1)).cloned().unwrap_or_default();
+            for _ in 0..rand::random::<u8>() % 6 {
+                c.push(' ');
+                c.push_str(&fuzz_word());
+            }
+            c.truncate(c.char_indices().map(|(i, _)| i).take_while(|&i| i < 500).last().unwrap_or(0));
+            Msg::StringCmd(c)
+        }
+        _ => Msg::Nop,
+    }
+}
+
+/// Up to `max` bytes: random ones, or all the same.
+fn fuzz_bytes(max: usize) -> Vec<u8> {
+    let n = rand::random::<usize>() % (max + 1);
+    match rand::random::<u8>() % 4 {
+        0 => vec![0xff; n],
+        1 => vec![0; n],
+        2 => (0..n).map(|_| [0u8, 1, 0x7f, 0x80, 0xff][rand::random::<usize>() % 5]).collect(),
+        _ => (0..n).map(|_| rand::random()).collect(),
+    }
+}
+
+fn fuzz_word() -> String {
+    const W: [&str; 28] = [
+        "0", "-1", "1", "nan", "inf", "-inf", "1e308", "2147483647", "-2147483648", "4294967296", "9007199254740993", "\"\"", "\"", "models/props_c17/oildrum001.mdl", "../../../../etc/passwd",
+        "models/../../cfg/server.cfg", "%s%n%d", "*", "!self", "worldspawn", "player", "weapon_crowbar", "\u{202e}\u{1b}[31m", "\u{0}", "[[]]", "%p(%b()", "prop_physics", "lua_run",
+    ];
+    if rand::random::<u8>() < 20 {
+        return "A".repeat(rand::random::<usize>() % 480);
+    }
+    W[rand::random::<usize>() % W.len()].to_string()
+}
+
+fn fuzz_int() -> i32 {
+    const V: [i32; 12] = [0, 1, -1, 2, 127, 255, 65535, 1 << 20, i32::MAX, i32::MIN, i32::MAX - 1, i32::MIN + 1];
+    if rand::random() { V[rand::random::<usize>() % V.len()] } else { rand::random() }
+}
+
+fn fuzz_msg() -> Msg {
+    let bits = |max| {
+        let data = fuzz_bytes(max);
+        let bits = (data.len() * 8).saturating_sub(rand::random::<usize>() % 8);
+        Bits { data, bits }
+    };
+    match rand::random::<u8>() % 17 {
+        0 => Msg::File { transfer_id: fuzz_int() as u32, request: rand::random::<bool>().then(|| (rand::random(), fuzz_int() as u32)) },
+        1 => Msg::Tick { tick: fuzz_int(), frametime: rand::random(), frametime_stddev: rand::random() },
+        2 => Msg::StringCmd(format!("{} {}", fuzz_word(), fuzz_word())),
+        3 => {
+            const N: [&str; 9] = ["name", "rate", "cl_updaterate", "cl_cmdrate", "cl_interp", "cl_playermodel", "gmod_toolmode", "cl_playercolor", "voice_loopback"];
+            Msg::SetConVar((0..rand::random::<u8>() % 12).map(|_| (if rand::random() { N[rand::random::<usize>() % N.len()].to_string() } else { fuzz_word() }, fuzz_word())).map(|(a, b)| (a.chars().take(200).collect(), b.chars().take(200).collect())).collect())
+        }
+        4 if rand::random::<u8>() < 8 => Msg::SignonState { state: rand::random::<u8>() % 9, spawn_count: fuzz_int() },
+        5 => Msg::ClientInfo(Box::new(ClientInfo { server_count: fuzz_int(), send_table_crc: rand::random(), is_hltv: rand::random(), friends_id: rand::random(), friends_name: fuzz_word().chars().take(30).collect(), custom_files: std::array::from_fn(|_| rand::random::<bool>().then(rand::random)) })),
+        6..=8 => Msg::Move { new_commands: rand::random::<u32>() % 16, backup_commands: rand::random::<u32>() % 8, data: bits(400) },
+        9 => Msg::ClcVoiceData(bits(400)),
+        10 => Msg::BaselineAck { tick: fuzz_int(), nr: rand::random() },
+        11 => Msg::ListenEvents(std::array::from_fn(|_| fuzz_int() as u32)),
+        12 => Msg::RespondCvarValue { cookie: fuzz_int(), status: fuzz_int(), name: fuzz_word().chars().take(200).collect(), value: fuzz_word().chars().take(200).collect() },
+        13 => Msg::FileCrcCheck(bits(60)),
+        14 => Msg::ClcCmdKeyValues(fuzz_bytes(300)),
+        _ => {
+            let mut b = bits(300);
+            if let Some(t) = b.data.first_mut() {
+                *t %= 6;
+            }
+            Msg::GModClientToServer(b)
+        }
+    }
+}
+
 #[derive(Default)]
 struct Stats {
     connected: AtomicUsize,
@@ -92,6 +216,11 @@ static MSTAT_ITEMS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 static MSTAT_BITS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 
 static SIGNON_TABLES: std::sync::Mutex<Vec<stringtable::StringTable>> = std::sync::Mutex::new(Vec::new());
+
+fn stall() -> u8 {
+    static STALL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *STALL.get_or_init(|| std::env::var("BOT_STALL").ok().and_then(|v| v.parse().ok()).unwrap_or(u8::MAX))
+}
 
 fn signon_dump(m: &Msg, signon: u8) {
     let Some(p) = std::env::var_os("BOT_SIGNON_DUMP") else { return };
@@ -178,9 +307,62 @@ struct Bot {
     lua: LuaState,
     full_at: Option<f32>,
     held: Option<Vec<u8>>,
+    next_flood: Instant,
 }
 
 impl Bot {
+    fn send_flood(&mut self, f: &Flood) {
+        if self.signon < 6 || Instant::now() < self.next_flood {
+            return;
+        }
+        self.next_flood = Instant::now() + f.every;
+        let Some(c) = self.chan.as_mut() else { return };
+        if f.kind == "frag" {
+            // Announces a transfer of 256 MB in a packet of a few bytes.
+            for _ in 0..f.count {
+                let head = c.transmit(None);
+                let mut w = BitWriter::new();
+                w.write_ubits(0, netchan::SUBCHANNEL_BITS);
+                w.write_bit(true);
+                w.write_bit(true);
+                w.write_ubits(0, netchan::START_FRAGMENT_BITS);
+                w.write_ubits(0, netchan::NUM_FRAGMENT_BITS);
+                w.write_bit(false);
+                w.write_bit(false);
+                w.write_ubits(netchan::MAX_TRANSFER_SIZE as u32, netchan::SIZE_BITS);
+                let mut pkt = head[..17].to_vec();
+                pkt[8] = netchan::FLAG_CHALLENGE | netchan::FLAG_RELIABLE;
+                pkt.extend_from_slice(w.as_bytes());
+                let sum = proto::checksum::short_checksum(&pkt[11..]);
+                pkt[9..11].copy_from_slice(&sum.to_le_bytes());
+                let _ = self.sock.send_to(&pkt, self.server);
+            }
+            return;
+        }
+        let mut w = BitWriter::new();
+        for i in 0..f.count {
+            msg::encode(&flood_msg(&f.kind, i), &mut w);
+        }
+        let mut pkt = c.transmit(Some(&w));
+        if pkt.len() > split::MAX_ROUTABLE_PAYLOAD {
+            if let Some(z) = lzss::compress(&pkt) {
+                pkt = [&proto::COMPRESSED_HEADER.to_le_bytes()[..], &z].concat();
+            }
+        }
+        if pkt.len() <= split::MAX_ROUTABLE_PAYLOAD {
+            let _ = self.sock.send_to(&pkt, self.server);
+            return;
+        }
+        match split::split(&pkt, rand::random::<i32>() & 0x7fff_ffff, split::DEFAULT_SPLIT_SIZE) {
+            Ok(parts) => {
+                for p in parts {
+                    let _ = self.sock.send_to(&p, self.server);
+                }
+            }
+            Err(e) => eprintln!("flood packet of {} bytes: {e}", pkt.len()),
+        }
+    }
+
     fn handle_gmod(&mut self, b: &Bits, stats: &Stats) {
         if self.id == 0 && std::env::var_os("BOT_NETDUMP").is_some() {
             let hex: String = b.data.iter().map(|x| format!("{x:02x}")).collect();
@@ -460,6 +642,10 @@ impl Bot {
             if chaos().loss && self.signon >= 6 && rand::random::<u8>() < 77 {
                 continue;
             }
+            // BOT_STALL=<state>: from this step of the join, read nothing more but keep sending.
+            if self.signon >= stall() {
+                continue;
+            }
             stats.packets_in.fetch_add(1, Ordering::Relaxed);
             stats.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
             let mut data = buf[..n].to_vec();
@@ -501,9 +687,18 @@ impl Bot {
                 }
             };
             for r in &inc.reliable {
-                if let Received::Messages(m) = r {
-                    let m = m.clone();
-                    self.handle_msgs(&m, m.len() * 8, 0, stats);
+                match r {
+                    Received::Messages(m) => {
+                        let m = m.clone();
+                        self.handle_msgs(&m, m.len() * 8, 0, stats);
+                    }
+                    // BOT_SAVE=<folder> keeps the files that the server sends.
+                    Received::File { info, data } => {
+                        eprintln!("bot {}: received {} ({} bytes)", self.id, info.name, data.len());
+                        if let Some(dir) = std::env::var_os("BOT_SAVE") {
+                            let _ = std::fs::write(std::path::Path::new(&dir).join(info.name.replace(['/', '\\'], "_")), data);
+                        }
+                    }
                 }
             }
             let u = inc.unreliable.clone();
@@ -647,7 +842,7 @@ fn main() -> Result<()> {
                     dump: if id == 0 { lua_dump.clone() } else { None },
                     watch: None,
                 };
-                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua, full_at: None, held: None };
+                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua, full_at: None, held: None, next_flood: Instant::now() };
                 let mut r = b.handshake();
                 for _ in 0..3 {
                     if r.is_ok() {
@@ -673,6 +868,9 @@ fn main() -> Result<()> {
                 for b in bots.iter_mut() {
                     b.pump(&stats);
                     b.send_move(t);
+                    if let Some(f) = flood() {
+                        b.send_flood(f);
+                    }
                 }
                 next += tick;
                 let now = Instant::now();

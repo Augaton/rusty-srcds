@@ -1145,6 +1145,12 @@ fn error_text(e: &mlua::Error) -> String {
 
 pub const ERROR_COLOR: (u8, u8, u8) = (136, 221, 255);
 pub const SERVER_PRINT_COLOR: (u8, u8, u8) = (156, 241, 255);
+/// Set while the freeze watchdog wants the current work to end. Native code that may run for long looks at it.
+pub static OVERTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `-allowlocalhttp`: addons may send web requests to this machine and its local network.
+pub static LOCAL_HTTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub static NETPROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const COLOR_START: char = '\u{2}';
 pub const COLOR_END: char = '\u{3}';

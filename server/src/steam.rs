@@ -600,6 +600,13 @@ fn on_validate(srv: &mut Server, steam_id: u64, response: AuthResponse, owner: u
     srv.kick_slot(slot, reason);
 }
 
+/// Whether Steam has yet to confirm who this player is. The ticket alone does not prove it: one copied from its
+/// owner passes the local checks, and Steam refuses it a moment later.
+pub fn unconfirmed(slot: usize) -> bool {
+    let st = state();
+    st.mode == Mode::Secure && st.sessions.iter().any(|s| s.slot == slot && !s.validated)
+}
+
 pub fn begin_auth(srv: &Server, slot: usize, from: SocketAddr, c: &Connect) -> Result<bool, String> {
     let mode = state().mode;
     let lan_id = c.auth_protocol != PROTOCOL_STEAM || !steam::ticket_looks_valid(&c.auth_ticket, c.steam_id);
@@ -691,5 +698,28 @@ pub fn heartbeat_now() {
         g.set_advertise_server_active(false);
         g.set_advertise_server_active(true);
         state().synced = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_player_is_unconfirmed_until_steam_answers() {
+        let set = |mode, validated| {
+            let mut st = state();
+            st.mode = mode;
+            st.sessions = vec![Session { slot: 3, steam_id: 76561197960265729, validated, owner: 0 }];
+        };
+        set(Mode::Secure, false);
+        assert!(unconfirmed(3));
+        assert!(!unconfirmed(4), "a bot or a LAN player has no ticket to wait for");
+        set(Mode::Secure, true);
+        assert!(!unconfirmed(3));
+        set(Mode::Insecure, false);
+        assert!(!unconfirmed(3), "the owner asked for no authentication");
+        state().sessions.clear();
+        state().mode = Mode::Pending;
     }
 }

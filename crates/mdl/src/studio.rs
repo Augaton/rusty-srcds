@@ -341,7 +341,7 @@ impl Hdr {
             let b = boneindex + i * 216;
             h.bones.push(Bone {
                 name: r.relstr(b, r.i32(b)),
-                parent: Some(r.i32(b + 4)).filter(|&p| p < i as i32).unwrap_or(-1),
+                parent: Some(r.i32(b + 4)).filter(|p| (0..i as i32).contains(p)).unwrap_or(-1),
                 pos: r.v3(b + 32),
                 quat: r.q(b + 44),
                 rot: r.v3(b + 60),
@@ -752,6 +752,13 @@ impl Studio {
         };
         st.groups.push(Group { hdr: root.clone(), master_seq: Vec::new(), master_anim: Vec::new(), bone_map: Vec::new(), master_bone: Vec::new(), master_pose: Vec::new() });
         st.append_models(0, src, 0);
+        if st.anim.is_empty() {
+            // Damaged model: the code below takes the first animation in place of a missing one.
+            let mut h = (*root).clone();
+            h.anims.push(AnimDesc::default());
+            st.groups[0].hdr = Arc::new(h);
+            st.anim.push((0, 0));
+        }
         for (i, s) in st.seq.iter().enumerate() {
             if st.groups[s.0 as usize].hdr.seqs[s.1 as usize].flags & STUDIO_AUTOPLAY != 0 {
                 st.autoplay.push(i as u32);
@@ -779,6 +786,9 @@ impl Studio {
         }
         for h in list {
             let g = self.groups.len();
+            if g >= 512 {
+                return; // Models that include each other.
+            }
             self.groups.push(Group { hdr: h, master_seq: Vec::new(), master_anim: Vec::new(), bone_map: Vec::new(), master_bone: Vec::new(), master_pose: Vec::new() });
             self.append_models(g, src, depth + 1);
         }
@@ -1174,6 +1184,8 @@ pub struct BoneSetup<'a> {
     pub st: &'a Studio,
     pub mask: i32,
     pub pose: &'a [f32],
+    // Layers still allowed. In a damaged model, sequences that name each other as layers would never end.
+    layers_left: std::cell::Cell<u32>,
 }
 
 fn pose_is_all_zeros(st: &Studio, seq: i32, sd: &SeqDesc, i0: i32, i1: i32) -> bool {
@@ -1386,7 +1398,7 @@ struct LockRule {
 
 impl<'a> BoneSetup<'a> {
     pub fn new(st: &'a Studio, mask: i32, pose: &'a [f32]) -> Self {
-        BoneSetup { st, mask, pose }
+        BoneSetup { st, mask, pose, layers_left: std::cell::Cell::new(1024) }
     }
 
     #[inline]
@@ -2049,9 +2061,10 @@ impl<'a> BoneSetup<'a> {
     fn accumulate_layer(&self, pos: &mut [V3], q: &mut [Quat], seq: i32, cycle: f32, weight: f32, time: f32, depth: u32) {
         let weight = weight.clamp(0.0, 1.0);
         // A sequence can name itself as one of its layers.
-        if seq < 0 || depth > 8 {
+        if seq < 0 || depth > 8 || self.layers_left.get() == 0 {
             return;
         }
+        self.layers_left.set(self.layers_left.get() - 1);
         let st = self.st;
         let seq = if seq as usize >= st.num_seq() { 0 } else { seq };
         if st.num_seq() == 0 {

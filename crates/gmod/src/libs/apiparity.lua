@@ -567,6 +567,8 @@ if jit and jit.util then
 				local fr = rawtype(lv) == "number" and dgi(a, lv, "f")
 				if fr and internal(fr.func) then return nil end
 			end
+			-- A temporary value may be a native pointer of our code: with it an addon could write anywhere in memory.
+			if type(r[3]) == "cdata" then r[3] = nil end
 			return unpack(r, 2, n)
 		end
 	end

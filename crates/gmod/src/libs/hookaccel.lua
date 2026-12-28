@@ -8,6 +8,8 @@ local format, concat = string.format, table.concat
 local clock = os.clock
 
 local FNK = "fn"
+-- One generated function for thousands of hooks takes longer to write than it saves.
+local MAX_HOOKS = 500
 -- Hashes of the hook.lua files whose Call is the one rewritten here: Garry's Mod (main and x86-64 branches), ULib (two versions).
 local KNOWN = { ["686832227765d8cd"] = "base", ["5cc89fb8cec3e1c3"] = "base", ["2bd82674240b8d83"] = "ulib", ["3a776deba4e51ec0"] = "ulib" }
 
@@ -111,6 +113,9 @@ local function accel(kind, H, orig, chunkname, LS, LE, LD)
 	end
 	NOJIT[#NOJIT + 1] = slow
 	local function build(name, T)
+		local n = 0
+		for _, P in pairs(kind == "ulib" and T or { T }) do for _ in pairs(P) do n = n + 1 end end
+		if n > MAX_HOOKS then DYN[name] = true return nil end
 		local now = clock()
 		local b = BUILDS[name]
 		if not b or now - b[1] > 10 then b = { now, 0 } BUILDS[name] = b end

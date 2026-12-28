@@ -85,7 +85,8 @@ fn data_path(lua: &Lua, p: &str) -> Option<PathBuf> {
 }
 
 fn blocked(name: &str, id: PathId) -> bool {
-    if !matches!(id, PathId::Game | PathId::Mod | PathId::BasePath) {
+    // Every path that includes the garrysmod folder.
+    if !matches!(id, PathId::Game | PathId::Mod | PathId::BasePath | PathId::GarrysMod | PathId::Write) {
         return false;
     }
     let n = vfs::normalize(name);

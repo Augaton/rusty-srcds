@@ -124,12 +124,14 @@ mod imp {
                     }
                 }
             }
-            crate::luawatch::crash_report(&mut |x: &[u8]| {
+            crate::luawatch::crash_report(true, &mut |x: &[u8]| {
                 b.s(x);
                 b.flush();
             });
             b.s(b"\n[Rusty] the module named above is the most likely cause of this crash\n");
             b.flush();
+            // A signal that did not come from a faulty instruction would let the code go on from here.
+            libc::raise(sig);
         }
     }
 
@@ -141,7 +143,7 @@ mod imp {
                 let ss = libc::stack_t { ss_sp: stk, ss_flags: 0, ss_size: size };
                 libc::sigaltstack(&ss, std::ptr::null_mut());
             }
-            for sig in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE] {
+            for sig in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGABRT] {
                 let mut sa: libc::sigaction = std::mem::zeroed();
                 sa.sa_sigaction = handler as usize;
                 sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK | libc::SA_RESETHAND;

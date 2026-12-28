@@ -2,7 +2,7 @@ use crate::{ctx, Runtime};
 use mlua::{Lua, Value, Variadic};
 use parking_lot::Mutex;
 use rusqlite::ffi;
-use std::os::raw::{c_char, c_int};
+use std::os::raw::{c_char, c_int, c_void};
 use std::sync::Arc;
 
 enum Cell {
@@ -355,6 +355,30 @@ unsafe extern "C-unwind" fn sql_query_raw(l: *mut mlua::ffi::lua_State) -> c_int
     1
 }
 
+/// A file that is no longer a database, after a full disk or a power cut, would make every query of every addon fail
+/// until somebody notices. It keeps its content under another name.
+fn set_broken_aside(path: &std::path::Path) {
+    let Ok(conn) = rusqlite::Connection::open(path) else { return };
+    let check = conn.query_row("PRAGMA schema_version", [], |_| Ok(()));
+    drop(conn);
+    match check.as_ref().err().and_then(|e| e.sqlite_error_code()) {
+        Some(rusqlite::ErrorCode::NotADatabase) => {}
+        Some(_) => return tracing::error!("{} does not open correctly: {}", path.display(), check.unwrap_err()),
+        None => return,
+    }
+    let name = |n: u32| std::path::PathBuf::from(format!("{}.broken{n}", path.display()));
+    let aside = name((1..1000).find(|n| !name(*n).exists()).unwrap_or(1000));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => tracing::error!("{} is not a database any more. It is now {}, and the sql library starts with an empty one", path.display(), aside.display()),
+        Err(e) => tracing::error!("{} is not a database any more, and it cannot be renamed: {e}", path.display()),
+    }
+}
+
+/// A query that never ends freezes the server, and the watchdog can only stop Lua.
+extern "C" fn stop_when_too_long(_: *mut c_void) -> c_int {
+    crate::OVERTIME.load(std::sync::atomic::Ordering::Relaxed) as c_int
+}
+
 fn set_error(lua: &Lua, e: Option<&str>) {
     if let Ok(t) = lua.globals().get::<mlua::Table>("sql") {
         let _ = t.raw_set("m_strError", e);
@@ -367,13 +391,17 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let sh = rt.shared.lock();
         sh.data_dir.parent().map(|p| p.join("sv.db")).unwrap_or_else(|| std::path::PathBuf::from("sv.db"))
     };
+    set_broken_aside(&db_path);
     let conn = rusqlite::Connection::open(&db_path)
         .or_else(|e| {
             tracing::error!("cannot open {}: {e}. The sql library keeps its data in memory only, it will be lost on restart", db_path.display());
             rusqlite::Connection::open_in_memory()
         })
         .map_err(mlua::Error::external)?;
-    unsafe { ffi::sqlite3_set_authorizer(conn.handle(), Some(deny_attach), std::ptr::null_mut()) };
+    unsafe {
+        ffi::sqlite3_set_authorizer(conn.handle(), Some(deny_attach), std::ptr::null_mut());
+        ffi::sqlite3_progress_handler(conn.handle(), 100_000, Some(stop_when_too_long), std::ptr::null_mut());
+    }
     let _ = conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL;");
     let conn = Arc::new(Mutex::new(Db { cache: StmtCache::new(), conn }));
     let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -443,4 +471,27 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     lua.globals().set("sql", t)?;
     let _ = ctx(lua);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_file_that_is_no_database_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("rusty-sql-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sv.db");
+        super::set_broken_aside(&path);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE t(a); INSERT INTO t VALUES(7);").unwrap();
+        drop(conn);
+        super::set_broken_aside(&path);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(conn.query_row("SELECT a FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        drop(conn);
+        std::fs::write(&path, [0x5a; 9000]).unwrap();
+        super::set_broken_aside(&path);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(dir.join("sv.db.broken1")).unwrap(), [0x5a; 9000]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

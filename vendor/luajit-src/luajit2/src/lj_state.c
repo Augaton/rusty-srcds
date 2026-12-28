@@ -7,6 +7,9 @@
 */
 
 #define lj_state_c
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE  /* pthread_getattr_np */
+#endif
 #define LUA_CORE
 
 #include "lj_obj.h"
@@ -203,6 +206,40 @@ static TValue *cpluaopen(lua_State *L, lua_CFunction dummy, void *ud)
   lj_err_verify();
   return NULL;
 }
+
+/* Rusty SRCDS: C code that calls Lua that calls the same C code (string.gsub with a
+** function, a hook that runs itself) fills the C stack. The limits of Lua only count
+** the Lua stack, so the process ended there. The last eighth is kept for the error.
+*/
+#if LJ_TARGET_LINUX
+#include <pthread.h>
+int lj_state_cstack_full(void)
+{
+  static __thread uintptr_t low = 0;
+  if (!low) {
+    pthread_attr_t a;
+    void *p;
+    size_t n;
+    low = 1;
+    if (!pthread_getattr_np(pthread_self(), &a)) {
+      if (!pthread_attr_getstack(&a, &p, &n)) low = (uintptr_t)p + n/8;
+      pthread_attr_destroy(&a);
+    }
+  }
+  return (uintptr_t)__builtin_frame_address(0) < low;
+}
+#elif LJ_TARGET_WINDOWS && LJ_TARGET_X64
+#include <intrin.h>
+int lj_state_cstack_full(void)
+{
+  volatile char here = 0;
+  uintptr_t high = (uintptr_t)__readgsqword(0x08);  /* TEB: StackBase */
+  uintptr_t low = (uintptr_t)__readgsqword(0x1478);  /* TEB: DeallocationStack */
+  return (uintptr_t)&here < low + (high - low)/8;
+}
+#else
+int lj_state_cstack_full(void) { return 0; }
+#endif
 
 static void close_state(lua_State *L)
 {

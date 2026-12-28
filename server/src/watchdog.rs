@@ -94,7 +94,7 @@ pub fn run_if_enabled(enabled: bool) {
         unix::setup();
         crate::lineedit::save();
     }
-    let mut delay = 5u64;
+    let mut delay = 0u64;
     loop {
         let started = Instant::now();
         let mut cmd = Command::new(&exe);
@@ -127,12 +127,9 @@ pub fn run_if_enabled(enabled: bool) {
         if clean_exit(&status) {
             std::process::exit(status.code().unwrap_or(0));
         }
-        if started.elapsed() < QUICK_CRASH {
-            delay = (delay * 2).min(MAX_DELAY);
-        } else {
-            delay = 5;
-        }
-        eprintln!("[Rusty] Server stopped unexpectedly ({}), restarting in {delay} seconds", describe(&status));
+        // Players wait for a server that ran: only one that dies at its start may pause.
+        delay = if started.elapsed() < QUICK_CRASH { (delay * 2).clamp(5, MAX_DELAY) } else { 1 };
+        eprintln!("[Rusty] Server stopped unexpectedly ({}), restarting in {delay} s", describe(&status));
         for _ in 0..delay * 5 {
             #[cfg(unix)]
             if unix::stopping() {

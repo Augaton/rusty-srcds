@@ -217,7 +217,8 @@ impl Bsp {
         read_array(self.lump(LUMP_PLANES), LUMP_PLANES, 20, |b| Plane {
             normal: [f(b, 0), f(b, 4), f(b, 8)],
             dist: f(b, 12),
-            kind: i(b, 16),
+            // 0 to 2 are also used as the index of an axis; any other plane is not axial.
+            kind: Some(i(b, 16)).filter(|k| (0..=5).contains(k)).unwrap_or(5),
         })
     }
 

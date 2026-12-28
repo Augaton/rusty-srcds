@@ -1964,8 +1964,8 @@ impl Game {
     pub fn forget_entity_caches(&mut self, idx: usize) {
         self.brush_solidity.remove(&idx);
         self.brush_faces.remove(&idx);
-        self.hull_cache.lock().unwrap().remove(&idx);
-        if let Some(e) = self.solid_ent_cache.lock().unwrap().get_mut(idx) {
+        self.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&idx);
+        if let Some(e) = self.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner()).get_mut(idx) {
             *e = None;
         }
         if let Some(e) = self.touch_box_cache.get_mut(idx) {
@@ -2006,7 +2006,7 @@ impl Game {
             self.loop_sounds.remove(&i);
             self.patch_waves.retain(|k, _| k.0 != i as i32);
         }
-        self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        self.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         stale.len()
     }
@@ -2024,7 +2024,7 @@ impl Game {
             }
         }
         st.stale = self.drop_stale_entity_state();
-        self.solid_ent_cache.lock().unwrap().shrink_to_fit();
+        self.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner()).shrink_to_fit();
         self.solid_cache = None;
         {
             let mut mc = self.anim.models.lock();

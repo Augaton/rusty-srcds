@@ -21,7 +21,9 @@ pub struct BodyHit {
 }
 
 fn quat(q: [f32; 4]) -> Rotation {
-    Rotation::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
+    let q = Rotation::from_xyzw(q[0], q[1], q[2], q[3]);
+    let len = q.length();
+    if len.is_finite() && len > 1e-6 { q / len } else { Rotation::IDENTITY }
 }
 
 impl PhysWorld {
@@ -38,7 +40,7 @@ impl PhysWorld {
 
     pub fn set_pos_quat(&mut self, id: BodyId, pos: [f32; 3], rot: [f32; 4]) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.set_position(Pose::from_parts(to_m(pos), quat(rot)), true);
+            b.set_position(Pose::from_parts(point_m(pos), quat(rot)), true);
         }
     }
 
@@ -51,7 +53,7 @@ impl PhysWorld {
                 locked |= masks[k];
             }
         }
-        let frame_parent = Pose::from_parts(to_m(j.parent_frame_pos), quat(j.parent_frame_quat));
+        let frame_parent = Pose::from_parts(point_m(j.parent_frame_pos), quat(j.parent_frame_quat));
         let mut joint = GenericJointBuilder::new(locked).local_frame1(frame_parent).local_frame2(Pose::IDENTITY).build();
         for k in 0..3 {
             if j.min_deg[k] != j.max_deg[k] {

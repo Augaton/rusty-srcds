@@ -126,6 +126,33 @@ mod tests {
     const FLAT: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [200.0, 0.0, 0.0], [100.0, 300.0, 0.0]];
 
     #[test]
+    fn a_search_offers_the_nearest_nodes_first() {
+        let nodes = [[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0], [200.0, 0.0, 0.0], [900.0, 0.0, 0.0]];
+        let g = CAP_MOVE_GROUND;
+        let mut net = network(&nodes, &[(0, 1, g), (0, 2, g), (0, 3, g), (2, 4, g)]);
+        let npc = npc(g);
+        let order = |net: &Network, threat, turn, stop: Option<usize>| {
+            let mut f = Pathfinder { net, w: &Empty, npc: &npc, cache: None, ignore_stale: false, giveway_ok: &|_| false, stale_checks: Vec::new() };
+            let mut seen = Vec::new();
+            let r = f.search_nodes(0, nodes[0], threat, turn, |n, _| {
+                seen.push(n);
+                Some(n) == stop
+            });
+            (seen, r)
+        };
+        // Node 5 has no link. Nodes 2 and 3 are at the same distance: the turn decides.
+        assert_eq!(order(&net, None, 0, None), (vec![2, 3, 4, 1], None));
+        assert_eq!(order(&net, None, 2, None), (vec![3, 2, 4, 1], None));
+        assert_eq!(order(&net, None, 0, Some(3)), (vec![2, 3], Some(3)));
+        // Away from a threat at node 1, the search does not go near it.
+        assert_eq!(order(&net, Some(nodes[1]), 0, None), (vec![0, 2, 3], None));
+        // Another NPC has taken node 2: it is not offered, and not a way to node 4 when looking for cover.
+        net.nodes[2].next_use = 1.0;
+        assert_eq!(order(&net, None, 0, None), (vec![3, 4, 1], None));
+        assert_eq!(order(&net, Some(nodes[5]), 0, None), (vec![0, 3, 1], None));
+    }
+
+    #[test]
     fn a_saved_network_loads_the_same() {
         let mut net = network(&FLAT, &[(0, 1, CAP_MOVE_GROUND), (1, 2, CAP_MOVE_JUMP)]);
         net.map_version = 7;

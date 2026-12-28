@@ -98,12 +98,32 @@ fn point_bounds<'a>(mut it: impl Iterator<Item = &'a [f32; 3]>) -> ([f32; 3], [f
     (mn, mx)
 }
 
+/// Largest number given to the solver: its square still fits in an f32.
+const MAX_VALUE: f32 = 1.0e12;
+/// Largest coordinate of a body, a shape or an anchor, in Source units. A map is at most 65536 wide.
+pub(crate) const MAX_COORD: f32 = 262144.0;
+
+/// Scripts may give any number. With one that is huge or not a number, the solver searches forever or panics.
+pub(crate) fn bounded(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(-MAX_VALUE, MAX_VALUE) }
+}
+
+pub(crate) fn coord_m(v: f32) -> f32 {
+    bounded(v).clamp(-MAX_COORD, MAX_COORD) * INCHES_TO_METERS
+}
+
+/// For speeds, forces and traces.
 pub(crate) fn to_m(v: [f32; 3]) -> Vector {
-    Vector::new(v[0] * INCHES_TO_METERS, v[1] * INCHES_TO_METERS, v[2] * INCHES_TO_METERS)
+    Vector::from(v.map(|x| bounded(x) * INCHES_TO_METERS))
+}
+
+/// For the places of bodies, shapes and anchors.
+pub(crate) fn point_m(v: [f32; 3]) -> Vector {
+    Vector::from(v.map(coord_m))
 }
 
 pub(crate) fn hull_shape(points: &[[f32; 3]]) -> Option<SharedShape> {
-    let pts: Vec<Vector> = points.iter().map(|p| to_m(*p)).collect();
+    let pts: Vec<Vector> = points.iter().map(|p| point_m(*p)).collect();
     SharedShape::convex_hull(&pts)
 }
 
@@ -111,7 +131,7 @@ fn sphere_like(points: &[[f32; 3]]) -> Option<(Vector, f32)> {
     if points.len() < 24 {
         return None;
     }
-    let pts: Vec<Vector> = points.iter().map(|p| to_m(*p)).collect();
+    let pts: Vec<Vector> = points.iter().map(|p| point_m(*p)).collect();
     let (mut lo, mut hi) = (pts[0], pts[0]);
     for p in &pts {
         lo = lo.min(*p);
@@ -138,11 +158,11 @@ fn sphere_like(points: &[[f32; 3]]) -> Option<(Vector, f32)> {
 fn build(kind: &ShapeKind) -> Option<SharedShape> {
     match kind {
         ShapeKind::Box { mins, maxs } => {
-            let half = to_m([(maxs[0] - mins[0]) * 0.5, (maxs[1] - mins[1]) * 0.5, (maxs[2] - mins[2]) * 0.5]);
+            let half = point_m([(maxs[0] - mins[0]) * 0.5, (maxs[1] - mins[1]) * 0.5, (maxs[2] - mins[2]) * 0.5]);
             if half.x <= 0.0 || half.y <= 0.0 || half.z <= 0.0 {
                 return None;
             }
-            let center = to_m([(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5]);
+            let center = point_m([(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5]);
             let cuboid = SharedShape::cuboid(half.x, half.y, half.z);
             if center.length_squared() < 1e-12 {
                 Some(cuboid)
@@ -150,8 +170,8 @@ fn build(kind: &ShapeKind) -> Option<SharedShape> {
                 Some(SharedShape::compound(vec![(Pose::from_translation(center), cuboid)]))
             }
         }
-        ShapeKind::Sphere { radius } => (*radius > 0.0).then(|| SharedShape::ball(radius * INCHES_TO_METERS)),
-        ShapeKind::Capsule { a, b, radius } => (*radius > 0.0).then(|| SharedShape::capsule(to_m(*a), to_m(*b), radius * INCHES_TO_METERS)),
+        ShapeKind::Sphere { radius } => (*radius > 0.0).then(|| SharedShape::ball(coord_m(*radius))),
+        ShapeKind::Capsule { a, b, radius } => (*radius > 0.0).then(|| SharedShape::capsule(point_m(*a), point_m(*b), coord_m(*radius))),
         ShapeKind::Convex(hulls) => {
             if hulls.len() == 1 {
                 if let Some((center, radius)) = sphere_like(&hulls[0]) {
@@ -170,7 +190,7 @@ fn build(kind: &ShapeKind) -> Option<SharedShape> {
             if indices.is_empty() {
                 return None;
             }
-            SharedShape::trimesh(vertices.iter().map(|v| to_m(*v)).collect(), indices.clone()).ok()
+            SharedShape::trimesh(vertices.iter().map(|v| point_m(*v)).collect(), indices.clone()).ok()
         }
     }
 }

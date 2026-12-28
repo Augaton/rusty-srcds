@@ -7,6 +7,10 @@ const RATE: i32 = 24000;
 const FRAME: usize = 480;
 const DEC_RATE: i32 = 16000;
 const DEC_FRAME: usize = 320;
+/// Frames of 20 ms that one player may send in `WINDOW` ticks. Speech is 50 per second; a few bytes are enough for a
+/// frame, so without a limit one player could keep this thread busy and delay the voice of all.
+const MAX_FRAMES: usize = 200;
+const WINDOW: u64 = 66;
 const PRESETS: [(f32, f32, bool); LEVELS] = [(1.0, 0.0, false), (0.92, 6000.0, false), (0.8, 3800.0, false), (0.66, 2500.0, false), (0.5, 1600.0, true), (0.36, 950.0, true)];
 
 pub fn level_for_loss(loss: f32) -> u8 {
@@ -105,6 +109,7 @@ struct Talker {
     dec: OpusDecoder,
     chains: Vec<Option<Chain>>,
     last_tick: u64,
+    frames: (u64, usize),
 }
 
 pub struct VoiceFx {
@@ -196,9 +201,16 @@ impl VoiceFx {
         let parsed = parse(data)?;
         let t = match self.talkers.entry(talker) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, chains: (0..LEVELS).map(|_| None).collect(), last_tick: tick }),
+            std::collections::hash_map::Entry::Vacant(v) => v.insert(Talker { dec: OpusDecoder::new(DEC_RATE, 1).ok()?, chains: (0..LEVELS).map(|_| None).collect(), last_tick: tick, frames: (tick, 0) }),
         };
-        if tick > t.last_tick + 66 {
+        if tick >= t.frames.0 + WINDOW {
+            t.frames = (tick, 0);
+        }
+        t.frames.1 += parsed.frames.len();
+        if t.frames.1 > MAX_FRAMES {
+            return None;
+        }
+        if tick > t.last_tick + WINDOW {
             let _ = t.dec.reset_state();
             for c in t.chains.iter_mut() {
                 *c = None;
@@ -287,7 +299,13 @@ impl Worker {
                     match j {
                         Job::Forget(s) => fx.forget(s),
                         Job::Voice { talker, tick, data, levels, targets } => {
-                            let outs = fx.process(talker, tick, &data, &levels).unwrap_or_default();
+                            // The decoder reads what a player sent: a panic there must not end the voice of all.
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.process(talker, tick, &data, &levels)));
+                            let outs = r.unwrap_or_else(|_| {
+                                fx.forget(talker);
+                                None
+                            });
+                            let outs = outs.unwrap_or_default();
                             if dtx.send(Done { talker, targets, outs, orig: data }).is_err() {
                                 break;
                             }
@@ -352,6 +370,41 @@ mod tests {
             }
             eprintln!("pipeline levels {:?}: {:.3}% of a core per talker", levels, t.elapsed().as_secs_f64() / audio * 100.0);
         }
+    }
+
+    /// A Steam voice packet with these Opus frames.
+    fn packet(frames: &[&[u8]]) -> Vec<u8> {
+        let mut p = vec![0u8; 8];
+        p.extend_from_slice(&[0x0B, 0x80, 0x3e, 0x06]);
+        p.extend_from_slice(&(frames.iter().map(|f| f.len() + 4).sum::<usize>() as u16).to_le_bytes());
+        for (i, f) in frames.iter().enumerate() {
+            p.extend_from_slice(&(f.len() as u16).to_le_bytes());
+            p.extend_from_slice(&(i as u16).to_le_bytes());
+            p.extend_from_slice(f);
+        }
+        let crc = crc32fast::hash(&p);
+        p.extend_from_slice(&crc.to_le_bytes());
+        p
+    }
+
+    #[test]
+    fn tiny_frames_cannot_keep_the_thread_busy() {
+        let mut enc = OpusEncoder::new(DEC_RATE, 1, Application::Voip).unwrap();
+        let mut buf = vec![0u8; MAX_PACKET_BYTES];
+        let n = enc.encode(&[0f32; DEC_FRAME], DEC_FRAME, &mut buf).unwrap();
+        let frame = &buf[..n];
+        let mut fx = VoiceFx::default();
+        // Speech: 5 frames each tenth of a second, for 10 seconds.
+        for i in 0..100u64 {
+            assert!(fx.process(0, i * 66 / 10, &packet(&[frame; 5]), &[1]).is_some(), "packet {i}");
+        }
+        // One player sends 100 frames per packet, 10 packets in the same second.
+        let sent = packet(&[frame; 100]);
+        let ok = (0..10).filter(|i| fx.process(1, 1000 + i, &sent, &[1]).is_some()).count();
+        assert_eq!(ok, 2);
+        // The others still speak, and so does this one later.
+        assert!(fx.process(0, 1010, &packet(&[frame; 5]), &[1]).is_some());
+        assert!(fx.process(1, 1100, &packet(&[frame; 5]), &[1]).is_some());
     }
 
     #[test]

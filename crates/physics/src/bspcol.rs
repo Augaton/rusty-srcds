@@ -183,6 +183,8 @@ impl BspCollision {
         let models = b.models()?;
         let mut out = BspCollision::default();
         let mut owner = vec![usize::MAX; brushes.len()];
+        // Each side of a map belongs to one brush. In a damaged map, thousands of brushes can claim the same ones.
+        let mut sides_left = sides.len();
         for (mi, m) in models.iter().enumerate() {
             let mut stack = vec![m.head_node];
             let mut list = Vec::new();
@@ -209,11 +211,12 @@ impl BspCollision {
                 if br.contents & mask == 0 {
                     continue;
                 }
-                let mut ps: Vec<([f64; 3], f64)> = Vec::with_capacity(br.num_sides.max(0) as usize);
-                let mut ptex: Vec<i32> = Vec::with_capacity(br.num_sides.max(0) as usize);
+                let mut ps: Vec<([f64; 3], f64)> = Vec::new();
+                let mut ptex: Vec<i32> = Vec::new();
                 let mut axial = true;
-                for s in 0..br.num_sides.max(0) as usize {
-                    let Some(side) = sides.get(br.first_side as usize + s) else { continue };
+                let num_sides = (br.num_sides.clamp(0, 128) as usize).min(sides_left); // The map compiler makes at most 128.
+                sides_left -= num_sides;
+                for side in sides.iter().skip(br.first_side.max(0) as usize).take(num_sides) {
                     if side.bevel {
                         continue;
                     }

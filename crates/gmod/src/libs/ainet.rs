@@ -365,6 +365,28 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         }
         Ok(r)
     });
+    type Search = (Table, usize, f32, f32, f32, usize, mlua::Function, Option<f32>, Option<f32>, Option<f32>);
+    f!(t, lua, "search", |lua, (p, start, x, y, z, turn, test, tx, ty, tz): Search| {
+        let Some(netl) = net_of(lua) else { return Ok(None) };
+        let npc = npc_info(&p);
+        let w = world(lua, &p);
+        let gw = giveway(&w, lua, npc_idx(&p));
+        let threat = tx.zip(ty).zip(tz).map(|((x, y), z)| [x, y, z]);
+        let mut failed = None;
+        let (found, checks) = {
+            let net = netl.read();
+            let mut pf = Pathfinder { net: &net, w: &w, npc: &npc, cache: None, ignore_stale: false, giveway_ok: &gw, stale_checks: Vec::new() };
+            let found = pf.search_nodes(start, [x, y, z], threat, turn, |n, at| {
+                test.call::<bool>((n, at[0], at[1], at[2])).unwrap_or_else(|e| {
+                    failed = Some(e);
+                    true
+                })
+            });
+            (found, std::mem::take(&mut pf.stale_checks))
+        };
+        apply_stale(&netl, &checks, npc.now);
+        failed.map_or(Ok(found), Err)
+    });
     f!(t, lua, "route", |lua, (p, gx, gy, gz): (Table, f32, f32, f32)| {
         let Some(netl) = net_of(lua) else { return Ok(None) };
         let npc = npc_info(&p);

@@ -2920,8 +2920,14 @@ local function npc_frame(now)
 	end
 	local dt = engine.TickInterval and engine.TickInterval() or 0.015
 	local disabled = cvnum("ai_disabled", 0) ~= 0
-	local keys = {}
-	for i in pairs(ANIM) do keys[#keys + 1] = i end
+	local keys, npcs = {}, 0
+	for i, st in pairs(ANIM) do
+		keys[#keys + 1] = i
+		if st.npc and not st.dead then npcs = npcs + 1 end
+	end
+	-- NPCs that spawn together would all think in the same tick, ten times per second. Like stock
+	-- (ai_rebalance_thinks), each tick takes its share and the others wait for the next one.
+	local turns = max(4, math.ceil(npcs * dt / 0.1) + 1)
 	for _, i in ipairs(keys) do
 		local st = ANIM[i]
 		local e = st and st.e
@@ -2933,7 +2939,8 @@ local function npc_frame(now)
 		elseif st.npc then
 			if not st.dead then
 				if not disabled then
-					if now >= st.next_think then
+					if now >= st.next_think and turns > 0 then
+						turns = turns - 1
 						st.next_think = now + 0.1
 						local ok, err = pcall(think, st, now)
 						if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end

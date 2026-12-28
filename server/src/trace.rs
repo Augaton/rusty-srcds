@@ -1135,7 +1135,7 @@ pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
     let sidx = solid_index(g);
     let avoid_team: Option<i32> = None;
     let _ = avoid_team;
-    let mut cache = g.solid_ent_cache.lock().unwrap();
+    let mut cache = g.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() < g.world.high_water {
         cache.resize(g.world.high_water, None);
     }
@@ -1248,7 +1248,7 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
             for b in &bodies {
                 key = (key ^ ph.world.pose_key(*b).unwrap_or(0)).wrapping_mul(0x0100_0000_01b3);
             }
-            let cached = if bodies.is_empty() || crate::game::nocache_k("hull") { None } else { g.hull_cache.lock().unwrap().get(&idx).filter(|c| c.0 == key).map(|c| (c.1, c.2, c.3.clone())) };
+            let cached = if bodies.is_empty() || crate::game::nocache_k("hull") { None } else { g.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&idx).filter(|c| c.0 == key).map(|c| (c.1, c.2, c.3.clone())) };
             let built = match cached {
                 Some(c) => Some(c),
                 None => {
@@ -1271,7 +1271,7 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
                             }
                         }
                         let shape: std::sync::Arc<dyn movement::SolidShape> = std::sync::Arc::new(crate::pvphys::HullSolid(hulls));
-                        g.hull_cache.lock().unwrap().insert(idx, (key, lo, hi, shape.clone()));
+                        g.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(idx, (key, lo, hi, shape.clone()));
                         Some((lo, hi, shape))
                     }
                 }

@@ -282,7 +282,8 @@ fn embedded_convex_recovers_gradually_along_the_world_surface() {
     world.step(0.015);
     assert!((world.get_velocity(prop).unwrap()[2] - 36.0).abs() < 0.01);
     world.step(0.015);
-    assert!((world.get_velocity(prop).unwrap()[2] - 72.0).abs() < 0.01);
+    // The way out is limited to 50 units per second.
+    assert!((world.get_velocity(prop).unwrap()[2] - 50.0).abs() < 0.01);
     assert!(world.is_terrain_penetrating(prop));
 
     for _ in 0..80 {
@@ -588,6 +589,52 @@ fn construct_brush_entities() {
         hits += 1;
     }
     assert!(placed > 0 && hits * 2 >= placed, "{hits} hits of {placed} brush models");
+}
+
+#[test]
+fn a_model_that_claims_billions_of_solids_is_refused() {
+    let data: Vec<u8> = [16, 0, i32::MAX, 0].iter().flat_map(|v: &i32| v.to_le_bytes()).collect();
+    assert!(PhyFile::parse(&data).is_err());
+    // One solid of 8 bytes, whose header of 28 bytes is cut.
+    let data: Vec<u8> = [16, 0, 1, 0, 8, i32::from_le_bytes(*b"VPHY"), 0].iter().flat_map(|v: &i32| v.to_le_bytes()).collect();
+    assert!(PhyFile::parse(&data).is_err());
+}
+
+#[test]
+fn brushes_that_claim_the_same_sides_do_not_freeze_the_load_of_a_map() {
+    let put = |d: &mut Vec<u8>, v: &[i32]| v.iter().for_each(|v| d.extend(v.to_le_bytes()));
+    let mut lumps: Vec<(usize, Vec<u8>)> = [1, 10, 14, 17, 18, 19].map(|l| (l, Vec::new())).into();
+    // 200 planes around the origin, each with one side.
+    for i in 0..200u16 {
+        let (z, a) = (i as f32 / 100.0 - 0.995, i as f32 * 2.4);
+        let r = (1.0 - z * z).sqrt();
+        put(&mut lumps[0].1, &[r * a.cos(), r * a.sin(), z, 64.0].map(|v| v.to_bits() as i32));
+        put(&mut lumps[0].1, &[5]);
+        lumps[5].1.extend([i, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()));
+    }
+    // One leaf and one model with 3000 solid brushes, which all claim every side.
+    const BRUSHES: u16 = 3000;
+    lumps[1].1 = vec![0; 56];
+    lumps[1].1[26..28].copy_from_slice(&BRUSHES.to_le_bytes());
+    lumps[2].1 = vec![0; 48];
+    lumps[2].1[36..40].copy_from_slice(&(-1i32).to_le_bytes());
+    for i in 0..BRUSHES {
+        lumps[3].1.extend(i.to_le_bytes());
+        put(&mut lumps[4].1, &[0, i32::MAX, 1]);
+    }
+    let mut map = vec![0u8; 1036];
+    map[..4].copy_from_slice(b"VBSP");
+    map[4] = 20;
+    for (l, data) in lumps {
+        let head: Vec<u8> = [map.len() as i32, data.len() as i32].iter().flat_map(|v| v.to_le_bytes()).collect();
+        map[8 + l * 16..16 + l * 16].copy_from_slice(&head);
+        map.extend(data);
+    }
+    let map = bsp::Bsp::from_bytes(map).expect("map");
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(physics::BspCollision::build(&map).map(|c| c.models[0].hulls.len()).unwrap_or(0)));
+    let hulls = wait.recv_timeout(std::time::Duration::from_secs(20)).expect("still building");
+    assert!((1..=2).contains(&hulls), "{hulls} hulls");
 }
 
 #[test]
@@ -938,5 +985,58 @@ fn pile(mode: u32) -> f64 {
 fn pile_perf() {
     for m in 0..3 {
         eprintln!("mode {m}: {:.3} ms/step", pile(m));
+    }
+}
+
+/// A script may give any number to the physics; before the limits, these froze the step or ended the process.
+#[test]
+fn absurd_values_neither_freeze_nor_break_the_step() {
+    let numbers = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 1e30, -1e30, 1e-40, 2147483648.0, -20000.0, 0.0];
+    let seed = std::cell::Cell::new(1u32);
+    let pick = || {
+        seed.set(seed.get().wrapping_mul(1103515245).wrapping_add(12345));
+        numbers[(seed.get() >> 16) as usize % numbers.len()]
+    };
+    let v = || [pick(), pick(), pick()];
+    for with_map in [false, true] {
+        let mut w = PhysWorld::new();
+        if let (true, Some(map)) = (with_map, flatgrass()) {
+            w.load_bsp_collision(map.clone());
+        }
+        let small = CollisionShape::cuboid([-12.0; 3], [12.0; 3]);
+        let witness = w.add_body(&small, 50.0, [500.0, 500.0, -12000.0], [0.0; 3], 1).unwrap();
+        for round in 0..150 {
+            let shape = match round % 4 {
+                0 => CollisionShape::cuboid(v(), v()),
+                1 => CollisionShape::sphere(v()[0]),
+                _ => small.clone(),
+            };
+            let (pos, ang) = (v(), v());
+            let Some(b) = w.add_body(&shape, v()[0], if round % 2 == 0 { pos } else { [0.0, 0.0, -12280.0] }, ang, 2) else { continue };
+            let other = w.add_body(&small, 10.0, [0.0, 0.0, -12270.0], [0.0; 3], 3).unwrap();
+            match round % 10 {
+                0 => w.set_pos(b, v()),
+                1 => w.set_ang(b, v()),
+                2 => w.set_velocity(b, v()),
+                3 => w.set_angular_velocity(b, v()),
+                4 => w.apply_force_offset(b, v(), v()),
+                5 => w.set_mass(b, v()[0]),
+                6 => w.set_inertia(b, v()),
+                7 => w.set_pos_quat(b, v(), [pick(), pick(), pick(), pick()]),
+                8 => drop(w.add_ballsocket(b, other, v(), v(), Default::default())),
+                _ => w.set_damping(b, pick(), pick()),
+            }
+            let t = std::time::Instant::now();
+            w.step(DT);
+            w.raycast([0.0; 3], v(), &[]);
+            w.step(DT);
+            assert!(t.elapsed().as_secs() < 5, "round {round} took {:?}", t.elapsed());
+            for id in [b, other, witness] {
+                let (p, a) = w.get_pos_ang(id).unwrap();
+                assert!(p.iter().chain(&a).all(|x| x.is_finite()), "round {round}: {p:?} {a:?}");
+            }
+            w.remove_body(b);
+            w.remove_body(other);
+        }
     }
 }

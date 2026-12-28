@@ -264,6 +264,7 @@ fn a_silent_host_does_not_block_the_others() {
     use std::io::{Read, Write};
     let _alone = alone();
     let e = env("http", cvar::Registry::new());
+    gmod::LOCAL_HTTP.store(true, std::sync::atomic::Ordering::Relaxed);
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     // Another address rather than "localhost": Windows tries that name on IPv6 first, and takes 2 s to give up.
     let answers = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
@@ -299,4 +300,35 @@ fn a_silent_host_does_not_block_the_others() {
     let t = wait("FAILED", 6);
     assert!((3.5..15.0).contains(&t), "the silent host was given up after {t} s");
     assert_eq!(e.rt.http_pending(), 0);
+    gmod::LOCAL_HTTP.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An addon that loads the address a player gives it must not reach the services of the machine.
+#[test]
+fn local_addresses_get_no_web_request() {
+    let _alone = alone();
+    let e = env("http_local", cvar::Registry::new());
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    service.set_nonblocking(true).unwrap();
+    e.rt.lua.globals().set("PORT", service.local_addr().unwrap().port()).unwrap();
+    e.run::<()>(
+        r#"
+        OK, FAILED = 0, 0
+        for _, host in ipairs({ "127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "2130706433", "0.0.0.0", "user@127.0.0.1", "127.1" }) do
+            HTTP({ url = "http://" .. host .. ":" .. PORT .. "/", timeout = 2, success = function() OK = OK + 1 end, failed = function() FAILED = FAILED + 1 end })
+        end
+        for _, host in ipairs({ "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1" }) do
+            HTTP({ url = "http://" .. host .. "/", timeout = 2, success = function() OK = OK + 1 end, failed = function() FAILED = FAILED + 1 end })
+        end
+        "#,
+    );
+    let start = std::time::Instant::now();
+    while e.run::<i64>("return FAILED") < 13 && start.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        e.rt.think_at(1.0, 0.0, 1);
+    }
+    assert_eq!(e.run::<Vec<i64>>("return { OK, FAILED }"), [0, 13]);
+    assert!(service.accept().is_err(), "the service was reached");
+    // Refused before any connection, so without waiting for the timeout.
+    assert!(start.elapsed().as_secs_f32() < 1.9, "{:?}", start.elapsed());
 }

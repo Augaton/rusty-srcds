@@ -552,6 +552,16 @@ fn remap_clamped(v: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     c + (d - c) * t
 }
 
+/// `v` between `-limit` and `limit`. Unlike `clamp` it accepts a limit below zero or NaN, which leaves nothing: many of
+/// them come from vehicle scripts.
+pub(crate) fn within(v: f32, limit: f32) -> f32 {
+    if limit > 0.0 {
+        v.max(-limit).min(limit)
+    } else {
+        0.0
+    }
+}
+
 fn approach(target: f32, value: f32, speed: f32) -> f32 {
     let delta = target - value;
     if delta > speed {
@@ -852,7 +862,7 @@ impl VehicleController {
         if !analog {
             p * sign * deg
         } else {
-            (p * sign * s.degrees_slow).clamp(-deg, deg)
+            within(p * sign * s.degrees_slow, deg)
         }
     }
 
@@ -890,7 +900,7 @@ impl VehicleController {
         if smooth() {
             let rate = SMOOTH_WHEEL_RATE_SLOW + (SMOOTH_WHEEL_RATE_FAST - SMOOTH_WHEEL_RATE_SLOW) * smoothstep(abs_mph / SMOOTH_WHEEL_RATE_MPH);
             let m = rate * dt;
-            steer = self.smooth_steer + (steer - self.smooth_steer).clamp(-m, m);
+            steer = self.smooth_steer + within(steer - self.smooth_steer, m);
         }
         self.smooth_steer = steer;
         let wpa = self.params.wheels_per_axle.max(0) as usize;
@@ -1171,5 +1181,20 @@ pub fn surface_friction(map: &std::collections::HashMap<String, (f32, String)>, 
     match map.get("default") {
         Some((fr, _)) if fr.is_finite() => *fr,
         _ => 0.8,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within;
+
+    #[test]
+    fn a_limit_from_a_script_can_be_anything() {
+        assert_eq!(within(7.0, 5.0), 5.0);
+        assert_eq!(within(-7.0, 5.0), -5.0);
+        assert_eq!(within(3.0, 5.0), 3.0);
+        for limit in [0.0, -5.0, f32::NAN, f32::NEG_INFINITY] {
+            assert_eq!(within(7.0, limit), 0.0);
+        }
     }
 }

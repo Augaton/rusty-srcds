@@ -519,8 +519,8 @@ impl Model {
             return current;
         }
         let value = value.clamp(0, n - 1);
-        let cur = (current / bp.base) % n;
-        current - cur * bp.base + value * bp.base
+        let cur = current.wrapping_div(bp.base) % n;
+        current.wrapping_sub(cur.wrapping_mul(bp.base)).wrapping_add(value.wrapping_mul(bp.base))
     }
 
     pub fn body_group(&self, body: i32, group: usize) -> i32 {
@@ -529,7 +529,7 @@ impl Model {
         if n == 0 || bp.base == 0 {
             return 0;
         }
-        (body / bp.base) % n
+        body.wrapping_div(bp.base) % n
     }
 
     fn local_pose(&self, seq: &Sequence, axis: usize, norm: &[f32]) -> (usize, f32) {

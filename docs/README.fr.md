@@ -31,6 +31,7 @@
 - [Chat vocal acoustique](#chat-vocal-acoustique)
 - [Étendre Rusty SRCDS](#étendre-rusty-srcds)
 - [Authentification Steam](#authentification-steam)
+- [Requêtes web](#requêtes-web)
 - [Mises à jour automatiques](#mises-à-jour-automatiques)
 - [Commandes console](#commandes-console)
 - [Plusieurs serveurs sur une même machine](#plusieurs-serveurs-sur-une-même-machine)
@@ -247,7 +248,7 @@ Mettez `smooth_vehicles = false` pour la conduite exacte d'origine.
 
 ## Anti-crash
 
-Avec `auto_restart = true` (par défaut), Rusty SRCDS fait tourner le serveur sous un petit superviseur. Si le serveur crashe ou s'arrête de façon inattendue, il est relancé après quelques secondes avec les mêmes options de lancement. Un arrêt volontaire (`quit`, `exit`, Ctrl+C ou le bouton stop de votre panel) l'arrête définitivement.
+Avec `auto_restart = true` (par défaut), Rusty SRCDS fait tourner le serveur sous un petit superviseur. Si le serveur crashe ou s'arrête de façon inattendue, il est relancé après environ une seconde avec les mêmes options de lancement. Un arrêt volontaire (`quit`, `exit`, Ctrl+C ou le bouton stop de votre panel) l'arrête définitivement.
 
 Si le serveur crashe juste après chaque démarrage (par exemple un addon cassé ou un port déjà utilisé), le délai entre deux tentatives augmente jusqu'à 60 secondes au lieu de redémarrer en boucle.
 
@@ -255,7 +256,11 @@ Mettez `auto_restart = false`, ou ajoutez `-norestart` aux options de lancement,
 
 Quand le serveur crashe, la console (et `lemni_crash.log`) affiche le fichier et la ligne Lua qui tournaient, par exemple `addons/monaddon/lua/autorun/server/sv_props.lua:128`, pour savoir quel addon regarder.
 
-Les boucles infinies ne peuvent plus geler le serveur : le code Lua qui tourne `lua_loop_timeout` secondes (10 par défaut) sans que le serveur termine une frame est arrêté avec une erreur Lua normale qui donne le fichier et la ligne, et le serveur continue de tourner. Cela marche aussi dans les boucles compilées par LuaJIT.
+Les boucles infinies ne peuvent plus geler le serveur : le code Lua qui tourne `lua_loop_timeout` secondes (10 par défaut) sans que le serveur termine une frame est arrêté avec une erreur Lua normale qui donne le fichier et la ligne, et le serveur continue de tourner. Cela marche aussi dans les boucles compilées par LuaJIT, dans un `string.find` ou un `string.gsub` dont le motif est trop long à chercher, et dans une requête SQL sans fin.
+
+Si rien ne peut arrêter ce qui gèle le serveur (un module binaire, par exemple), le processus est arrêté après 60 secondes sans tick, ou six fois `lua_loop_timeout` si c'est plus long, et le superviseur le relance.
+
+Une erreur interne du serveur coûte le tick où elle se produit, et le serveur continue. Au-delà de 10 en 10 secondes, il redémarre. Un joueur dont les messages en provoquent plusieurs est exclu.
 
 Avec `crash_quarantine = true` (par défaut), le hook ou le timer qui a fait crasher ou geler le serveur est retiré après la reprise (tout de suite pour un gel, après le redémarrage pour un crash) et une ligne dans la console le nomme. Ceux qui ont été retirés sont listés dans `garrysmod/data/lemni_quarantine.txt` : supprimez une ligne pour autoriser de nouveau ce hook ou ce timer, par exemple après une mise à jour de l'addon.
 
@@ -292,9 +297,13 @@ Sous Linux, les modules qui cherchent eux-mêmes `lua_shared.so` par son chemin 
 
 ## Authentification Steam
 
-Les joueurs sont validés par Steam comme sur le serveur d'origine. Un joueur dont le ticket Steam est refusé, ou que Steam signale comme banni, connecté ailleurs ou ne possédant plus le jeu, est déconnecté. Un joueur n'est jamais expulsé simplement parce que Steam tarde à répondre.
+Les joueurs sont validés par Steam comme sur le serveur d'origine. Un joueur dont le ticket Steam est refusé, ou que Steam signale comme banni, connecté ailleurs ou ne possédant plus le jeu, est déconnecté. Un joueur n'est jamais expulsé simplement parce que Steam tarde à répondre, mais il attend sur l'écran de chargement : personne n'entre en jeu sous un Steam ID qui n'est pas confirmé.
 
 Les joueurs sont refusés tant que le serveur n'est pas connecté à Steam, pour que personne ne puisse entrer avec un faux Steam ID pendant le démarrage ou quand Steam est en panne. Si Steam ne peut pas être chargé au démarrage, le serveur réessaie toutes les 60 secondes. Lancez le serveur avec `-insecure` pour laisser entrer les joueurs sans connexion Steam fonctionnelle (les tickets restent vérifiés quand Steam est disponible, VAC est désactivé), ou utilisez `sv_lan 1` pour un serveur LAN.
+
+## Requêtes web
+
+Comme sur le serveur officiel, `http.Fetch`, `http.Post` et `HTTP` ne peuvent pas joindre le serveur lui-même ni son réseau local (`127.0.0.1`, `192.168.x.x`...). Si un addon a besoin d'un programme de la même machine, un bot ou un panneau web par exemple, ajoutez l'option de lancement `-allowlocalhttp`.
 
 ## Mises à jour automatiques
 

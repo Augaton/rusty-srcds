@@ -27,7 +27,8 @@ impl Server {
             if tick >= b.0 + window {
                 *b = (tick, 0);
             }
-            b.1 += data.bits / 8;
+            // Each message is a packet for every listener, however short it is.
+            b.1 += data.bits.div_ceil(8) + 28;
             if b.1 > max_bytes_per_sec {
                 return;
             }

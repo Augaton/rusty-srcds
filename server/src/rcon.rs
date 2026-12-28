@@ -56,9 +56,29 @@ enum ReadErr {
     Http,
 }
 
-fn read_packet(s: &mut TcpStream, max_body: usize) -> Result<(i32, i32, Vec<u8>), ReadErr> {
+/// Fills `b`. With `until`, all of it must arrive by then: a timeout per read lets a client that sends a byte now and
+/// then keep its connection, and with it one of the few that `sv_rcon_maxconnections` allows.
+fn read_full(s: &mut TcpStream, mut b: &mut [u8], until: Option<Instant>) -> Result<(), ReadErr> {
+    while !b.is_empty() {
+        if let Some(t) = until {
+            let left = t.saturating_duration_since(Instant::now());
+            if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+                return Err(ReadErr::Io);
+            }
+        }
+        match s.read(b) {
+            Ok(0) => return Err(ReadErr::Io),
+            Ok(n) => b = &mut b[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(ReadErr::Io),
+        }
+    }
+    Ok(())
+}
+
+fn read_packet(s: &mut TcpStream, max_body: usize, until: Option<Instant>) -> Result<(i32, i32, Vec<u8>), ReadErr> {
     let mut h = [0u8; 4];
-    s.read_exact(&mut h).map_err(|_| ReadErr::Io)?;
+    read_full(s, &mut h, until)?;
     if matches!(&h, b"GET " | b"POST" | b"HEAD" | b"PUT " | b"OPTI" | b"DELE" | b"PATC" | b"CONN" | b"TRAC") || (h[0] == 0x16 && h[1] == 0x03 && h[2] <= 0x04) {
         return Err(ReadErr::Http);
     }
@@ -71,7 +91,7 @@ fn read_packet(s: &mut TcpStream, max_body: usize) -> Result<(i32, i32, Vec<u8>)
         return Err(ReadErr::TooBig);
     }
     let mut b = vec![0u8; size];
-    s.read_exact(&mut b).map_err(|_| ReadErr::Io)?;
+    read_full(s, &mut b, until)?;
     let id = i32::from_le_bytes(b[0..4].try_into().unwrap());
     let ty = i32::from_le_bytes(b[4..8].try_into().unwrap());
     let body = &b[8..];
@@ -168,14 +188,14 @@ fn register_failure(sh: &Shared, ip: IpAddr) -> (bool, u32) {
 
 fn handle(mut s: TcpStream, peer: SocketAddr, sh: &Shared) {
     let auth_timeout = Duration::from_secs_f32(sh.cvars.float("sv_rcon_authtimeout").clamp(1.0, 600.0));
-    let _ = s.set_read_timeout(Some(auth_timeout));
+    let mut login_by = Some(Instant::now() + auth_timeout);
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
     let _ = s.set_nodelay(true);
     let mut authed_with: Option<String> = None;
     let mut attempts = 0u32;
     loop {
         let max_body = if authed_with.is_some() { sh.cvars.int("sv_rcon_maxpacketsize").max(64) as usize } else { 4096 };
-        let (id, ty, body) = match read_packet(&mut s, max_body) {
+        let (id, ty, body) = match read_packet(&mut s, max_body, login_by) {
             Ok(p) => p,
             Err(ReadErr::Http) => {
                 tracing::warn!("{} tried to get banned using the HTTP(S) request to RCON", peer.ip());
@@ -193,7 +213,7 @@ fn handle(mut s: TcpStream, peer: SocketAddr, sh: &Shared) {
         if let Some(pw) = &authed_with {
             if *pw != sh.cvars.string("rcon_password") {
                 authed_with = None;
-                let _ = s.set_read_timeout(Some(auth_timeout));
+                login_by = Some(Instant::now() + auth_timeout);
             }
         }
         match ty {
@@ -203,6 +223,7 @@ fn handle(mut s: TcpStream, peer: SocketAddr, sh: &Shared) {
                 let _ = write_packet(&mut s, id, RESPONSE_VALUE, b"");
                 if ok {
                     authed_with = Some(pw);
+                    login_by = None;
                     let _ = s.set_read_timeout(Some(Duration::from_secs(sh.cvars.int("sv_rcon_idletimeout").max(10) as u64)));
                     let _ = write_packet(&mut s, id, AUTH_RESPONSE, b"");
                     continue;
@@ -254,5 +275,31 @@ fn handle(mut s: TcpStream, peer: SocketAddr, sh: &Shared) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_that_sends_a_byte_now_and_then_is_let_go() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut slow = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (mut s, _) = l.accept().unwrap();
+        let sender = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if slow.write_all(&[20]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let start = Instant::now();
+        assert!(read_full(&mut s, &mut [0u8; 200], Some(start + Duration::from_millis(400))).is_err());
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(390) && took < Duration::from_millis(1500), "{took:?}");
+        drop(s);
+        sender.join().unwrap();
     }
 }

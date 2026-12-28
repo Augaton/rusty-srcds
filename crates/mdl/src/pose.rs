@@ -1,4 +1,5 @@
 use crate::anim::{bone_defaults, concat, extract, quat48, quat64, quat_matrix, radian_euler_quat, vec48, BoneDefault, Mat34, Quat, R};
+use std::cell::Cell;
 use std::sync::Arc;
 
 const ANIM_RAWPOS: u8 = 0x01;
@@ -450,10 +451,14 @@ impl PoseModel {
         Some((pose, flags, wmap))
     }
 
-    pub fn accumulate(&self, pose: &mut [Bone], seq: usize, cycle: f32, weight: f32, poses: &[f32], depth: usize) {
-        if weight <= 0.0 || depth > 4 {
+    // `left` is the number of layers still allowed. In a damaged model, sequences that name each other as layers would
+    // take millions of them.
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate(&self, pose: &mut [Bone], seq: usize, cycle: f32, weight: f32, poses: &[f32], depth: usize, left: &Cell<u32>) {
+        if weight <= 0.0 || depth > 4 || left.get() == 0 {
             return;
         }
+        left.set(left.get() - 1);
         let Some((layer, flags, wmap)) = self.sequence_pose(seq, cycle, poses) else { return };
         if flags & STUDIO_DELTA != 0 {
             for (k, b) in pose.iter_mut().enumerate() {
@@ -477,12 +482,13 @@ impl PoseModel {
                 b.0 = [b.0[0] + (lp[0] - b.0[0]) * w, b.0[1] + (lp[1] - b.0[1]) * w, b.0[2] + (lp[2] - b.0[2]) * w];
             }
         }
-        self.autolayers(pose, seq, cycle, weight, poses, false, depth);
-        self.autolayers(pose, seq, cycle, weight, poses, true, depth);
+        self.autolayers(pose, seq, cycle, weight, poses, false, depth, left);
+        self.autolayers(pose, seq, cycle, weight, poses, true, depth, left);
         let _ = flags & (STUDIO_POST | STUDIO_LOOPING);
     }
 
-    fn autolayers(&self, pose: &mut [Bone], seq: usize, cycle: f32, weight: f32, poses: &[f32], post: bool, depth: usize) {
+    #[allow(clippy::too_many_arguments)]
+    fn autolayers(&self, pose: &mut [Bone], seq: usize, cycle: f32, weight: f32, poses: &[f32], post: bool, depth: usize, left: &Cell<u32>) {
         let Some((f, s)) = self.seq_offset(seq) else { return };
         let r = R(&f.data);
         let n = r.i32(s + 148).unwrap_or(0).clamp(0, 32) as usize;
@@ -522,7 +528,7 @@ impl PoseModel {
                 w = 3.0 * w * w - 2.0 * w * w * w;
             }
             let lc = if flags & STUDIO_AL_NOBLEND != 0 || flags & STUDIO_AL_XFADE != 0 { cycle } else { cycle };
-            self.accumulate(pose, target, lc, w * weight, poses, depth + 1);
+            self.accumulate(pose, target, lc, w * weight, poses, depth + 1, left);
         }
     }
 
@@ -557,29 +563,30 @@ impl PoseModel {
     }
 
     pub fn local_pose(&self, seq: i32, cycle: f32, poses: &[f32], layers: &[(i32, f32, f32, i32)]) -> Vec<Bone> {
+        let left = &Cell::new(1024);
         let mut pose = self.default_pose();
         if seq >= 0 {
             if let Some((p, flags, _)) = self.sequence_pose(seq as usize, cycle, poses) {
                 if flags & STUDIO_DELTA == 0 {
                     pose = p;
                 } else {
-                    self.accumulate(&mut pose, seq as usize, cycle, 1.0, poses, 0);
+                    self.accumulate(&mut pose, seq as usize, cycle, 1.0, poses, 0, left);
                 }
-                self.autolayers(&mut pose, seq as usize, cycle, 1.0, poses, false, 0);
+                self.autolayers(&mut pose, seq as usize, cycle, 1.0, poses, false, 0, left);
             }
         }
         let mut ordered: Vec<&(i32, f32, f32, i32)> = layers.iter().filter(|l| l.2 > 0.0 && l.0 >= 0).collect();
         ordered.sort_by_key(|l| l.3);
         for l in ordered {
-            self.accumulate(&mut pose, l.0 as usize, l.1, l.2, poses, 0);
+            self.accumulate(&mut pose, l.0 as usize, l.1, l.2, poses, 0, left);
         }
         for s in 0..self.seqs.len() {
             if s as i32 != seq && self.seq_flags(s) & STUDIO_AUTOPLAY != 0 {
-                self.accumulate(&mut pose, s, 0.0, 1.0, poses, 0);
+                self.accumulate(&mut pose, s, 0.0, 1.0, poses, 0, left);
             }
         }
         if seq >= 0 {
-            self.autolayers(&mut pose, seq as usize, cycle, 1.0, poses, true, 0);
+            self.autolayers(&mut pose, seq as usize, cycle, 1.0, poses, true, 0, left);
         }
         pose
     }

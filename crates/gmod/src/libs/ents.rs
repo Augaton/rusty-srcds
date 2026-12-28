@@ -805,7 +805,7 @@ fn pstat(kind: &str, key: &str) {
         return;
     }
     static M: std::sync::Mutex<Option<(std::collections::HashMap<String, u64>, std::time::Instant)>> = std::sync::Mutex::new(None);
-    let mut g = M.lock().unwrap();
+    let mut g = M.lock().unwrap_or_else(|e| e.into_inner());
     let (m, t) = g.get_or_insert_with(|| (std::collections::HashMap::new(), std::time::Instant::now()));
     *m.entry(format!("{kind}:{key}")).or_insert(0) += 1;
     if t.elapsed().as_secs() >= 10 {
