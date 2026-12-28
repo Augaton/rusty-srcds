@@ -309,9 +309,10 @@ impl Ctx {
     pub fn resolve_lua_path(&self, path: &str) -> Option<(String, Vec<u8>)> {
         let sh = self.shared.lock();
         let p = vfs::normalize(path);
+        // `normalize` drops the ".." that go above the start of a path: the folder must be there first.
         if let Some(cur) = sh.include_stack.last() {
             if let Some(dir) = cur.rfind('/').map(|i| &cur[..i]) {
-                let rel = format!("{dir}/{p}");
+                let rel = vfs::normalize(&format!("{dir}/{path}"));
                 if let Some(d) = sh.vfs.read(&rel, PathId::Game).filter(|d| !d.is_empty()) {
                     return Some((rel, d));
                 }
@@ -326,7 +327,7 @@ impl Ctx {
         if let Some((root, ldir)) = sh.include_stack.last().and_then(|c| logical_dir(c)) {
             if !ldir.is_empty() {
                 for pre in sh.lua_paths.iter().map(|s| s.as_str()).chain(std::iter::once(root.as_str())) {
-                    let full = format!("{pre}{ldir}/{p}");
+                    let full = vfs::normalize(&format!("{pre}{ldir}/{path}"));
                     if let Some(d) = sh.vfs.read(&full, PathId::Game).filter(|d| !d.is_empty()) {
                         return Some((full, d));
                     }
@@ -498,7 +499,7 @@ impl Ctx {
                 let mut found = None;
                 if let Some(cur) = sh.include_stack.last() {
                     if let Some(dir) = cur.rfind('/').map(|i| &cur[..i]) {
-                        let rel = format!("{dir}/{p}");
+                        let rel = vfs::normalize(&format!("{dir}/{orig}"));
                         if ok(&sh, &rel) {
                             found = Some(rel);
                         }
@@ -517,7 +518,7 @@ impl Ctx {
                     if let Some((root, ldir)) = sh.include_stack.last().and_then(|c| logical_dir(c)) {
                         if !ldir.is_empty() {
                             for pre in sh.lua_paths.iter().map(|s| s.as_str()).chain(std::iter::once(root.as_str())) {
-                                let f = format!("{pre}{ldir}/{p}");
+                                let f = vfs::normalize(&format!("{pre}{ldir}/{orig}"));
                                 if ok(&sh, &f) {
                                     found = Some(f);
                                     break;

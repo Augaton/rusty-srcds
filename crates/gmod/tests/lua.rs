@@ -169,6 +169,42 @@ fn iterators_follow_the_entity_list() {
     assert_eq!(seen(), ("b".into(), "b".into()), "after a disconnection");
 }
 
+/// Helix loads its database this way: `include("../libs/sv_database.lua")` from `core/meta`.
+#[test]
+fn parent_folders_start_from_the_calling_file() {
+    let _alone = alone();
+    let vfs = Arc::new(vfs::Vfs::new());
+    let e = env_with("parent", cvar::Registry::new(), vfs.clone());
+    let game = e.root.join("garrysmod");
+    let write = |path: &str, src: &str| {
+        let p = game.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, src).unwrap();
+    };
+    write("lua/t/target.lua", "GOT = 'parent'");
+    // Files of the same name, where the path leads once its ".." is lost.
+    write("lua/t/sub/target.lua", "GOT = 'own folder'");
+    write("lua/target.lua", "GOT = 'lua folder'");
+    write("lua/t/sub/caller.lua", r#"AddCSLuaFile("../target.lua") include("../target.lua")"#);
+    write("lua/t/sub/backslash.lua", r#"include("..\\target.lua")"#);
+    // An entity of a gamemode also sees the files of `lua/entities`.
+    write("lua/entities/shared_part.lua", "GOT = 'shared part'");
+    write("gamemodes/g/entities/entities/thing/init.lua", r#"AddCSLuaFile("../shared_part.lua") include("../shared_part.lua")"#);
+    write("../outside.lua", "GOT = 'outside'");
+    write("lua/t/sub/escape.lua", r#"include("../../../../outside.lua") include("../../../../../outside.lua")"#);
+    vfs.mount_dir("test", vfs::Tag::Base, &game).unwrap();
+    let got = |path: &str| {
+        e.run::<()>("GOT = nil");
+        e.rt.include(path).unwrap();
+        e.run::<Option<String>>("return GOT")
+    };
+    assert_eq!(got("t/sub/caller.lua").as_deref(), Some("parent"));
+    assert_eq!(got("t/sub/backslash.lua").as_deref(), Some("parent"));
+    assert_eq!(got("g/entities/entities/thing/init.lua").as_deref(), Some("shared part"));
+    assert_eq!(got("t/sub/escape.lua"), None, "a path must not leave the game folder");
+    assert_eq!(e.rt.shared.lock().cs_files, ["lua/t/target.lua", "lua/entities/shared_part.lua"]);
+}
+
 #[test]
 fn timers_count_their_runs_and_survive_errors() {
     let _alone = alone();
