@@ -628,11 +628,11 @@ impl Collider {
         self.shape.compute_aabb(&self.pos)
     }
 
-    /// A box around the collider that costs nothing once the bounds of its shape are known. It is looser than
-    /// [`Self::compute_aabb`] when the collider is rotated, which reads every vertex of a convex shape.
+    /// A box around the collider at that position, which costs nothing once the bounds of its shape are known. It is
+    /// looser than [`Self::compute_aabb`] when the collider is rotated, which reads every vertex of a convex shape.
     #[cfg(feature = "std")]
-    pub fn quick_aabb(&self) -> Aabb {
-        self.local_aabb.get_or_init(|| self.shape.compute_local_aabb()).transform_by(&self.pos)
+    pub fn quick_aabb(&self, pose: &Pose) -> Aabb {
+        self.local_aabb.get_or_init(|| self.shape.compute_local_aabb()).transform_by(pose)
     }
 
     /// Computes the AABB including contact skin and prediction distance.

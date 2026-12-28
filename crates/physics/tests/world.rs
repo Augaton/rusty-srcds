@@ -663,6 +663,33 @@ fn model_traces_can_use_a_different_hull_from_the_sphere_body() {
 }
 
 #[test]
+fn a_moved_body_is_hit_at_its_new_place_before_the_next_step() {
+    let mut w = PhysWorld::new();
+    // Off the center of the body, so the turn moves it too: around (0, 20) once the body has turned.
+    let body = w.add_body(&CollisionShape::cuboid([10.0, -5.0, -5.0], [30.0, 5.0, 5.0]), 30.0, [0.0; 3], [0.0; 3], 1).unwrap();
+    w.step(DT);
+    let to = [500.0, 0.0, 0.0];
+    w.set_pos_ang(body, to, [0.0, 90.0, 0.0]);
+    for stepped in [false, true] {
+        let hits = |x: f32, y: f32, half: f32| w.sweep_box_body(body, [x, y, 100.0], [x, y, -100.0], [-half; 3], [half; 3]).is_some();
+        for half in [0.0, 2.0] {
+            assert!(hits(500.0, 20.0, half), "stepped {stepped}, box {half}: missed at the new place");
+            assert!(!hits(20.0, 0.0, half), "stepped {stepped}, box {half}: hit at the old place");
+        }
+        assert!(w.raycast_bodies([500.0, 20.0, 100.0], [500.0, 20.0, -100.0], &[body]).is_some(), "stepped {stepped}");
+        assert!(w.raycast_bodies([20.0, 0.0, 100.0], [20.0, 0.0, -100.0], &[body]).is_none(), "stepped {stepped}");
+        let hull = w.body_hull(body).unwrap();
+        assert!(hull.sweep([500.0, 20.0, 100.0], [500.0, 20.0, -100.0], [0.0; 3], [0.0; 3]).is_some(), "stepped {stepped}");
+        for (lo, hi) in [w.get_aabb(body).unwrap(), (hull.mins, hull.maxs)] {
+            assert!((lo[0] - 495.0).abs() < 1.0 && (hi[0] - 505.0).abs() < 1.0 && (lo[1] - 10.0).abs() < 1.0 && (hi[1] - 30.0).abs() < 1.0, "stepped {stepped}: {lo:?} {hi:?}");
+        }
+        w.set_gravity([0.0; 3]);
+        w.set_velocity(body, [0.0; 3]);
+        w.step(DT);
+    }
+}
+
+#[test]
 fn impact_preserves_the_pre_collision_velocity_of_a_sleeping_body() {
     let mut w = PhysWorld::new();
     w.set_gravity([0.0; 3]);

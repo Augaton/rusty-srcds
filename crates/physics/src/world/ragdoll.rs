@@ -82,7 +82,7 @@ impl PhysWorld {
             let Some(rb) = self.world.bodies.get(b.0) else { continue };
             for c in rb.colliders() {
                 let Some(co) = self.world.colliders.get(*c) else { continue };
-                if let Some(hit) = co.shape().cast_ray_and_get_normal(co.position(), &ray, len, true) {
+                if let Some(hit) = co.shape().cast_ray_and_get_normal(&collider_pose(rb, co), &ray, len, true) {
                     let f = hit.time_of_impact / len;
                     if best.map(|x| f < x.fraction).unwrap_or(true) {
                         best = Some(BodyHit { body: *b, fraction: f, pos: from_m(ray.point_at(hit.time_of_impact)), normal: [hit.normal.x, hit.normal.y, hit.normal.z] });
@@ -106,7 +106,8 @@ impl PhysWorld {
         let hm = to_m(half) + Vector::splat(0.03);
         for c in rb.colliders() {
             let Some(co) = self.world.colliders.get(*c) else { continue };
-            let bb = co.quick_aabb();
+            let pose = collider_pose(rb, co);
+            let bb = co.quick_aabb(&pose);
             if !seg_hits_box(o, d, bb.mins - hm, bb.maxs + hm) {
                 continue;
             }
@@ -116,16 +117,16 @@ impl PhysWorld {
                     continue;
                 }
                 let ray = Ray::new(to_m(ctr), d / len);
-                if let Some(hit) = co.shape().cast_ray_and_get_normal(co.position(), &ray, len, true) {
+                if let Some(hit) = co.shape().cast_ray_and_get_normal(&pose, &ray, len, true) {
                     let f = hit.time_of_impact / len;
-                    let ss = hit.time_of_impact <= 0.0 && co.shape().contains_point(co.position(), to_m(ctr));
+                    let ss = hit.time_of_impact <= 0.0 && co.shape().contains_point(&pose, to_m(ctr));
                     if best.map(|b| f < b.0).unwrap_or(true) {
                         best = Some((f, [hit.normal.x, hit.normal.y, hit.normal.z], ss));
                     }
                 }
                 continue;
             }
-            if let Some(h) = super::sat::Hull::from_shape(co.shape(), co.position()) {
+            if let Some(h) = super::sat::Hull::from_shape(co.shape(), &pose) {
                 match h.sweep_box(pos1.translation, cub.half_extents, d) {
                     Some(super::sat::SatHit::Start { depth, normal }) => {
                         if !(depth < 0.001 && d.length_squared() > 1e-12 && normal.dot(d) >= 0.0) {
@@ -141,10 +142,10 @@ impl PhysWorld {
                 }
                 continue;
             }
-            if rapier3d::parry::query::intersection_test(&pos1, &cub, co.position(), co.shape()).map(|r| r.intersecting).unwrap_or(false) {
+            if rapier3d::parry::query::intersection_test(&pos1, &cub, &pose, co.shape()).map(|r| r.intersecting).unwrap_or(false) {
                 let mut n = [0.0f32, 0.0, 1.0];
                 let mut skip = false;
-                if let Ok(Some(c)) = rapier3d::parry::query::contact(&pos1, &cub, co.position(), co.shape(), 0.0) {
+                if let Ok(Some(c)) = rapier3d::parry::query::contact(&pos1, &cub, &pose, co.shape(), 0.0) {
                     let nn = -c.normal1;
                     if c.dist > -0.001 && d.length_squared() > 1e-12 && nn.dot(d) >= 0.0 {
                         skip = true;
@@ -157,7 +158,7 @@ impl PhysWorld {
                 continue;
             }
             let opts = rapier3d::parry::query::ShapeCastOptions { max_time_of_impact: 1.0, target_distance: 0.0, stop_at_penetration: true, compute_impact_geometry_on_penetration: true };
-            if let Ok(Some(hit)) = rapier3d::parry::query::cast_shapes(&pos1, d, &cub, co.position(), Vector::ZERO, co.shape(), opts) {
+            if let Ok(Some(hit)) = rapier3d::parry::query::cast_shapes(&pos1, d, &cub, &pose, Vector::ZERO, co.shape(), opts) {
                 let f = hit.time_of_impact;
                 let ss = f <= 0.0 && matches!(hit.status, rapier3d::parry::query::ShapeCastStatus::PenetratingOrWithinTargetDist);
                 let n = [-hit.normal1.x, -hit.normal1.y, -hit.normal1.z];

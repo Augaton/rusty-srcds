@@ -227,13 +227,14 @@ impl PhysWorld {
             if !co.is_enabled() || co.is_sensor() {
                 continue;
             }
-            let a = co.compute_aabb();
+            let pose = collider_pose(rb, co);
+            let a = co.shape().compute_aabb(&pose);
             let (mn, mx) = (from_m(a.mins), from_m(a.maxs));
             for k in 0..3 {
                 lo[k] = lo[k].min(mn[k]);
                 hi[k] = hi[k].max(mx[k]);
             }
-            parts.push((co.shared_shape().clone(), *co.position()));
+            parts.push((co.shared_shape().clone(), pose));
         }
         if parts.is_empty() {
             return None;

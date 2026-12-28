@@ -1638,7 +1638,7 @@ impl PhysWorld {
         let mut out: Option<(Vector, Vector)> = None;
         for c in b.colliders() {
             let Some(co) = self.world.colliders.get(*c) else { continue };
-            let a = co.compute_aabb();
+            let a = co.shape().compute_aabb(&collider_pose(b, co));
             out = Some(match out {
                 None => (a.mins, a.maxs),
                 Some((mn, mx)) => (mn.min(a.mins), mx.max(a.maxs)),
@@ -2970,6 +2970,11 @@ pub fn angles_to_quat(ang: [f32; 3]) -> Rotation {
 pub fn quat_to_angles(q: Rotation) -> [f32; 3] {
     let (yaw, pitch, roll) = q.to_euler(EulerRot::ZYX);
     [pitch / DEG, yaw / DEG, roll / DEG]
+}
+
+/// Where a collider of the body is now. Its own position only follows the body at the next step.
+fn collider_pose(body: &RigidBody, collider: &Collider) -> Pose {
+    collider.position_wrt_parent().map_or(*collider.position(), |local| *body.position() * *local)
 }
 
 fn make_pose(pos: [f32; 3], ang: [f32; 3]) -> Pose {
