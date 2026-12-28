@@ -20,11 +20,15 @@ fn env(name: &str, cvars: cvar::Registry) -> Env {
 }
 
 fn env_with(name: &str, cvars: cvar::Registry, vfs: Arc<vfs::Vfs>) -> Env {
+    env_printing(name, cvars, vfs, Arc::new(|_: &str| {}))
+}
+
+fn env_printing(name: &str, cvars: cvar::Registry, vfs: Arc<vfs::Vfs>, print: gmod::Output) -> Env {
     let root = std::env::temp_dir().join(format!("lemni_lua_test_{}_{name}", std::process::id()));
     let game = root.join("garrysmod");
     std::fs::create_dir_all(game.join("data")).unwrap();
     std::fs::create_dir_all(game.join("cfg")).unwrap();
-    let rt = gmod::Runtime::new(vfs, cvars, Arc::new(|_: &str| {}), game.join("data")).unwrap();
+    let rt = gmod::Runtime::new(vfs, cvars, print, game.join("data")).unwrap();
     Env { rt, root }
 }
 
@@ -1246,5 +1250,38 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
         ("attack('prop', 0, {})", "damage 10 max 10"),
     ] {
         assert_eq!(e.run::<String>(&format!("return {attack}")), seen, "{attack}");
+    }
+}
+
+/// A scripted weapon on the ground has no OnTakeDamage: the damage must not raise an error, which cut explosions short.
+/// The error of a function of an addon names the addon and tells the calls that led to it.
+#[test]
+fn damage_to_a_scripted_entity_reports_its_errors() {
+    let _alone = alone();
+    let printed = Arc::new(Mutex::new(String::new()));
+    let sink = printed.clone();
+    let e = env_printing("scripted_damage", cvar::Registry::new(), Arc::new(vfs::Vfs::new()), Arc::new(move |s: &str| sink.lock().unwrap().push_str(s)));
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("I", ienv.get::<mlua::Value>("__lemni_int").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("ENTITY", wrap.call::<mlua::Value>((5, 1, "test_weapon")).unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        I.E.serial = function() return 1 end
+        hook = { Call = function() end }
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        I.SCRIPTED[ENTITY:EntIndex()], I.TABLES[ENTITY] = ENTITY, {}
+        function HURT() local d = DamageInfo() d:SetDamage(10) ENTITY:TakeDamageInfo(d) end
+        HURT()
+        "#,
+    );
+    assert_eq!(*printed.lock().unwrap(), "");
+    let addon = "local function deeper(t) return t.missing.field end\nI.TABLES[ENTITY].OnTakeDamage = function(self, dmg) deeper(self:GetTable()) end";
+    e.rt.lua.load(addon).set_name("@addons/my_addon/lua/entities/test_weapon.lua").exec().unwrap();
+    e.run::<()>("HURT()");
+    let printed = printed.lock().unwrap();
+    for part in ["[my_addon] addons/my_addon/lua/entities/test_weapon.lua:1: attempt to index field 'missing' (a nil value)", "\n  1. deeper - addons/my_addon/lua/entities/test_weapon.lua:1\n", " - addons/my_addon/lua/entities/test_weapon.lua:2\n    3. TakeDamageInfo - [C]:-1\n"] {
+        assert!(printed.contains(part), "{part:?} is not in {printed:?}");
     }
 }

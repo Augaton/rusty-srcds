@@ -1606,9 +1606,7 @@ local function shoot_once(st, target, now)
 		local t = TABLES[w]
 		local f = t and (t.NPCShoot_Primary or t.PrimaryAttack)
 		if f then
-			local ok, err
-			if t.NPCShoot_Primary then ok, err = pcall(f, w, src, dir) else ok, err = pcall(f, w) end
-			if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+			if t.NPCShoot_Primary then xpcall(f, __lemni_errhandler, w, src, dir) else xpcall(f, __lemni_errhandler, w) end
 		end
 		return
 	end
@@ -2681,8 +2679,7 @@ local function task_fail(st, why)
 	if TABLES[st.e] and TABLES[st.e].OnTaskFailed then call_ent(st.e, "OnTaskFailed", 0, why or "") return end
 	local t = TABLES[st.e]
 	if t and t.ScheduleFinished then
-		local ok, err = pcall(t.ScheduleFinished, st.e)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(t.ScheduleFinished, __lemni_errhandler, st.e)
 	end
 end
 
@@ -2948,13 +2945,11 @@ local function lua_npc_think(st, now)
 	sched_tick(st, now)
 	local f = t and t.RunAI
 	if type(f) == "function" then
-		local ok, err = pcall(f, e)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(f, __lemni_errhandler, e)
 	elseif not st.sched then
 		local sel = t and t.SelectSchedule
 		if type(sel) == "function" then
-			local ok, err = pcall(sel, e)
-			if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+			xpcall(sel, __lemni_errhandler, e)
 		end
 	end
 	if st.task then task_tick(st, now) end

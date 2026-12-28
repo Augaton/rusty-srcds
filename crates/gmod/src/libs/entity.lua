@@ -1234,14 +1234,15 @@ do
 	end
 end
 
+-- Always returns a value, even without the function: `tonumber()` refuses a call that returns none.
 local function call_ent(e, name, ...)
 	local t = TABLES[e]
 	local f = t and rawget(t, name)
 	if type(f) == "function" then
-		local ok, a, b = pcall(f, e, ...)
-		if not ok then ErrorNoHalt(tostring(a) .. "\n") return nil end
-		return a, b
+		local ok, a, b = xpcall(f, __lemni_errhandler, e, ...)
+		if ok then return a, b end
 	end
+	return nil
 end
 
 local CLASS_ALIAS = {
@@ -1533,8 +1534,7 @@ function __lemni_ent_think(now)
 							if o:DistToSqr(hp[i]) <= hib_d2 then far = false break end
 						end
 					end
-					local ok, r = pcall(f, e)
-					if not ok then ErrorNoHalt(tostring(r) .. "\n") end
+					local ok, r = xpcall(f, __lemni_errhandler, e)
 					local wait = THINK_WAIT[e]
 					if not ok then
 						THINK_NEXT[idx] = think_tick(now + 0.2)
@@ -1974,8 +1974,7 @@ function WeaponMeta:SetHoldType(h)
 	if hi and hi > 0 then E.setstr(hi, "prop:m_strHoldType", tostring(h)) end
 	local f = self.SetWeaponHoldType
 	if type(f) == "function" then
-		local ok, err = pcall(f, self, h)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(f, __lemni_errhandler, self, h)
 	end
 end
 function WeaponMeta:GetHoldType() local t = TABLES[self] return state(self).holdtype or (t and t.HoldType) or "normal" end
@@ -3652,8 +3651,8 @@ fire_bullets_body = function(self, bullet, suppress)
 		dmg:SetAmmoType(ammoid)
 		local cbres
 		if bullet.Callback then
-			local ok, r = pcall(bullet.Callback, attacker, tr, dmg)
-			if not ok then ErrorNoHalt(tostring(r) .. "\n") else cbres = r end
+			local ok, r = xpcall(bullet.Callback, __lemni_errhandler, attacker, tr, dmg)
+			if ok then cbres = r end
 		end
 		local ent = tr.Entity
 		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) and E.trace_hooks(ent, dmg, tr.Normal, tr) then
@@ -4795,8 +4794,7 @@ function CALLBACKS.run(e, name, ...)
 	for i = 1, list.n do
 		local f = list[i]
 		if f then
-			local ok, err = pcall(f, e, ...)
-			if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+			xpcall(f, __lemni_errhandler, e, ...)
 		end
 	end
 end
@@ -5166,7 +5164,7 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 			ACTIVATOR, CALLER = activator or NULL, caller or NULL
 			TRIGGER_PLAYER = (IsValid(activator) and activator:IsPlayer()) and activator or NULL
 			local f = CompileString(code, "lua_run#" .. idx, false)
-			if type(f) == "function" then local ok, err = pcall(f) if not ok then ErrorNoHalt(tostring(err) .. "\n") end else ErrorNoHalt(tostring(f) .. "\n") end
+			if type(f) == "function" then xpcall(f, __lemni_errhandler) else ErrorNoHalt(tostring(f) .. "\n") end
 			ACTIVATOR, CALLER, TRIGGER_PLAYER = nil, nil, nil
 		end
 		return true

@@ -1065,9 +1065,10 @@ pub(crate) fn is_internal_src(src: &str) -> bool {
 fn render_frames(mut frames: Vec<Frame>) -> String {
     let mut collapsed: Vec<Frame> = Vec::with_capacity(frames.len());
     for f in frames.drain(..) {
+        // What our own Lua code calls, `xpcall` for example, is a detail: only the function that the addon called is shown.
         if f.native {
             if let Some(last) = collapsed.last_mut() {
-                if last.native && last.loc == "internal" && f.loc == "internal" {
+                if last.native && f.loc == "internal" {
                     *last = f;
                     continue;
                 }

@@ -35,8 +35,7 @@ function __lemni_fire_event(name, data)
 	if __lemni_netevent then __lemni_netevent(name, data) end
 	if not E.event_listened(name) then return end
 	if hook and hook.Call then
-		local ok, err = pcall(__lemni_hc3, name, nil, data)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(__lemni_hc3, __lemni_errhandler, name, nil, data)
 	end
 end
 local fire = __lemni_fire_event

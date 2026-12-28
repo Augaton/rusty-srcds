@@ -352,8 +352,7 @@ local function nw2set(self, kind, k, v)
 	local oldv = old and old.v
 	if old and old.kind == kind and oldv == v then return end
 	if hook and hook.Run then
-		local ok, err = pcall(nw2hook, self, k, oldv, v)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(nw2hook, __lemni_errhandler, self, k, oldv, v)
 	end
 	if v == nil then t[k] = nil elseif old then old.kind, old.v = kind, v else t[k] = { kind = kind, v = v } end
 	nw2push(i, kind or (old and old.kind) or "Float", k, v)
@@ -426,7 +425,7 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 		local t = NWVARS[self]
 		local old = t and t[k]
 		local p = NWP[self] and NWP[self][k]
-		if p and old ~= v then local ok, err = pcall(p, self, k, old, v) if not ok then ErrorNoHalt(tostring(err) .. "\n") end end
+		if p and old ~= v then xpcall(p, __lemni_errhandler, self, k, old, v) end
 		base(self, k, v)
 	end
 	EntityMeta["SetNW" .. kind] = setter
@@ -1201,8 +1200,7 @@ local function ragbuild_think()
 			RAGB[e] = nil
 		elseif r.fn then
 			r.pos, r.ang, r.stopped = {}, {}, nil
-			local ok, err = pcall(r.fn, e)
-			if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+			xpcall(r.fn, __lemni_errhandler, e)
 		end
 	end
 end
@@ -1823,10 +1821,8 @@ local function motion_think(dt)
 			if type(f) == "function" then
 				for _, p in ipairs(objs) do
 					if IsValid(p) and p:IsMotionEnabled() and not p:IsAsleep() then
-						local ok, a, l, mode = pcall(f, e, p, dt)
-						if not ok then
-							ErrorNoHalt(tostring(a) .. "\n")
-						elseif mode and mode ~= (SIM_NOTHING or 0) then
+						local ok, a, l, mode = xpcall(f, __lemni_errhandler, e, p, dt)
+						if ok and mode and mode ~= (SIM_NOTHING or 0) then
 							local ang, lin = isvector(a) and a or V(0, 0, 0), isvector(l) and l or V(0, 0, 0)
 							if mode == (SIM_LOCAL_ACCELERATION or 1) or mode == (SIM_LOCAL_FORCE or 2) then
 								local pa = p:GetAngles()
@@ -1903,9 +1899,8 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	if not IsValid(e) then return false end
 	local h = GENERIC_INPUTS[string.lower(tostring(input or ""))]
 	if h then
-		local ok, r = pcall(h, e, param, activator or NULL, caller or NULL)
-		if not ok then ErrorNoHalt(tostring(r) .. "\n") return false end
-		return r == true
+		local ok, r = xpcall(h, __lemni_errhandler, e, param, activator or NULL, caller or NULL)
+		return ok and r == true
 	end
 	return false
 end
@@ -1918,8 +1913,7 @@ function EntityMeta:Use(activator, caller, usetype, value)
 	local t = TABLES[self]
 	local f = t and rawget(t, "Use")
 	if type(f) == "function" then
-		local ok, err = pcall(f, self, activator, caller, usetype or USE_TOGGLE or 3, value or 0)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+		xpcall(f, __lemni_errhandler, self, activator, caller, usetype or USE_TOGGLE or 3, value or 0)
 		return
 	end
 	if __lemni_entity_use then __lemni_entity_use(self, activator, caller, usetype, value) return end

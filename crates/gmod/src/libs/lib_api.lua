@@ -187,8 +187,7 @@ function __lemni_pvs_extras(receivers)
 			end
 			if run then
 				PVS_EXTRA = {}
-				local ok, err = pcall(__lemni_hc3, "SetupPlayerVisibility", GAMEMODE, p, IsValid(ve) and ve or p)
-				if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+				xpcall(__lemni_hc3, __lemni_errhandler, "SetupPlayerVisibility", GAMEMODE, p, IsValid(ve) and ve or p)
 				for _, v in ipairs(PVS_EXTRA) do
 					list = list or {}
 					list[#list + 1] = { v.x, v.y, v.z }
