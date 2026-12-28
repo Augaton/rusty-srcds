@@ -405,6 +405,85 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
     assert!(after && !reload && (4.0..=4.1).contains(&rest), "the police rests: {rest}");
 }
 
+/// Addons ask for a condition by the number of the COND table. The answers are those of the stock server.
+#[test]
+fn npc_conditions_answer_by_number() {
+    let _alone = alone();
+    let e = env("npc_conditions", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("NPC", wrap.call::<mlua::Value>((5, 1, "npc_test")).unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        NOW, GATHERED = 100, 0
+        function CurTime() return NOW end
+        FOE = setmetatable({}, { __index = { IsPlayer = function() return false end } })
+        function IsValid(e) return e == FOE end
+        function N.disp() return D_HT, PRIORITY end
+        N.candidates = function() return {} end
+        ST = { e = NPC, brain = "sched", conds = { COND_SEE_ENEMY = true }, mem = { [FOE] = { last = 100 } } }
+        N.NPCS[NPC:EntIndex()] = ST
+        function HAS(...) local o = {} for i, name in ipairs({ ... }) do o[i] = NPC:HasCondition(COND[name]) end return unpack(o) end
+        "#,
+    );
+    assert_eq!(e.run::<(bool, bool)>("return HAS('SEE_ENEMY', 'NEW_ENEMY')"), (true, false));
+    assert!(e.run::<bool>("return NPC:HasCondition('10') and NPC:HasCondition(1000000010) and not NPC:HasCondition(-1) and not NPC:HasCondition(300)"));
+    assert!(e.run::<bool>("return not pcall(NPC.HasCondition, NPC, 'COND_SEE_ENEMY')"), "a name is not a number");
+    assert!(e.run::<bool>("NPC:SetCondition(COND.HEAR_DANGER) local set = HAS('HEAR_DANGER') NPC:ClearCondition(COND.HEAR_DANGER) return set and not HAS('HEAR_DANGER')"));
+    assert_eq!(e.run::<(String, String, f64, f64)>("return NPC:ConditionName(COND.SEE_ENEMY), NPC:ConditionName(200), NPC:ConditionID('COND_SEE_ENEMY'), NPC:ConditionID('SEE_ENEMY')"), ("COND_SEE_ENEMY".into(), "<<null>>".into(), 1000000010.0, -1.0));
+    // The priority of the relationship decides how a hated enemy counts, and the answer holds until the next think.
+    for (priority, want) in [(-1, (true, false, false)), (0, (false, true, false)), (10, (false, true, false)), (11, (false, false, true))] {
+        assert_eq!(e.run::<(bool, bool, bool)>(&format!("PRIORITY = {priority} ST.conds = {{}} return HAS('SEE_DISLIKE', 'SEE_HATE', 'SEE_NEMESIS')")), want, "priority {priority}");
+    }
+    assert!(e.run::<bool>("NPC:ClearCondition(COND.SEE_NEMESIS) return not HAS('SEE_NEMESIS')"));
+    // A brain without schedules gathers its conditions when an addon asks, at most every 0.1 seconds.
+    e.run::<()>("function AI.gather(st) GATHERED = GATHERED + 1 st.conds = { COND_SEE_ENEMY = true } end ST.brain, ST.conds = 'turret', {}");
+    assert_eq!(e.run::<(bool, f64)>("local a, b = HAS('SEE_ENEMY', 'SEE_ENEMY') return a and b, GATHERED"), (true, 1.0));
+    assert_eq!(e.run::<f64>("NOW = 100.2 HAS('SEE_ENEMY') return GATHERED"), 2.0);
+}
+
+/// Any wound counts as light damage and one of more than 20 as heavy, whatever the health, until the think that follows.
+#[test]
+fn a_wound_sets_the_damage_conditions() {
+    let _alone = alone();
+    let e = env("npc_wounds", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("NPC", wrap.call::<mlua::Value>((5, 1, "npc_test")).unwrap()).unwrap();
+    g.set("I", ienv.get::<mlua::Value>("__lemni_int").unwrap()).unwrap();
+    g.set("__lemni_metas", ienv.get::<mlua::Value>("__lemni_metas").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local E, EM = I.E, __lemni_metas.Entity
+        E.serial, E.setint = function() return 1 end, function() end
+        EM.Health, EM.GetPos = function() return 1000 end, function() return Vector(0, 0, 0) end
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        function N.nearest_player() end
+        -- Returns light and heavy right after the wounds, at the next think, and at the one after.
+        function WOUND(class, ...)
+            local st = { e = NPC, npc = true, class = class, brain = "sched", def = N.DEFS[class], cls = 0, blood = -1, idx = NPC:EntIndex(), conds = {}, mem = {}, entrel = {}, classrel = {}, enemy = NULL, next_pain = math.huge }
+            N.NPCS[st.idx], N.ANIM[st.idx] = st, st
+            for _, amount in ipairs({ ... }) do local d = DamageInfo() d:SetDamage(amount) NPC:TakeDamageInfo(d) end
+            local o = {}
+            for i = 1, 3 do
+                o[i] = (NPC:HasCondition(COND.LIGHT_DAMAGE) and "L" or "-") .. (NPC:HasCondition(COND.HEAVY_DAMAGE) and "H" or "-")
+                AI.gather(st, CurTime() + i)
+            end
+            return table.concat(o, " ")
+        end
+        "#,
+    );
+    for (class, wounds, want) in [("npc_zombie", "1", "L- L- --"), ("npc_zombie", "20", "L- L- --"), ("npc_zombie", "21", "LH LH --"), ("npc_zombie", "30, 5", "LH LH --"), ("npc_hunter", "40", "L- L- --"), ("npc_hunter", "60", "LH LH --")] {
+        assert_eq!(e.run::<String>(&format!("return WOUND('{class}', {wounds})")), want, "{class}: {wounds}");
+    }
+}
+
 /// The fields of an NPC based on lemni_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
 #[test]
 fn npc_base_reads_its_fields() {

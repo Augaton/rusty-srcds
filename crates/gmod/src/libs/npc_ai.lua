@@ -601,15 +601,12 @@ function AI.gather(st, now)
 		local clip = st.clip or st.wdef.clip
 		if clip <= 0 then C.COND_NO_PRIMARY_AMMO = true elseif clip < st.wdef.clip / 4 then C.COND_LOW_PRIMARY_AMMO = true end
 	end
-	local hp = e:Health()
-	local last = st.last_hp or hp
-	if hp < last then
-		local lost = last - hp
-		if lost >= (e:GetMaxHealth() * 0.2) then C.COND_HEAVY_DAMAGE = true else C.COND_LIGHT_DAMAGE = true end
+	if st.hurt then
+		C.COND_LIGHT_DAMAGE, C.COND_HEAVY_DAMAGE = true, st.heavy or nil
 		if now - (st.last_dmg_cond or -10) < 1.0 then C.COND_REPEATED_DAMAGE = true end
 		st.last_dmg_cond = now
+		st.hurt = nil
 	end
-	st.last_hp = hp
 	if st.task_failed then C.COND_TASK_FAILED = true end
 	local pl = I.nearest_player(pos, 48)
 	if pl and I.disp(st, pl) == D_LI and pl:GetVelocity():Length2D() > 10 then C.COND_PLAYER_PUSHING = true end
@@ -1283,27 +1280,88 @@ function NPCMeta:IsCurrentSchedule(id)
 	if st and st.e == self and st.brain == "sched" then return (st.cur and AI.sched_id[st.cur.name] or 0) == id end
 	return base_cur(self) == id
 end
-local base_has, base_setc, base_clr, base_cn = NPCMeta.HasCondition, NPCMeta.SetCondition, NPCMeta.ClearCondition, NPCMeta.ConditionName
-local function sst(self) local st = NPCS[AIX(self)] if st and st.e == self and st.brain == "sched" then return st end return nil end
+-- Conditions. The AI calls them by name, addons by number: the one of the COND table, or the one of ConditionID, which is
+-- GLOBAL higher. apiparity.lua fills COND_NAMES, as COND does not exist yet when this file loads. The conditions that a class
+-- has of its own, from 71 on, are not there.
+AI.COND_NAMES = {}
+local GLOBAL = 1000000000
+local function cond_name(c)
+	c = floor(c)
+	return AI.COND_NAMES[c >= GLOBAL and c - GLOBAL or c]
+end
+
+-- What stock keeps up to date and the AI here does not gather: worked out when an addon asks.
+local ASKED = {}
+function ASKED.COND_IN_PVS(st)
+	for _, p in ipairs(player.GetAll()) do if p:TestPVS(st.e) then return true end end
+	return false
+end
+function ASKED.COND_SEE_PLAYER(st)
+	local now, pos, eye = CurTime(), st.e:GetPos(), I.eye_of(st)
+	for _, p in ipairs(I.candidates(now)) do
+		if not p:IsPlayer() then break end -- the players come first
+		local m = st.mem[p]
+		if m and now - m.last < 0.6 then return true end
+		if p:GetPos():DistToSqr(pos) <= st.lookdist * st.lookdist and st.e:IsInViewCone(p) and I.visible_from(st, eye, p) then return true end
+	end
+	return false
+end
+-- One of the three, after the priority of the relationship.
+local function sees(name)
+	return function(st)
+		for c, m in pairs(st.mem) do
+			if IsValid(c) and CurTime() - m.last < 0.6 then
+				local d, pri = I.disp(st, c)
+				if d == D_HT and (pri < 0 and "COND_SEE_DISLIKE" or pri > 10 and "COND_SEE_NEMESIS" or "COND_SEE_HATE") == name then return true end
+			end
+		end
+		return false
+	end
+end
+for _, name in ipairs({ "COND_SEE_HATE", "COND_SEE_DISLIKE", "COND_SEE_NEMESIS" }) do ASKED[name] = sees(name) end
+
+-- The conditions of the last think. Only the brain that runs schedules gathers them by itself.
+local function conditions(self)
+	local st = NPCS[AIX(self)]
+	if not st or st.e ~= self then return {} end
+	local now, due = CurTime(), st.next_gather or 0
+	if st.brain ~= "sched" and now >= due then
+		-- Nobody asked for a while: what happened since then is not news.
+		if now > due + 1 then st.prev_enemy, st.had_enemy = st.enemy, false end
+		if st.hurt and now - st.hurt > 0.1 then st.hurt = nil end
+		st.next_gather = now + 0.1
+		AI.gather(st, now)
+	end
+	return st.conds, st
+end
 function NPCMeta:HasCondition(c)
-	local st = sst(self)
-	if not st then return base_has(self, c) end
-	local name = AI.COND_NAMES[c]
-	return name ~= nil and st.conds ~= nil and st.conds[name] == true
+	local conds, st = conditions(self)
+	local name = cond_name(c)
+	if not st or not name then return false end
+	if conds[name] then return true end
+	local ask = ASKED[name]
+	if not ask then return false end
+	-- The answer stays until the next think, away from the names that the schedules read.
+	if conds[ask] == nil then conds[ask] = ask(st) end
+	return conds[ask]
 end
 function NPCMeta:SetCondition(c)
-	local st = sst(self)
-	if not st then return base_setc(self, c) end
-	local name = AI.COND_NAMES[c]
-	if name then st.conds = st.conds or {} st.conds[name] = true end
+	local name = cond_name(c)
+	if name then conditions(self)[name] = true end
 end
 function NPCMeta:ClearCondition(c)
-	local st = sst(self)
-	if not st then return base_clr(self, c) end
-	local name = AI.COND_NAMES[c]
-	if name and st.conds then st.conds[name] = nil end
+	local name = cond_name(c)
+	if not name then return end
+	local conds = conditions(self)
+	conds[name] = nil
+	if ASKED[name] then conds[ASKED[name]] = false end
 end
-function NPCMeta:ConditionName(c) return AI.COND_NAMES[c] or base_cn(self, c) end
+function NPCMeta:ConditionName(c) return cond_name(c) or "<<null>>" end
+function NPCMeta:ConditionID(name)
+	for n, known in pairs(AI.COND_NAMES) do if known == name then return GLOBAL + n end end
+	return -1
+end
+
 function NPCMeta:GetHintGroup() local st = NPCS[AIX(self)] return st and st.hintgroup or "" end
 function NPCMeta:SetHintGroup(g) local st = NPCS[AIX(self)] if st then st.hintgroup = tostring(g or "") end end
 function NPCMeta:GetHintNode() return NULL end
@@ -1317,9 +1375,4 @@ function NPCMeta:FindCoverPos(threat, mind, maxd)
 	if not st then return nil end
 	local p = AI.find_cover_node(st, self:GetPos(), threat, threat + V(0, 0, 64), mind or 0, maxd or 784)
 	return p
-end
-
-AI.COND_NAMES = {}
-for k, v in pairs(_G) do
-	if type(k) == "string" and k:sub(1, 5) == "COND_" and type(v) == "number" then AI.COND_NAMES[v] = k end
 end

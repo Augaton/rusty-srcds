@@ -176,7 +176,7 @@ DEFS = {
 	npc_antlionguard = { model = "models/antlion_guard.mdl", hull = 7, hp = { "sk_antlionguard_health", 500 }, cls = 4, blood = 4, brain = "human", eye = 80,
 		snd = { idle = "NPC_AntlionGuard.GrowlIdle", alert = "NPC_AntlionGuard.Roar", pain = "NPC_AntlionGuard.Pain_Roar", die = "NPC_AntlionGuard.Die" },
 		melee = { range = 90, dmg = { "sk_antlionguard_dmg_shove", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_AntlionGuard.Shove", hit = "NPC_AntlionGuard.HitHard", hitfrac = 0.4, cooldown = 1, knock = 600, knockup = 300 } },
-	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, cls = 25, blood = 1, brain = "human", eye = 80,
+	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, heavy = 44, cls = 25, blood = 1, brain = "human", eye = 80,
 		snd = { idle = "NPC_Hunter.Idle", alert = "NPC_Hunter.Alert", pain = "NPC_Hunter.Pain", die = "NPC_Hunter.Death" },
 		melee = { range = 80, dmg = { "sk_hunter_dmg_one_slash", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Hunter.MeleeAnnounce", hit = "NPC_Hunter.MeleeHit", hitfrac = 0.4, cooldown = 1, knock = 400 } },
 	npc_stalker = { model = "models/stalker.mdl", hull = 0, hp = { "sk_stalker_health", 50 }, cls = 17, blood = 0, brain = "human", eye = 60,
@@ -2265,6 +2265,10 @@ local function npc_damage(st, dmg)
 	local hp = e:Health() - whole
 	E.setint(st.idx, "health", hp)
 	st.last_dmg = CurTime()
+	-- A wound shows at once, and AI.gather keeps it for the next think.
+	st.heavy = amt > (st.def.heavy or 20) or st.hurt ~= nil and st.heavy
+	st.hurt = CurTime()
+	st.conds.COND_LIGHT_DAMAGE, st.conds.COND_HEAVY_DAMAGE = true, st.heavy or nil
 	if IsValid(attacker) and attacker ~= e then
 		st.last_attacker = attacker
 		local d = disp(st, attacker)
@@ -3400,11 +3404,6 @@ function NPCMeta:CapabilitiesClear() local st = npc_st(self) local s = st or sta
 function NPCMeta:CapabilitiesGet() local st = npc_st(self) local s = st or STATE[self] return s and s.caps or 0 end
 function NPCMeta:CapabilitiesHas(c) return bit.band(self:CapabilitiesGet(), tonumber(c) or 0) ~= 0 end
 
-function NPCMeta:SetCondition(c) local st = npc_st(self) if st then st.conds[c] = true end end
-function NPCMeta:ClearCondition(c) local st = npc_st(self) if st then st.conds[c] = nil end end
-function NPCMeta:HasCondition(c) local st = npc_st(self) return st ~= nil and st.conds[c] == true end
-function NPCMeta:ConditionName(c) return "COND_" .. tostring(c) end
-function NPCMeta:ConditionID(name) return tonumber(tostring(name):match("(%d+)")) or -1 end
 function NPCMeta:SetIgnoreConditions() end
 function NPCMeta:RemoveIgnoreConditions() end
 
@@ -3691,7 +3690,7 @@ function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 e
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
 	start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
-	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from,
+	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from, candidates = candidates,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
 	TASKID = TASKID, TASKNAMES = TASKNAMES }
