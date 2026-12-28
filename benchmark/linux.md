@@ -145,6 +145,21 @@ Scripts: [bench_entities.lua](scripts/bench_entities.lua) and [bench_blast.lua](
 | `util.BlastDamage`, 300 props side by side | 1991 | 1784 | 6260 | 3543 |
 | `util.BlastDamage`, 600 props inside each other | 4075 | 3567 | 20269 | 11001 |
 
+### Traces between moves
+
+Script: [bench_trace_move.lua](scripts/bench_trace_move.lua), median of three runs, 28 December 2026. The version after 1.3.2 moves an entity inside the trace grid instead of building the whole grid again. Stock was not measured.
+
+| | Rusty 1.3.2 | After 1.3.2 |
+|---|---:|---:|
+| `SetPos` then `TraceLine`, 100 props | 22.4 | 1.80 |
+| `SetPos` then `TraceLine`, 1000 props | 59.9 | 2.99 |
+| `SetPos` then `TraceLine`, 3000 props | 156.7 | 2.10 |
+| Create, `TraceLine` and `Remove`, 100 props | 117.6 | 86.8 |
+| Create, `TraceLine` and `Remove`, 1000 props | 193.0 | 113.8 |
+| Create, `TraceLine` and `Remove`, 3000 props | 289.0 | 150.9 |
+| `TraceLine`, nothing moves, 1000 props | 0.98 | 1.00 |
+| `TraceHull`, nothing moves, 1000 props | 1.10 | 1.10 |
+
 ## Stress tests
 
 Each test starts a new server, applies one fault for about 6 seconds, then checks that the server still runs at full speed and that 4 new players can join. Cells give the tick rate during the fault and the longest time without a tick. One run each, so read them as an order of magnitude.

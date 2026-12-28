@@ -99,7 +99,7 @@ impl PlayerSlot {
 
 pub struct Game {
     pub tcache: parking_lot::Mutex<(u64, usize, usize, std::sync::Arc<Vec<(u32, u32, f32)>>)>,
-    pub tgrid: parking_lot::Mutex<(u64, usize, Option<std::sync::Arc<crate::trace::TraceGrid>>)>,
+    pub tgrid: parking_lot::Mutex<crate::trace::TraceGrid>,
     pub world: World,
     pub players: Vec<Option<PlayerSlot>>,
     pub outbox: Vec<EngineCmd>,
@@ -188,7 +188,7 @@ impl Game {
         let physics_fields = world.reg.classes.iter().map(crate::phys::PhysicsFields::new).collect();
         Self {
             tcache: parking_lot::Mutex::new((u64::MAX, 0, 0, std::sync::Arc::new(Vec::new()))),
-            tgrid: parking_lot::Mutex::new((u64::MAX, 0, None)),
+            tgrid: parking_lot::Mutex::new(crate::trace::TraceGrid::new()),
             world,
             players: (0..max_players).map(|_| None).collect(),
             outbox: Vec::new(),

@@ -241,8 +241,11 @@ pub struct World {
     serials: Arc<[u32]>,
     pub edict_high: usize,
     pub trace_gen: u64,
-    pub np_gen: u64,
     pub np_split: usize,
+    /// Entities other than players whose position was written, oldest first, for `moves_since`.
+    moves: Vec<u32>,
+    /// How many entries were dropped from the front of `moves`.
+    moves_dropped: u64,
     pub watch: Vec<[usize; 6]>,
     pub hot: Box<[u64]>,
     pub baselines: rustc_hash::FxHashMap<usize, Arc<Vec<Value>>>,
@@ -335,6 +338,18 @@ fn hget(hot: &[u64], i: usize) -> i32 {
     unsafe { *(hot.as_ptr() as *const i32).add(i) }
 }
 
+// Not a method: `set_index` calls it while it holds the entity.
+fn note_move(moves: &mut Vec<u32>, dropped: &mut u64, np_split: usize, idx: usize) {
+    if idx <= np_split {
+        return;
+    }
+    if moves.len() >= MAX_EDICTS {
+        *dropped += moves.len() as u64;
+        moves.clear();
+    }
+    moves.push(idx as u32);
+}
+
 impl World {
     pub fn new(reg: Arc<Registry>) -> Self {
         let watch = reg
@@ -398,7 +413,7 @@ impl World {
             })
             .collect();
         let mirror_code: Vec<Box<[u8]>> = reg.classes.iter().map(|c| vec![0u8; c.flat.len()].into_boxed_slice()).collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_split: 128, moves: Vec::new(), moves_dropped: 0, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
     }
 
     pub fn mirror_register(&mut self, name: &str) -> Option<usize> {
@@ -446,10 +461,21 @@ impl World {
         }
     }
 
+    /// The count to give to `moves_since` later, to get only the moves made from now on.
+    pub fn moves_end(&self) -> u64 {
+        self.moves_dropped + self.moves.len() as u64
+    }
+
+    /// The entities moved since that count, with repeats; `None` when some were dropped: any entity may have moved.
+    pub fn moves_since(&self, count: u64) -> Option<&[u32]> {
+        self.moves.get(count.checked_sub(self.moves_dropped)? as usize..)
+    }
+
     fn hot_fill(&mut self, idx: usize) {
         if idx >= MAX_EDICTS {
             return;
         }
+        note_move(&mut self.moves, &mut self.moves_dropped, self.np_split, idx);
         self.mirror_fill(idx);
         let b = idx * HOT_STRIDE;
         let wgen = hget(&self.hot, b + HOT_WGEN);
@@ -595,7 +621,6 @@ impl World {
             if e.dontsend != v {
                 e.dontsend = v;
                 self.trace_gen += 1;
-        self.np_gen += 1;
             }
         }
     }
@@ -629,7 +654,6 @@ impl World {
         self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, version: 0, history: VecDeque::new(), dontsend: false });
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_gen += 1;
-        self.np_gen += 1;
         self.hot_fill(idx);
         self.live[idx] = serial.wrapping_add(1);
         if idx < MAX_EDICTS {
@@ -708,7 +732,6 @@ impl World {
         self.ents[idx] = Some(e);
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_gen += 1;
-        self.np_gen += 1;
         if idx < MAX_EDICTS {
             self.edict_high = self.edict_high.max(idx + 1);
         }
@@ -760,7 +783,6 @@ impl World {
             self.nonedict_hint = idx;
         }
         self.trace_gen += 1;
-        self.np_gen += 1;
         self.hot_fill(idx);
         if idx < self.live.len() {
             self.live[idx] = 0;
@@ -787,9 +809,7 @@ impl World {
                     if prop == self.origin_prop[e.class] {
                         if let Value::Vector(x) = &v {
                             self.pos[idx] = *x;
-                            if idx > self.np_split {
-                                self.np_gen += 1;
-                            }
+                            note_move(&mut self.moves, &mut self.moves_dropped, self.np_split, idx);
                         }
                     } else if prop == self.bounds_prop[e.class][2] {
                         if let Value::Vector(x) = &v {
@@ -830,9 +850,6 @@ impl World {
         }
         if watched {
             self.trace_gen += 1;
-            if idx > self.np_split {
-                self.np_gen += 1;
-            }
         }
     }
 

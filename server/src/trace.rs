@@ -362,82 +362,132 @@ const GRID_CELL: f32 = 256.0;
 const GRID_MARGIN: f32 = 48.0;
 const GRID_LARGE: f32 = 4096.0;
 const COLLISION_GROUP_VEHICLE_CLIP: i32 = 12;
-const GRID_MAX_AXIS: f32 = 512.0;
+/// The grid covers the largest map the engine can load, 16384 units each way from the origin.
+const GRID_MIN: f32 = -16384.0;
+const GRID_AXIS: i32 = 128;
 
+/// Entity, brush model + 1 or 0, radius around the origin or -1 when it is not known.
+type Cand = (u32, u32, f32);
+
+/// Cells an entity covers, `[x0, y0, x1, y1]`; `None` for the entities every trace has to look at.
+type Place = Option<[i32; 4]>;
+
+/// The entities other than players, by place on the map. It follows the entities that move instead of being built again.
 pub struct TraceGrid {
-    minx: f32,
-    miny: f32,
-    cell: f32,
-    nx: i32,
-    ny: i32,
-    cells: Vec<Vec<(u32, u32, f32)>>,
-    large: Vec<(u32, u32, f32)>,
+    cells: Vec<Vec<Cand>>,
+    large: Vec<Cand>,
+    at: Vec<Option<(Cand, Place)>>,
+    cands: std::sync::Arc<Vec<Cand>>,
+    moves: u64,
+}
+
+/// By entity number, so the order does not depend on who moved last.
+fn insert_sorted(list: &mut Vec<Cand>, c: Cand) {
+    let p = list.partition_point(|e| e.0 < c.0);
+    list.insert(p, c);
+}
+
+fn remove_sorted(list: &mut Vec<Cand>, idx: u32) {
+    if let Ok(p) = list.binary_search_by_key(&idx, |e| e.0) {
+        list.remove(p);
+    }
+}
+
+fn brush_radius(g: &Game, idx: usize) -> Option<f32> {
+    let mi = g.world.model_index(idx)?;
+    if mi <= 0 {
+        return None;
+    }
+    let name = &g.tables.tables.get(TABLE_MODELPRECACHE)?.get(mi as usize)?.string;
+    let n: usize = name.strip_prefix('*')?.parse().ok()?;
+    let m = g.collision.as_ref()?.models.get(n)?;
+    let mut r = 0.0f32;
+    for k in 0..3 {
+        r = r.max(m.mins[k].abs()).max(m.maxs[k].abs());
+    }
+    Some(r * 1.7321 + 8.0)
 }
 
 impl TraceGrid {
-    fn build(g: &Game, cands: &[(u32, u32, f32)]) -> TraceGrid {
-        let pos = &g.world.pos;
-        let mut large = Vec::new();
-        let mut items: Vec<((u32, u32, f32), [f32; 4])> = Vec::new();
-        let (mut lox, mut loy, mut hix, mut hiy) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        let brush_r = |idx: usize| -> Option<f32> {
-            let mi = g.world.model_index(idx)?;
-            if mi <= 0 {
-                return None;
-            }
-            let name = g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).map(|e| e.string.clone())?;
-            let n: usize = name.strip_prefix('*')?.parse().ok()?;
-            let m = g.collision.as_ref()?.models.get(n)?;
-            let mut r = 0.0f32;
-            for k in 0..3 {
-                r = r.max(m.mins[k].abs()).max(m.maxs[k].abs());
-            }
-            Some(r * 1.7321 + 8.0)
-        };
-        for &c0 in cands.iter().filter(|c| c.0 as usize > g.world.np_split) {
-            let idx = c0.0 as usize;
-            let c = if c0.2 < 0.0 { brush_r(idx).map(|r| (c0.0, c0.1, r)).unwrap_or(c0) } else { c0 };
-            let o = match pos.get(idx) {
-                Some(o) if c.2 >= 0.0 && c.2 < GRID_LARGE && o.iter().all(|v| v.is_finite()) => *o,
-                _ => {
-                    large.push(c);
-                    continue;
-                }
-            };
-            let r = c.2 + GRID_MARGIN;
-            let b = [o[0] - r, o[1] - r, o[0] + r, o[1] + r];
-            lox = lox.min(b[0]);
-            loy = loy.min(b[1]);
-            hix = hix.max(b[2]);
-            hiy = hiy.max(b[3]);
-            items.push((c, b));
-        }
-        if items.is_empty() {
-            return TraceGrid { minx: 0.0, miny: 0.0, cell: GRID_CELL, nx: 0, ny: 0, cells: Vec::new(), large };
-        }
-        let mut cell = GRID_CELL;
-        while ((hix - lox) / cell).max((hiy - loy) / cell) > GRID_MAX_AXIS {
-            cell *= 2.0;
-        }
-        let nx = ((hix - lox) / cell).floor() as i32 + 1;
-        let ny = ((hiy - loy) / cell).floor() as i32 + 1;
-        let mut cells: Vec<Vec<(u32, u32, f32)>> = vec![Vec::new(); (nx * ny) as usize];
-        for (c, b) in items {
-            let x0 = ((b[0] - lox) / cell).floor() as i32;
-            let y0 = ((b[1] - loy) / cell).floor() as i32;
-            let x1 = (((b[2] - lox) / cell).floor() as i32).min(nx - 1);
-            let y1 = (((b[3] - loy) / cell).floor() as i32).min(ny - 1);
-            for y in y0.max(0)..=y1 {
-                for x in x0.max(0)..=x1 {
-                    cells[(y * nx + x) as usize].push(c);
-                }
-            }
-        }
-        TraceGrid { minx: lox, miny: loy, cell, nx, ny, cells, large }
+    pub fn new() -> TraceGrid {
+        TraceGrid { cells: vec![Vec::new(); (GRID_AXIS * GRID_AXIS) as usize], large: Vec::new(), at: Vec::new(), cands: Default::default(), moves: 0 }
     }
 
-    fn collect(&self, a: [f32; 3], b: [f32; 3], out: &mut Vec<(u32, u32, f32)>, seen: &mut Vec<u32>, stamp: u32) {
-        let mut push = |c: (u32, u32, f32), out: &mut Vec<(u32, u32, f32)>| {
+    /// Catches up with the entities that appeared, went away, changed or moved since the last trace.
+    fn sync(&mut self, g: &Game, cands: &std::sync::Arc<Vec<Cand>>) {
+        let split = |list: &[Cand]| list.partition_point(|c| c.0 as usize <= g.world.np_split);
+        if !std::sync::Arc::ptr_eq(&self.cands, cands) {
+            let old = std::mem::replace(&mut self.cands, cands.clone());
+            let mut old = old[split(&old)..].iter().peekable();
+            for c in &cands[split(cands)..] {
+                while let Some(gone) = old.next_if(|o| o.0 < c.0) {
+                    self.remove(gone.0);
+                }
+                if old.next_if(|o| o.0 == c.0) != Some(c) {
+                    self.put(g, *c);
+                }
+            }
+            for gone in old {
+                self.remove(gone.0);
+            }
+        }
+        match g.world.moves_since(self.moves) {
+            Some(moved) => {
+                for idx in moved {
+                    if let Ok(p) = cands.binary_search_by_key(idx, |c| c.0) {
+                        self.put(g, cands[p]);
+                    }
+                }
+            }
+            None => cands[split(cands)..].iter().for_each(|c| self.put(g, *c)),
+        }
+        self.moves = g.world.moves_end();
+    }
+
+    fn put(&mut self, g: &Game, mut c: Cand) {
+        let idx = c.0 as usize;
+        if c.2 < 0.0 {
+            c.2 = brush_radius(g, idx).unwrap_or(c.2);
+        }
+        let place = g.world.pos.get(idx).and_then(|o| Self::place(*o, c.2));
+        if self.at.len() <= idx {
+            self.at.resize(idx + 1, None);
+        }
+        if self.at[idx] == Some((c, place)) {
+            return;
+        }
+        self.remove(c.0);
+        self.lists(place, |list| insert_sorted(list, c));
+        self.at[idx] = Some((c, place));
+    }
+
+    fn remove(&mut self, idx: u32) {
+        if let Some((_, place)) = self.at.get_mut(idx as usize).and_then(|a| a.take()) {
+            self.lists(place, |list| remove_sorted(list, idx));
+        }
+    }
+
+    fn lists(&mut self, place: Place, mut f: impl FnMut(&mut Vec<Cand>)) {
+        let Some([x0, y0, x1, y1]) = place else { return f(&mut self.large) };
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                f(&mut self.cells[(y * GRID_AXIS + x) as usize]);
+            }
+        }
+    }
+
+    fn place(o: [f32; 3], radius: f32) -> Place {
+        if !(0.0..GRID_LARGE).contains(&radius) || !o.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let r = radius + GRID_MARGIN;
+        let cell = |v: f32| ((v - GRID_MIN) / GRID_CELL).floor() as i32;
+        let b = [cell(o[0] - r), cell(o[1] - r), cell(o[0] + r), cell(o[1] + r)];
+        b.iter().all(|c| (0..GRID_AXIS).contains(c)).then_some(b)
+    }
+
+    fn collect(&self, a: [f32; 3], b: [f32; 3], out: &mut Vec<Cand>, seen: &mut Vec<u32>, stamp: u32) {
+        let mut push = |c: Cand, out: &mut Vec<Cand>| {
             let i = c.0 as usize;
             if i < seen.len() && seen[i] != stamp {
                 seen[i] = stamp;
@@ -447,13 +497,10 @@ impl TraceGrid {
         for &c in &self.large {
             push(c, out);
         }
-        if self.nx == 0 {
-            return;
-        }
-        let fx = (a[0] - self.minx) / self.cell;
-        let fy = (a[1] - self.miny) / self.cell;
-        let tx = (b[0] - self.minx) / self.cell;
-        let ty = (b[1] - self.miny) / self.cell;
+        let fx = (a[0] - GRID_MIN) / GRID_CELL;
+        let fy = (a[1] - GRID_MIN) / GRID_CELL;
+        let tx = (b[0] - GRID_MIN) / GRID_CELL;
+        let ty = (b[1] - GRID_MIN) / GRID_CELL;
         let mut cx = fx.floor() as i32;
         let mut cy = fy.floor() as i32;
         let ex = tx.floor() as i32;
@@ -468,15 +515,15 @@ impl TraceGrid {
         let mut tmy = if sy > 0 { ((cy as f32 + 1.0) - fy) * tdy } else if sy < 0 { (fy - cy as f32) * tdy } else { f32::INFINITY };
         let steps = (ex - cx).abs() + (ey - cy).abs() + 2;
         for _ in 0..steps.min(4096) {
-            if cx >= 0 && cy >= 0 && cx < self.nx && cy < self.ny {
-                for &c in &self.cells[(cy * self.nx + cx) as usize] {
+            if cx >= 0 && cy >= 0 && cx < GRID_AXIS && cy < GRID_AXIS {
+                for &c in &self.cells[(cy * GRID_AXIS + cx) as usize] {
                     push(c, out);
                 }
             }
             if cx == ex && cy == ey {
                 break;
             }
-            if (cx < 0 && sx <= 0) || (cx >= self.nx && sx >= 0) || (cy < 0 && sy <= 0) || (cy >= self.ny && sy >= 0) {
+            if (cx < 0 && sx <= 0) || (cx >= GRID_AXIS && sx >= 0) || (cy < 0 && sy <= 0) || (cy >= GRID_AXIS && sy >= 0) {
                 break;
             }
             if tmx < tmy {
@@ -492,19 +539,6 @@ impl TraceGrid {
 
 thread_local! {
     static WORK: std::cell::RefCell<(Vec<(u32, u32, f32)>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
-}
-
-fn trace_grid(g: &Game, cands: &std::sync::Arc<Vec<(u32, u32, f32)>>) -> std::sync::Arc<TraceGrid> {
-    let hi = g.world.edict_high.max(g.players.len() + 1).min(g.world.high_water);
-    let mut c = g.tgrid.lock();
-    if c.0 == g.world.np_gen && c.1 == hi {
-        if let Some(gr) = &c.2 {
-            return gr.clone();
-        }
-    }
-    let gr = std::sync::Arc::new(TraceGrid::build(g, cands));
-    *c = (g.world.np_gen, hi, Some(gr.clone()));
-    gr
 }
 
 fn should_collide(a: i32, b: i32) -> bool {
@@ -621,7 +655,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
         let use_grid = ext + 4.0 <= GRID_MARGIN;
         let work_list: Vec<(u32, u32, f32)> = if use_grid {
             let split = cands.partition_point(|c| c.0 as usize <= g.world.np_split);
-            let grid = trace_grid(g, &cands);
+            let mut grid = g.tgrid.lock();
+            grid.sync(g, &cands);
             let seg_end = [q.start[0] + (q.end[0] - q.start[0]) * reach, q.start[1] + (q.end[1] - q.start[1]) * reach, q.start[2] + (q.end[2] - q.start[2]) * reach];
             WORK.with(|w| {
                 let mut w = w.borrow_mut();
@@ -1262,5 +1297,75 @@ mod tests {
             inside += want.2 as usize;
         }
         assert!(hits > 100 && inside > 10, "{hits} hits, {inside} from the inside");
+    }
+
+    #[test]
+    fn a_grid_that_followed_the_entities_is_the_same_as_a_new_one() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        let mut seed = 7u32;
+        let mut random = move |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % n
+        };
+        let (mut unknown_moves, mut found) = (0, 0);
+        for round in 0..600 {
+            // Now and then more moves than the world remembers.
+            let changes = if round % 100 == 99 { 9000 } else { random(12) };
+            for _ in 0..changes {
+                let idx = 100 + random(80) as usize;
+                if g.world.ents[idx].is_none() {
+                    g.world.spawn_at(idx, class, None);
+                    g.world.set(idx, "m_nSolidType", Value::Int(2));
+                }
+                match random(12) {
+                    0 => g.world.remove(idx),
+                    1 => {
+                        let half = [0.0, 8.0, 200.0, 3000.0][random(4) as usize];
+                        g.world.set(idx, "m_vecMins", Value::Vector([-half; 3]));
+                        g.world.set(idx, "m_vecMaxs", Value::Vector([half; 3]));
+                    }
+                    2 => { g.world.set(idx, "m_nSolidType", Value::Int(random(2) as i32 * 2)); }
+                    // Another entity with the same number and size, left at the middle of the map.
+                    4 => {
+                        let size = ["m_vecMins", "m_vecMaxs"].map(|n| (n, getv(&g, idx, n)));
+                        g.world.remove(idx);
+                        g.world.spawn_at(idx, class, None);
+                        g.world.set(idx, "m_nSolidType", Value::Int(2));
+                        for (name, v) in size {
+                            g.world.set(idx, name, Value::Vector(v));
+                        }
+                    }
+                    // Up to the edges of the map and past them.
+                    3 => { g.world.set(idx, "m_vecOrigin", Value::Vector([random(36000) as f32 - 18000.0, random(36000) as f32 - 18000.0, 0.0])); }
+                    _ => { g.world.set(idx, "m_vecOrigin", Value::Vector([random(2000) as f32, random(2000) as f32, 0.0])); }
+                }
+            }
+            let cands = trace_candidates(&g, bounds_index(&g));
+            let mut grid = g.tgrid.lock();
+            unknown_moves += g.world.moves_since(grid.moves).is_none() as usize;
+            grid.sync(&g, &cands);
+            let mut new = TraceGrid::new();
+            new.sync(&g, &cands);
+            assert!(grid.cells == new.cells && grid.large == new.large, "round {round}");
+            assert!((0..200).all(|i| grid.at.get(i).copied().flatten() == new.at.get(i).copied().flatten()), "round {round}");
+
+            // Each entity a line crosses is among those the grid gives for it.
+            for stamp in 1..20 {
+                let mut point = || [random(36000) as f32 - 18000.0, random(36000) as f32 - 18000.0, 0.0];
+                let (start, end) = (point(), point());
+                let (mut near, mut seen) = (Vec::new(), vec![0; g.world.ents.len()]);
+                grid.collect(start, end, &mut near, &mut seen, stamp);
+                for c in cands.iter() {
+                    let (o, r) = (g.world.pos[c.0 as usize], c.2.max(0.0));
+                    if ray_box(start, end, [o[0] - r, o[1] - r, -r], [o[0] + r, o[1] + r, r]).is_some() {
+                        assert!(near.iter().any(|n| n.0 == c.0), "round {round}: entity {} at {o:?}", c.0);
+                        found += 1;
+                    }
+                }
+            }
+        }
+        assert!(unknown_moves > 2 && found > 1000, "{unknown_moves} rounds with unknown moves, {found} found");
     }
 }
