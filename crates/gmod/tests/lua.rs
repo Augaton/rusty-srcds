@@ -409,7 +409,15 @@ fn a_rocket_flies_like_stock() {
         util.Effect, util.Decal, sound.Play = function() end, function() end, function() end
         ROCKET = { SetPos = function(e, pos) e.pos = pos end, GetPos = function(e) return e.pos end, Remove = function() end }
         for _, name in ipairs({ "SetModel", "SetAngles", "SetOwner", "Spawn", "EmitSound" }) do ROCKET[name] = function() end end
-        ents.Create = function() return ROCKET end
+        SMOKE = { SetKeyValue = function(e, k, v) e[k] = v end, SetParent = function(e, parent) e.parent = parent end }
+        for _, name in ipairs({ "SetPos", "Spawn", "AddEffects" }) do SMOKE[name] = function() end end
+        I.IDX[SMOKE] = 8000 -- No entity has this index: its network fields go nowhere.
+        ents.Create = function(class)
+            if class == "rpg_missile" then return ROCKET end
+            assert(class == "env_rockettrail" and not SMOKED, class)
+            SMOKED = TICK
+            return SMOKE
+        end
         OWNER = { WorldSpaceCenter = function() return Vector(-2000, 3800, -12764) end }
         local function laser() return TICK < 60 and Vector(15360, 3800, -10910.4) or Vector(15360, 7490, -10869.7), false end
         -- The commands of a player run about four ticks ahead of the clock of the server.
@@ -434,6 +442,8 @@ fn a_rocket_flies_like_stock() {
         // A tick at 1500 units per second is 22.5 units.
         assert!(apart < 25.0, "tick {tick}: {at:?} instead of {stock:?}");
     }
+    let smoke: (bool, bool, f64) = e.run("return SMOKED >= 20 and SMOKED <= 25, SMOKE.parent == ROCKET, SMOKE.opacity");
+    assert_eq!(smoke, (true, true, 0.2), "it smokes once it lights up, after 0.3 s");
     e.run::<()>("WALL = ROCKET.pos.x + 100 fly(TICK + 10)");
     let blast: (bool, bool, bool, f64, f64) = e.run("return unpack(BLASTS)");
     assert_eq!(blast, (true, true, true, 140.0, 70.0), "it explodes where it hits, within twice its damage");

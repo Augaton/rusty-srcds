@@ -1542,6 +1542,19 @@ function I.fire_missile(owner, pos, dir, dmg, passes, laser, weapon)
 	__lemni_hl2_proj_add(m, { kind = "missile", dir = Vector(dir), vel = dir * 300 + Vector(0, 0, 128), grav = 1, ply = owner, weapon = weapon, dmg = dmg, laser = laser, passes = passes, ignite = t + 0.3, die = t + 20 })
 	return m
 end
+-- The smoke behind a rocket that lit up. The client draws it, and it goes away with the rocket.
+local SMOKE = { opacity = 0.2, spawnrate = 100, lifetime = 0.5, startcolor = "165.75 165.75 165.75", startsize = 8, endsize = 32, spawnradius = 4, maxspeed = 16 }
+function I.missile_smoke(m)
+	local s = ents.Create("env_rockettrail")
+	if not IsValid(s) then return end
+	for k, v in pairs(SMOKE) do s:SetKeyValue(k, v) end
+	s:SetPos(m:GetPos())
+	s:Spawn()
+	-- EF_BONEMERGE holds it at the attachment of the model, the nozzle, instead of the middle of the rocket.
+	s:AddEffects(1)
+	s:SetParent(m)
+	E.setint(IDX[s], "prop:m_nAttachment", 1)
+end
 local function rpg_laser(W)
 	local S, ply = W.s, W.ply
 	if not S.guiding or S.hideGuiding then
@@ -2419,6 +2432,7 @@ STEP.missile = function(p, dt, t)
 		p.vel = p.dir * 1500
 		e:SetModel("models/weapons/w_missile.mdl")
 		e:EmitSound("Missile.Ignite")
+		I.missile_smoke(e)
 	end
 	local tr, to = proj_move(p, dt, { e, p.ply }, p.passes and (MASK_SOLID_BRUSHONLY or 16395) or MASK_SOLID_, p.grav and 4 or 0)
 	if tr.Hit and not tr.HitSky then
