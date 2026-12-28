@@ -590,7 +590,10 @@ impl Vfs {
 }
 
 pub fn enabled_depots(gm: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(gm.join("cfg").join("mountdepots.txt")) else { return Vec::new() };
+    // The stock server writes this file on its first start, with these three games on.
+    let Ok(text) = std::fs::read_to_string(gm.join("cfg").join("mountdepots.txt")) else {
+        return ["hl2", "cstrike", "tf"].map(String::from).to_vec();
+    };
     let mut out = Vec::new();
     for line in text.lines() {
         let toks: Vec<&str> = line.split('"').map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
