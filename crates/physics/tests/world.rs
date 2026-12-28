@@ -710,6 +710,37 @@ fn model_traces_can_use_a_different_hull_from_the_sphere_body() {
 }
 
 #[test]
+fn a_sweep_with_a_limit_only_leaves_out_hits_past_it() {
+    let mut w = PhysWorld::new();
+    let body = w.add_body(&CollisionShape::cuboid([-10.0; 3], [10.0; 3]), 30.0, [0.0; 3], [0.0, 30.0, 0.0], 1).unwrap();
+    let (mut hits, mut past) = (0, 0);
+    for i in 0..400 {
+        let a = i as f32 * 0.37;
+        let start = [a.cos() * 60.0, a.sin() * 60.0, (i % 7) as f32 * 4.0 - 12.0];
+        // One in five starts inside.
+        let start = if i % 5 == 0 { start.map(|v| v * 0.1) } else { start };
+        let end = [-start[0] + (i % 11) as f32 * 3.0 - 15.0, -start[1], -start[2]];
+        for half in [0.0, 3.0] {
+            let sweep = |limit: f32| w.sweep_box_body_within(body, start, end, [-half; 3], [half; 3], limit);
+            let all = w.sweep_box_body(body, start, end, [-half; 3], [half; 3]);
+            for limit in [0.0, 0.2, 0.4, 0.6, 1.0] {
+                match (all, sweep(limit)) {
+                    (Some(hit), None) => {
+                        assert!(hit.0 > limit, "{i}: {hit:?} left out with the limit {limit}");
+                        past += 1;
+                    }
+                    (all, limited) => {
+                        assert_eq!(all, limited, "{i}, limit {limit}");
+                        hits += all.is_some() as usize;
+                    }
+                }
+            }
+        }
+    }
+    assert!(hits > 500 && past > 200, "{hits} hits, {past} left out");
+}
+
+#[test]
 fn a_moved_body_is_hit_at_its_new_place_before_the_next_step() {
     let mut w = PhysWorld::new();
     // Off the center of the body, so the turn moves it too: around (0, 20) once the body has turned.

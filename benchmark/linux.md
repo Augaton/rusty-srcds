@@ -182,6 +182,15 @@ Script: [bench_trace_move.lua](scripts/bench_trace_move.lua), median of three ru
 
 When nothing moves, a trace costs about 0.06 us more in 1.3.3 than in 1.3.2: five pairs of longer runs on one core, both versions built the same way, gave 1.08 and 1.14 us for the best `TraceLine`.
 
+### Explosions in 1.3.4
+
+Script: [bench_entities.lua](scripts/bench_entities.lua), median of five runs of each version in turn on one core, 28 December 2026. A trace now tests the entities on its way from the nearest to the farthest, and stops at the first hit. Other servers were running on the other cores and stock was not measured, so compare these two columns with each other, not with the tables above.
+
+| | Rusty 1.3.3 | Rusty 1.3.4 |
+|---|---:|---:|
+| `util.BlastDamage`, 300 props side by side | 5370 | 3570 |
+| `util.BlastDamage`, 600 props inside each other | 11974 | 8058 |
+
 ## Stress tests
 
 Each test starts a new server, applies one fault for about 6 seconds, then checks that the server still runs at full speed and that 4 new players can join. Cells give the tick rate during the fault and the longest time without a tick. One run each, so read them as an order of magnitude.
@@ -289,7 +298,7 @@ Other checks on 1.3.3:
 
 ## Where stock is still better
 
-- **Explosions.** One `util.BlastDamage` among hundreds of props takes about twice as long as on stock, and three times when the props are inside each other. It was 3.5 and 5.7 times in 1.2.4.
+- **Explosions.** One `util.BlastDamage` among hundreds of props takes about twice as long as on stock, and three times when the props are inside each other. It was 3.5 and 5.7 times in 1.2.4. Version 1.3.4 takes [a third less time](#explosions-in-134) than 1.3.3; stock was not measured again.
 - **Players who join.** While 4 players join at once, the longest tick was 48 and 57 ms for the first ones after a start (two runs), against 35 ms on stock 64-bit, and 28 to 58 ms for the next ones, against 36 to 37 ms. The other ticks of that moment are more regular on Rusty: 99% are under 16 to 18 ms, against 19 to 20 ms.
 - **Many HTTP requests that fail at once.** 3000 of them in one tick give a tick of 64 ms, against 21 to 24 ms.
 - **CPU during a flood**, as explained above: Rusty reads all the packets, stock does not.

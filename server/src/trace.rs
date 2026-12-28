@@ -361,11 +361,7 @@ fn trace_candidate(g: &Game, bidx: &[ClassIdx], idx: usize) -> Option<(Cand, boo
             if !ci.ragdoll {
                 if let (Some(Value::Vector(mn)), Some(Value::Vector(mx))) = (e.values.get(pmn), e.values.get(pmx)) {
                     if mn != mx {
-                        let mut r = 0.0f32;
-                        for k in 0..3 {
-                            r = r.max(mn[k].abs()).max(mx[k].abs());
-                        }
-                        radius = r * 1.7321 + 2.0;
+                        radius = box_radius(*mn, *mx) + 2.0;
                         bounded = true;
                     }
                 }
@@ -428,6 +424,11 @@ pub struct TraceGrid {
     moves: u64,
 }
 
+/// Radius around the origin that holds a box however it is turned: the distance of its farthest corner.
+fn box_radius(mins: [f32; 3], maxs: [f32; 3]) -> f32 {
+    (0..3).map(|k| mins[k].abs().max(maxs[k].abs()).powi(2)).sum::<f32>().sqrt()
+}
+
 /// By entity number, so the order does not depend on who moved last.
 fn insert_sorted(list: &mut Vec<Cand>, c: Cand) {
     let p = list.partition_point(|e| e.0 < c.0);
@@ -448,11 +449,7 @@ fn brush_radius(g: &Game, idx: usize) -> Option<f32> {
     let name = &g.tables.tables.get(TABLE_MODELPRECACHE)?.get(mi as usize)?.string;
     let n: usize = name.strip_prefix('*')?.parse().ok()?;
     let m = g.collision.as_ref()?.models.get(n)?;
-    let mut r = 0.0f32;
-    for k in 0..3 {
-        r = r.max(m.mins[k].abs()).max(m.maxs[k].abs());
-    }
-    Some(r * 1.7321 + 8.0)
+    Some(box_radius(m.mins, m.maxs) + 8.0)
 }
 
 impl TraceGrid {
@@ -585,6 +582,7 @@ impl TraceGrid {
 }
 
 thread_local! {
+    static NEAR: std::cell::Cell<Vec<(f32, u32)>> = const { std::cell::Cell::new(Vec::new()) };
     static WORK: std::cell::RefCell<(Vec<(u32, u32, f32)>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
 }
 
@@ -724,15 +722,19 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
         } else {
             Vec::new()
         };
-        let list: &[(u32, u32, f32)] = if use_grid { &work_list } else { &cands[..] };
+        let list: &[Cand] = if use_grid { &work_list } else { &cands[..] };
         let inv = seg_inv(q.start, q.end);
-        for &(cidx, coi, cr) in list.iter() {
-            let idx = cidx as usize;
+        // Where the line enters the surroundings of each entity, and its place in the list. The exact test of a prop
+        // costs far more than this, and most of those behind the nearest hit do not need it.
+        let mut near = NEAR.take();
+        near.clear();
+        for (at, &(cidx, coi, cr)) in list.iter().enumerate() {
             // Without this flag the trace only stops at brush entities.
             if (coi == 0 && q.mask & CONTENTS_MONSTER == 0) || q.filter.contains(&cidx) {
                 continue;
             }
-            if let (true, Some(o)) = (cr >= 0.0, pos.get(idx)) {
+            let mut enters = 0.0;
+            if let (true, Some(o)) = (cr >= 0.0, pos.get(cidx as usize)) {
                 if o[0] + cr < tlo[0] || o[0] - cr > thi[0] || o[1] + cr < tlo[1] || o[1] - cr > thi[1] || o[2] + cr < tlo[2] || o[2] - cr > thi[2] {
                     continue;
                 }
@@ -741,9 +743,22 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 match seg_overlaps_inv(q.start, inv, bmin, bmax) {
                     None => continue,
                     Some(t0) if t0 > best.fraction + 1e-3 && !best.startsolid => continue,
-                    _ => {}
+                    // Adding 0 turns -0 into 0, which would be sorted before it.
+                    Some(t0) => enters = t0 + 0.0,
                 }
             }
+            near.push((enters, at as u32));
+        }
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        // Of several hits at the same distance, the first of the list wins, whatever the order they are tested in.
+        let mut best_at = 0;
+        for &(enters, at) in &near {
+            // An entity around the start enters at 0, so those come first, and nothing is closer than one of them.
+            if (best.startsolid && best.entity > 0) || enters > best.fraction + 1e-3 && !best.startsolid {
+                break;
+            }
+            let (cidx, coi, cr) = list[at as usize];
+            let idx = cidx as usize;
             let Some(e) = g.world.ents[idx].as_ref() else { continue };
             if idx <= nplayers && g.world.pos_flags_of(idx) & 3 == 1 {
                 if let Some(o) = pos.get(idx) {
@@ -766,7 +781,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             if e.dontsend {
                 continue;
             }
-            if let Some(ci) = bidx.get(e.class) {
+            // With a radius, the same was seen when the list was made and the line entered its surroundings.
+            if let Some(ci) = bidx.get(e.class).filter(|_| cr < 0.0) {
                 if let (Some(po), Some(pmn), Some(pmx)) = (ci.origin, ci.mins, ci.maxs) {
                     let parented = ci.moveparent.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(h) if *h != 0 && (*h as i64 & EHANDLE_INVALID) != EHANDLE_INVALID)).unwrap_or(false);
                     if parented && idx > nplayers {
@@ -929,7 +945,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     let boxq = q.mins != [0.0; 3] || q.maxs != [0.0; 3];
                     let brush = boxq && g.brush_of(idx).is_some();
                     let dv = [q.end[0] - q.start[0], q.end[1] - q.start[1], q.end[2] - q.start[2]];
-                    p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).and_then(|(f, n, ss)| {
+                    p.world.sweep_box_body_within(body, q.start, q.end, q.mins, q.maxs, best.fraction + eps + 1e-3).and_then(|(f, n, ss)| {
                         if ss {
                             return Some((0.0, n, ss));
                         }
@@ -1003,7 +1019,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 }
             };
             if let Some((f, n, startsolid)) = hit {
-                if f < best.fraction || (startsolid && !best.startsolid) {
+                if f < best.fraction || (startsolid && !best.startsolid) || (f == best.fraction && at < best_at) {
+                    best_at = at;
                     best.fraction = f;
                     best.normal = n;
                     best.entity = idx as i32;
@@ -1032,6 +1049,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 }
             }
         }
+        NEAR.set(near);
         if use_grid {
             let mut v = work_list;
             v.clear();
@@ -1344,6 +1362,42 @@ mod tests {
             inside += want.2 as usize;
         }
         assert!(hits > 100 && inside > 10, "{hits} hits, {inside} from the inside");
+    }
+
+    #[test]
+    fn a_long_box_is_hit_however_it_is_turned() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        let mut seed = 11u32;
+        let mut random = move |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            ((seed >> 16) % n) as f32
+        };
+        // Its origin at one end, as far as can be from the other.
+        let (mins, maxs, idx) = ([-2.0, -3.0, 0.0], [90.0, 3.0, 4.0], 100);
+        g.world.spawn_at(idx, class, None);
+        g.world.set(idx, "m_vecMins", Value::Vector(mins));
+        g.world.set(idx, "m_vecMaxs", Value::Vector(maxs));
+        g.world.set(idx, "m_nSolidType", Value::Int(6));
+        let (mut hits, mut far) = (0, 0);
+        for round in 0..4000 {
+            let ang = [random(359) + 1.0, random(360), random(360)];
+            g.world.set(idx, "m_angRotation", Value::Vector(ang));
+            // Through a point of the box, more often than not near the far end.
+            let along = 90.0 - random(30);
+            let through = crate::game::local_to_world([along, random(9) - 4.0, random(9) - 3.0], [0.0; 3], ang);
+            let way = [random(200) - 100.0, random(200) - 100.0, random(200) - 100.0];
+            let (start, end) = (std::array::from_fn(|k| through[k] - way[k]), std::array::from_fn(|k| through[k] + way[k]));
+            let half = [0.0, 5.0][round % 2];
+            let ax = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| crate::game::local_to_world(a, [0.0; 3], ang));
+            let want = sweep_box_obb(start, end, [-half; 3], [half; 3], [0.0; 3], ax, mins, maxs).filter(|h| h.0 < 1.0 || h.2);
+            let r = trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-half; 3], maxs: [half; 3], mask: 0x200400B, filter: Vec::new(), ignore_world: true, world_only: false });
+            assert_eq!(want.is_some(), r.entity == idx as i32, "round {round}: {want:?}, {:?}", r.fraction);
+            hits += want.is_some() as usize;
+            far += (want.is_some() && along > 85.0) as usize;
+        }
+        assert!(hits > 1000 && hits < 3900 && far > 100, "{hits} hits, {far} at the far end");
     }
 
     #[test]

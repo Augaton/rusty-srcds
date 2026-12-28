@@ -96,6 +96,11 @@ impl PhysWorld {
     }
 
     pub fn sweep_box_body(&self, id: BodyId, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<(f32, [f32; 3], bool)> {
+        self.sweep_box_body_within(id, start, end, mins, maxs, 1.0)
+    }
+
+    /// `sweep_box_body` for who has no use for a hit past `limit`, a fraction of the way: such a hit may be left out.
+    pub fn sweep_box_body_within(&self, id: BodyId, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3], limit: f32) -> Option<(f32, [f32; 3], bool)> {
         let rb = self.world.bodies.get(id.0)?;
         let half = [(maxs[0] - mins[0]) * 0.5, (maxs[1] - mins[1]) * 0.5, (maxs[2] - mins[2]) * 0.5];
         let ctr = [start[0] + (maxs[0] + mins[0]) * 0.5, start[1] + (maxs[1] + mins[1]) * 0.5, start[2] + (maxs[2] + mins[2]) * 0.5];
@@ -110,7 +115,8 @@ impl PhysWorld {
             let Some(co) = self.world.colliders.get(*c) else { continue };
             let pose = collider_pose(rb, co);
             let bb = co.quick_aabb(&pose);
-            if !seg_hits_box(o, d, bb.mins - hm, bb.maxs + hm) {
+            let reach = best.map_or(1.0, |b| b.0).min(limit);
+            if !seg_hits_box(o, d * reach, bb.mins - hm, bb.maxs + hm) {
                 continue;
             }
             if line {
