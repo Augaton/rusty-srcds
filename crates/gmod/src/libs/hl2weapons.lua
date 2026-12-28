@@ -1904,13 +1904,14 @@ local function bludgeon_hit(W, tr, others)
 			local dmg = W.C.damage or 25
 			local d = __lemni_newdmg()
 			d:SetDamage(dmg)
+			d:SetMaxDamage(dmg)
 			d:SetAttacker(ply)
 			d:SetInflictor(W.e)
 			d:SetWeapon(W.e)
 			d:SetDamageType(DMG_CLUB_)
 			d:SetDamagePosition(tr.HitPos)
 			d:SetDamageForce(dir * dmg * 300)
-			ent:TakeDamageInfo(d)
+			E.trace_attack(ent, d, dir, tr)
 			local ph = ent:GetPhysicsObject()
 			if IsValid(ph) and not ent:IsPlayer() then ph:ApplyForceOffset(dir * dmg * 300 * 0.5, tr.HitPos) end
 		end
@@ -1924,7 +1925,8 @@ local function swing(W, sec)
 	local fwd = eye_vectors(ply)
 	local range = W.C.range or 75
 	local fin = src + fwd * range
-	local tr = util.TraceLine({ start = src, endpos = fin, filter = ply, mask = MASK_SHOT_HULL_ })
+	-- A hull without a size: a blow stops at the collision box and has no hit group, unlike util.TraceLine.
+	local tr = util.TraceHull({ start = src, endpos = fin, filter = ply, mask = MASK_SHOT_HULL_ })
 	local hitact = "ACT_VM_HITCENTER"
 	local hit = tr.Fraction < 1
 	if not hit then

@@ -723,3 +723,47 @@ fn damage_pushes_a_player_away_from_the_inflictor() {
     }
     assert_eq!(e.run::<String>("flags = 8 return hit(10, 72)"), "none", "a trigger pushes nobody");
 }
+
+#[test]
+fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
+    let _alone = alone();
+    let e = env("traceattack", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function attack(kind, group, answers)
+            local seen, setint = {}, I.E.setint
+            local ent = { IsPlayer = function() return kind == "player" end, IsNPC = function() return kind == "npc" end }
+            ent.SetLastHitGroup = function(_, g) seen[#seen + 1] = "last " .. g end
+            ent.TakeDamageInfo = function(_, d) seen[#seen + 1] = "damage " .. d:GetDamage() .. " max " .. d:GetMaxDamage() end
+            if kind == "scripted" then I.TABLES[ent] = { OnTraceAttack = function(_, d) seen[#seen + 1] = "OnTraceAttack" d:ScaleDamage(0.5) return true end } end
+            hook = { Call = function(ev, _, a, b, c)
+                seen[#seen + 1] = ev
+                local d = ev == "PlayerTraceAttack" and b or c
+                if ev ~= "PlayerTraceAttack" and answers.scale then d:ScaleDamage(answers.scale) end
+                return answers[ev]
+            end }
+            local d = DamageInfo()
+            d:SetDamage(10)
+            I.E.setint = function() end
+            I.E.trace_attack(ent, d, Vector(1, 0, 0), { HitGroup = group })
+            I.E.setint = setint
+            return table.concat(seen, ", ")
+        end
+        "#,
+    );
+    for (attack, seen) in [
+        ("attack('player', 1, {})", "PlayerTraceAttack, last 1, ScalePlayerDamage, damage 10 max 10"),
+        ("attack('player', 0, { scale = 0.5 })", "PlayerTraceAttack, last 0, ScalePlayerDamage, damage 5 max 5"),
+        ("attack('player', 0, { scale = 0 })", "PlayerTraceAttack, last 0, ScalePlayerDamage, damage 0 max 0"),
+        ("attack('player', 2, { PlayerTraceAttack = true })", "PlayerTraceAttack"),
+        ("attack('player', 2, { ScalePlayerDamage = true })", "PlayerTraceAttack, last 2, ScalePlayerDamage"),
+        ("attack('npc', 0, { scale = 2, ScaleNPCDamage = true })", "ScaleNPCDamage, damage 20 max 20"),
+        ("attack('scripted', 0, {})", "OnTraceAttack, damage 5 max 5"),
+        ("attack('prop', 0, {})", "damage 10 max 10"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return {attack}")), seen, "{attack}");
+    }
+}

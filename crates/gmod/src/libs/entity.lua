@@ -3207,6 +3207,8 @@ local function copy_dmg(d)
 	local n, b = newproxy(false), {}
 	dsetmt(n, DmgMeta)
 	for k, v in pairs(DF[d]) do b[k] = v end
+	-- DamageInfo() empties the vectors of its object in place.
+	b.force, b.pos, b.rpos = Vector(b.force.x, b.force.y, b.force.z), Vector(b.pos.x, b.pos.y, b.pos.z), Vector(b.rpos.x, b.rpos.y, b.rpos.z)
 	DF[n] = b
 	return n
 end
@@ -3267,8 +3269,8 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if self:IsPlayer() then
 		if not E.alive_i(i) then return false end
 		local attacker = dmg:GetAttacker()
-		if __lemni_prun("PlayerShouldTakeDamage", self, attacker) == false then return false end
 		if self:HasGodMode() then return false end
+		if __lemni_prun("PlayerShouldTakeDamage", self, attacker) == false then return false end
 		-- The corpse gets the force of all that hit during the tick, such as the pellets of a shotgun.
 		local tick = engine.TickCount()
 		self.__lemni_force = dmg:GetDamageForce() + (self.__lemni_forcetick == tick and self.__lemni_force or Vector(0, 0, 0))
@@ -3359,9 +3361,25 @@ function EntityMeta:TakePhysicsDamage(d)
 	if f.x == 0 and f.y == 0 and f.z == 0 then return end
 	ph:ApplyForceOffset(f, d:GetDamagePosition())
 end
+-- What a bullet, a blow or an explosion does to the entity that its trace hit. The hooks come in the order of the
+-- stock server, also for a damage of 0, and only those of players can stop the damage.
+E.trace_attack = function(ent, dmg, dir, tr)
+	local group = tr.HitGroup or 0
+	if ent:IsPlayer() then
+		if __lemni_prun("PlayerTraceAttack", ent, dmg, dir, tr) == true then return end
+		if ent.SetLastHitGroup then ent:SetLastHitGroup(group) end
+		if __lemni_prun("ScalePlayerDamage", ent, group, dmg) == true then return end
+	elseif ent:IsNPC() then
+		E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
+		__lemni_prun("ScaleNPCDamage", ent, group, dmg)
+	else
+		call_ent(ent, "OnTraceAttack", dmg, dir, tr)
+	end
+	dmg:SetMaxDamage(math.max(dmg:GetDamage(), 0))
+	ent:TakeDamageInfo(dmg)
+end
 function EntityMeta:DispatchTraceAttack(d, tr, dir)
-	local ent = tr and tr.Entity or self
-	if IsValid(ent) then ent:TakeDamageInfo(d) end
+	if IsValid(self) and d and tr then E.trace_attack(self, copy_dmg(d), dir or tr.Normal, tr) end
 end
 
 function PlayerMeta:Alive()
@@ -3564,6 +3582,7 @@ fire_bullets_body = function(self, bullet, suppress)
 		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
 		local dmg = __lemni_newdmg()
 		dmg:SetDamage(by_ammo and E.ammo_damage(ammoid, attacker, tr.Entity) or damage)
+		dmg:SetMaxDamage(dmg:GetDamage())
 		dmg:SetAttacker(attacker)
 		dmg:SetInflictor(inflictor)
 		dmg:SetWeapon(inflictor)
@@ -3578,16 +3597,7 @@ fire_bullets_body = function(self, bullet, suppress)
 		end
 		local ent = tr.Entity
 		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) then
-			if ent:IsPlayer() then
-
-				local hg = tr.HitGroup or 0
-				if ent.SetLastHitGroup then ent:SetLastHitGroup(hg) end
-				if __lemni_prun("ScalePlayerDamage", ent, hg, dmg) == true then dmg:SetDamage(0) end
-			elseif ent:IsNPC() then
-				E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
-				__lemni_prun("ScaleNPCDamage", ent, tr.HitGroup or 0, dmg)
-			end
-			if dmg:GetDamage() > 0 then ent:TakeDamageInfo(dmg) end
+			E.trace_attack(ent, dmg, tr.Normal, tr)
 		end
 		__lemni_prun("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, Inflictor = bullet.Inflictor or NULL, TracerName = bullet.TracerName })
 	end
@@ -3605,17 +3615,25 @@ do
 		local dx, dy, dz = T[17] - x, T[18] - y, T[19] - z
 		return frac < 1 or bit.band(T[24], 1) ~= 0, ent, math.sqrt(dx * dx + dy * dy + dz * dz)
 	end
-	local function blast_distance(pos, center, inflictor, target)
-		local own = IDX[inflictor] or -1
-		local hit, ent, distance = line(pos, center, bit.band(MASK_SHOT or 1174421507, bit.bnot(CONTENTS_HITBOX or 1073741824)), own)
-		if not hit or ent == IDX[target] then return distance, 1 end
-		local cover = ent > 0 and wrap(ent)
+	local MASK = bit.band(MASK_SHOT or 1174421507, bit.bnot(CONTENTS_HITBOX or 1073741824))
+	local NO_GROUP = { HitGroup = 0, PhysicsBone = 0 }
+	-- The distance, the part of the damage that gets through, and whether the trace hit the target itself. The trace
+	-- passes through the entities in skip, and through what belongs to the inflictor.
+	local function blast_distance(pos, center, inflictor, target, skip)
+		local hit, ent, distance, cover
+		for _ = 1, 32 do
+			hit, ent, distance = line(pos, center, MASK, skip)
+			cover = hit and ent > 0 and wrap(ent)
+			if not cover or not IsValid(inflictor) or cover:GetOwner() ~= inflictor then break end
+			skip[#skip + 1] = ent
+		end
+		if not hit or ent == IDX[target] then return distance, 1, hit end
 		if not cover or not IsValid(cover) then return end
 		if cover:GetOwner() == target then return distance, 1 end
 		local ph = cover:GetPhysicsObject()
 		local absorb = IsValid(ph) and ph:GetMass() / 350 or 0.25
 		if absorb >= 1 then return end
-		local filter = { own }
+		local filter = { unpack(skip) }
 		for _ = 1, 32 do
 			hit, ent, distance = line(pos, center, CONTENTS_SOLID or 1, filter)
 			if ent <= 0 or wrap(ent):GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then break end
@@ -3637,24 +3655,37 @@ do
 		pos = pos + Vector(0, 0, 1)
 		-- One object for all targets, filled again for each: it is only valid during the hooks, as in the engine.
 		local src, d, f = {}, newproxy(false), {}
+		local skip = { IDX[inflictor] or -1, IsValid(inflictor) and IDX[inflictor:GetOwner()] or nil }
 		for k, v in pairs(DF[dmg]) do src[k] = v end
 		dsetmt(d, DmgMeta)
 		DF[d] = f
 		for _, e in ipairs(ents.FindInSphere(pos, radius)) do
 			if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) then
 				local center = e:BodyTarget(pos, false)
-				local distance, exposed = blast_distance(pos, center, inflictor, e)
+				local distance, exposed, direct = blast_distance(pos, center, inflictor, e, skip)
 				local damage = distance and (base - distance * falloff) * exposed or 0
 				if damage > 0 then
 					for k in pairs(f) do f[k] = nil end
 					for k, v in pairs(src) do f[k] = v end
 					f.damage = damage
+					local dir = (center - pos):GetNormalized()
 					if explicit or not prevent then
 						local scale = explicit and force * falloff or math.min((f.base or damage) * 300, 30000) * math.Rand(0.85, 1.15) * pushscale
-						f.force = (center - pos):GetNormalized() * scale
+						f.force = dir * scale
 						f.pos = Vector(pos.x, pos.y, pos.z)
 					end
-					e:TakeDamageInfo(d)
+					if direct then
+						-- Only the hooks of players and of scripted entities get the trace.
+						local t, tr = TABLES[e], NO_GROUP
+						if e:IsPlayer() or t and rawget(t, "OnTraceAttack") then
+							local filter = {}
+							for _, i in ipairs(skip) do filter[#filter + 1] = i >= 0 and wrap(i) or nil end
+							tr = util.TraceHull({ start = pos, endpos = center, mask = MASK, filter = filter })
+						end
+						E.trace_attack(e, d, dir, tr)
+					else
+						e:TakeDamageInfo(d)
+					end
 				end
 			end
 		end
@@ -3663,6 +3694,7 @@ end
 function util.BlastDamage(inflictor, attacker, pos, radius, damage)
 	local d = __lemni_newdmg()
 	d:SetDamage(tonumber(damage) or 0)
+	d:SetMaxDamage(damage)
 	d:SetAttacker(attacker or game.GetWorld())
 	d:SetInflictor(inflictor or attacker or game.GetWorld())
 	d:SetDamageType(DMG_BLAST or 64)
