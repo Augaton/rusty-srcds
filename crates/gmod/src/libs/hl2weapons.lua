@@ -1901,7 +1901,7 @@ local function bludgeon_hit(W, tr, others)
 	if tr.Hit and (IsValid(ent) or tr.HitWorld) then
 		local dir = eye_vectors(ply)
 		if IsValid(ent) then
-			local dmg = W.C.damage or 25
+			local dmg = GetConVarNumber(W.C.damage)
 			local d = __lemni_newdmg()
 			d:SetDamage(dmg)
 			d:SetMaxDamage(dmg)
@@ -1910,10 +1910,8 @@ local function bludgeon_hit(W, tr, others)
 			d:SetWeapon(W.e)
 			d:SetDamageType(DMG_CLUB_)
 			d:SetDamagePosition(tr.HitPos)
-			d:SetDamageForce(dir * dmg * 300)
+			d:SetDamageForce(dir * dmg * 300 * GetConVarNumber("phys_pushscale"))
 			E.trace_attack(ent, d, dir, tr)
-			local ph = ent:GetPhysicsObject()
-			if IsValid(ph) and not ent:IsPlayer() then ph:ApplyForceOffset(dir * dmg * 300 * 0.5, tr.HitPos) end
 		end
 		if W.C.fleshy then wsound(W, "melee_hit") end
 	end
@@ -1983,7 +1981,7 @@ CL.weapon_crowbar = {
 	melee = true,
 	range = 75,
 	rate = f32(0.4),
-	damage = 25,
+	damage = "sk_plr_dmg_crowbar",
 	post = bludgeon_post,
 	primary = function(W) lagcomp_swing(W) end,
 	secondary = function() end,
@@ -2005,7 +2003,7 @@ CL.weapon_stunstick = {
 	melee = true,
 	range = 75,
 	rate = f32(0.8),
-	damage = 40,
+	damage = "sk_plr_dmg_stunstick",
 	fleshy = true,
 	post = bludgeon_post,
 	primary = function(W) lagcomp_swing(W) end,
