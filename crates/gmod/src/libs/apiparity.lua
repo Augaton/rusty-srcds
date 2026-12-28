@@ -157,10 +157,9 @@ do
 	function ai.GetScheduleID(...)
 		local n = ...
 		if not isstr(n) then argerr(1, "string", n, select("#", ...) > 0, 2) end
-		n = tostring(n)
-		local v = n:find("^SCHED_") and rawget(_G, n)
-		if rawtype(v) == "number" then return v end
-		return -1
+		-- Stock knows the schedules of a class once its first NPC exists, and answers -1 before.
+		local v = __lemni_npc_ai.sched_id[tostring(n)]
+		return v and 1000000000 + v or -1
 	end
 	local rl, rm = ai.GetSquadLeader, ai.GetSquadMembers
 	function ai.GetSquadMembers(...)
@@ -439,7 +438,7 @@ do
 	wrapl(FMT, "Read", anyself, "File", { { 2, "n?" } })
 	for _, k in ipairs({ "Seek", "Skip", "WriteByte" }) do wrapl(FMT, k, anyself, "File", { { 2, "n" } }) end
 	wrapl(FMT, "WriteUInt64", anyself, "File", { { 2, "s" } })
-	for k, v in pairs(COND) do if k ~= "LAST_SHARED_CONDITION" then __lemni_npc_ai.COND_NAMES[v] = "COND_" .. k end end
+	__lemni_npc_ai.names()
 	local NPCM = FindMetaTable("NPC")
 	local function npc(k, spec) wrapl(NPCM, k, isEnt, "Entity", spec) end
 	for _, k in ipairs({ "CapabilitiesAdd", "CapabilitiesHas", "CapabilitiesRemove", "ClearCondition", "ConditionName", "HasCondition", "IsCurrentSchedule", "SetActivity", "SetArrivalActivity", "SetArrivalDistance", "SetArrivalSequence", "SetArrivalSpeed", "SetCondition", "SetCurrentWeaponProficiency", "SetFOV", "SetHullType", "SetIdealActivity", "SetIdealSequence", "SetIdealYaw", "SetMaxLookDistance", "SetMoveDelay", "SetMoveInterval", "SetMovementActivity", "SetMovementSequence", "SetNPCState", "SetNavType", "SetSchedule", "SetTaskStatus" }) do npc(k, { { 2, "n" } }) end

@@ -854,6 +854,7 @@ local function move_to(st, pos, run, tol, target)
 	local now = CurTime()
 	if st.scripted and bit.band(st.caps or 0, 1 + 2 + 4 + 8) == 0 then return false end
 	run = run and true or false
+	st.exact = nil
 	if st.goal and st.moving and st.route and #st.route > 0 then
 		if st.goal:DistToSqr(pos) < 16 and st.run == run then st.goal_tol = tol or st.goal_tol return true end
 		if st.goal:DistToSqr(pos) < 128 * 128 and now < (st.next_repath or 0) then
@@ -1109,9 +1110,10 @@ local function ground_tick(st, now, dt)
 		to.z = 0
 		local dist = to:Length()
 		local last = #st.route == 1
-		local gtol = last and (st.goal_tol or 24) or 0.1
+		-- With `exact`, the tolerance only counts when something stands on the goal (see NAV.avoid).
+		local gtol = last and not st.exact and (st.goal_tol or 24) or 0.1
 		local gd = st.goal and dist2d(st.goal, pos) or dist
-		if last and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
+		if last and not st.exact and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
 		if dist <= gtol then
 			st.last_node = w.node
 			table.remove(st.route, 1)
@@ -2756,7 +2758,7 @@ local function sched_start(st, id, now)
 		local p = goal_pos(st, s.chase)
 		if not p then s.done = true s.fail = true else sched_set_move(st, p, true, 64) s.move = true end
 	elseif id == 71 or id == 72 then
-		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else s.move = true s.until_t = now + 20 end
+		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else st.exact = true s.move = true s.until_t = now + 20 end
 	elseif id == 43 or id == 44 or id == 39 then
 		local en = st.enemy
 		if not IsValid(en) then s.done = true else
@@ -2991,6 +2993,11 @@ local function think(st, now)
 	end
 	sense(st, now)
 	if st.react_until and now < st.react_until then return end
+	if st.sched then
+		sched_tick(st, now)
+		-- A manhack or a scanner under orders leaves its own flight aside.
+		if st.sched and st.fly then return end
+	end
 	local b = BRAINS[st.brain] or BRAINS.static
 	b(st, now)
 	if not IsValid(st.enemy) and now > (st.next_idle_snd or 0) then
@@ -3419,7 +3426,6 @@ function NPCMeta:SetSchedule(id)
 	sched_start(st, tonumber(id) or 0, CurTime())
 end
 function NPCMeta:GetCurrentSchedule() local st = npc_st(self) if not st then return 0 end if st.sched then st.had_sched = true return st.sched.id or 0 end if st.scripted and not st.had_sched then return -1 end return (st.npcstate == 1 and not st.moving and not st.def.nostate) and 1 or 0 end
-function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == id end
 function NPCMeta:ClearSchedule() local st = npc_st(self) if st then if st.sched then sched_finish(st) end st.task = nil end end
 function NPCMeta:StartEngineTask(id, data)
 	local st = npc_st(self)
@@ -3904,12 +3910,6 @@ ai = ai or {}
 function ai.GetSquadMemberCount(name) return #squad_members(tostring(name or "")) end
 function ai.GetSquadMembers(name) return squad_members(tostring(name or "")) end
 function ai.GetSquadLeader(name) return squad_members(tostring(name or ""))[1] or NULL end
-function ai.GetScheduleID(name)
-	if type(name) == "number" then return name end
-	local v = _G[tostring(name or "")]
-	if type(v) == "number" then return v end
-	return -1
-end
 function ai.GetTaskID(name) return TASKID[tostring(name or "")] or -1 end
 function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 end
 

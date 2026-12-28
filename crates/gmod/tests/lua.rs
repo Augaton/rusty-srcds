@@ -348,8 +348,6 @@ fn squads_share_their_slots_for_each_enemy() {
         return r"#,
     );
     assert_eq!(taken, [true, true, false, true, true, true, true]);
-    let names = e.run::<(bool, bool, String)>("local n = AI.names() return n.sched_id.SCHED_COMBAT_FACE == SCHED_COMBAT_FACE, n.COND_NAMES[COND.SEE_ENEMY] == 'COND_SEE_ENEMY', n.sched_name[185]");
-    assert_eq!(names, (true, true, "SCHED_COMBINE_RANGE_ATTACK1".into()));
 }
 
 /// An NPC that sees its enemy from too far goes where its weapon reaches it, and a wide one comes close enough to strike.
@@ -476,6 +474,39 @@ fn npc_conditions_answer_by_number() {
     e.run::<()>("function AI.gather(st) GATHERED = GATHERED + 1 st.conds = { COND_SEE_ENEMY = true } end ST.brain, ST.conds = 'turret', {}");
     assert_eq!(e.run::<(bool, f64)>("local a, b = HAS('SEE_ENEMY', 'SEE_ENEMY') return a and b, GATHERED"), (true, 1.0));
     assert_eq!(e.run::<f64>("NOW = 100.2 HAS('SEE_ENEMY') return GATHERED"), 2.0);
+}
+
+/// The numbers of schedules are those of the stock server, where a class has its own version of some of them.
+#[test]
+fn npc_schedules_answer_by_number() {
+    let _alone = alone();
+    let e = env("npc_schedules", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("NPC", wrap.call::<mlua::Value>((5, 1, "npc_test")).unwrap()).unwrap();
+    assert_eq!(e.run::<(f64, f64, f64)>("return ai.GetScheduleID('SCHED_FORCED_GO_RUN'), ai.GetScheduleID('SCHED_ESTABLISH_LINE_OF_FIRE_FALLBACK'), ai.GetScheduleID('FORCED_GO_RUN')"), (1000000072.0, 1000000036.0, -1.0));
+    assert!(e.run::<bool>("for name in pairs(AI.defs) do if AI.sched_name[AI.sched_id[name]] ~= name then return false end end return true"), "each schedule has a number of its own");
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        N.NPCS[NPC:EntIndex()] = { e = NPC, idx = NPC:EntIndex(), class = "npc_zombie", brain = "sched", def = {}, conds = {}, enemy = NULL }
+        function SET(id) NPC:SetSchedule(id) return NPC:GetCurrentSchedule() end
+        "#,
+    );
+    // What is asked, and what runs.
+    for (id, want) in [("SCHED_FORCED_GO_RUN", 72.0), ("'72'", 72.0), ("ai.GetScheduleID('SCHED_FORCED_GO_RUN')", 72.0), ("0", 1.0), ("-1", 1.0), ("100000", 1.0)] {
+        assert_eq!(e.run::<f64>(&format!("return SET({id})")), want, "SetSchedule({id})");
+    }
+    let (chase, same, again): (f64, bool, f64) = e.run("local own = SET(SCHED_CHASE_ENEMY) return own, NPC:IsCurrentSchedule(SCHED_CHASE_ENEMY), SET(own)");
+    assert!(chase > 87.0 && !same && again == chase, "a zombie chases with its own schedule, which can be given back to it");
+    assert!(e.run::<bool>("local id = ai.GetScheduleID('SCHED_ZOMBIE_CHASE_ENEMY') return SET(id) == id - 1000000000 and NPC:IsCurrentSchedule(id) and NPC:IsCurrentSchedule(id - 1000000000)"));
+    assert_eq!(e.run::<(f64, bool)>("SET(SCHED_FORCED_GO) local before = NPC:IsCurrentSchedule(SCHED_FORCED_GO) NPC:ClearSchedule() return NPC:GetCurrentSchedule(), before"), (-1.0, true));
+    // Frozen by a condition, it stays so until the other one. In a script (state 4), it then waits for another schedule.
+    e.run::<()>("local st = N.NPCS[NPC:EntIndex()] st.npcstate = 4 function THINK() AI.maintain(st, 1) return NPC:GetCurrentSchedule() end");
+    assert_eq!(e.run::<(f64, f64, f64)>("NPC:SetCondition(COND.NPC_FREEZE) local a, b = THINK(), THINK() NPC:SetCondition(COND.NPC_UNFREEZE) return a, b, THINK()"), (73.0, 73.0, -1.0));
 }
 
 /// Any wound counts as light damage and one of more than 20 as heavy, whatever the health, until the think that follows.

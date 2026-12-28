@@ -288,21 +288,27 @@ for name, d in pairs(SCHED_DEFS) do
 	for _, c in ipairs(d.i) do ints[c] = true end
 	AI.defs[name] = { name = name, tasks = tasks, ints = ints }
 end
--- The SCHED_ constants are registered after this file runs, so their names are read on first use.
--- The schedules of the soldiers have no constant in Lua: stock numbers them from 173, in this order.
+-- Addons call schedules and conditions by number. Their constants do not exist yet when this file loads: apiparity.lua calls
+-- this once they do. The schedules of a class have no constant, and their numbers change on stock with the order in which
+-- the classes appear, so any will do as long as it is the same for SetSchedule and GetCurrentSchedule.
 function AI.names()
-	if next(AI.sched_id) then return AI end
 	for k, v in pairs(_G) do
 		if type(k) == "string" and k:sub(1, 6) == "SCHED_" and type(v) == "number" then AI.sched_id[k] = v AI.sched_name[v] = k end
 	end
-	for i, n in ipairs({ "SUPPRESS", "COMBAT_FAIL", "VICTORY_DANCE", "COMBAT_FACE", "HIDE_AND_RELOAD", "SIGNAL_SUPPRESS", "ENTER_OVERWATCH", "OVERWATCH", "ASSAULT", "ESTABLISH_LINE_OF_FIRE", "PRESS_ATTACK",
-		"WAIT_IN_COVER", "RANGE_ATTACK1", "RANGE_ATTACK2", "TAKE_COVER1", "TAKE_COVER_FROM_BEST_SOUND", "RUN_AWAY_FROM_BEST_SOUND", "GRENADE_COVER1", "TOSS_GRENADE_COVER1", "TAKECOVER_FAILED", "GRENADE_AND_RELOAD", "PATROL" }) do
-		n = "SCHED_COMBINE_" .. n
-		AI.sched_id[n] = 172 + i
-		AI.sched_name[172 + i] = n
-	end
-	return AI
+	local own = {}
+	for name in pairs(AI.defs) do if not AI.sched_id[name] then own[#own + 1] = name end end
+	table.sort(own)
+	local n = #AI.sched_name -- the last constant
+	for i, name in ipairs(own) do AI.sched_id[name], AI.sched_name[n + i] = n + i, name end
+	for k, v in pairs(COND) do if k ~= "LAST_SHARED_CONDITION" then AI.COND_NAMES[v] = "COND_" .. k end end
 end
+-- ai.GetScheduleID and NPC:ConditionID give numbers that are GLOBAL higher, and the functions of NPCs take both.
+local GLOBAL = 1000000000
+local function own_number(n)
+	n = floor(n)
+	return n >= GLOBAL and n - GLOBAL or n
+end
+local function by_number(names, n) return names[own_number(n)] end
 
 local SLOT = { ATTACK1 = 0, ATTACK2 = 1, INVESTIGATE_SOUND = 2, EXCLUSIVE_HANDSIGN = 3, EXCLUSIVE_RELOAD = 4, PICKUP_WEAPON1 = 5, PICKUP_WEAPON2 = 6, SPECIAL_ATTACK = 7,
 	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15 }
@@ -654,6 +660,8 @@ function AI.gather(st, now)
 		st.hurt = nil
 	end
 	if st.task_failed then C.COND_TASK_FAILED = true end
+	-- Only addons set these two, between two thinks.
+	if st.conds then C.COND_NPC_FREEZE, C.COND_NPC_UNFREEZE = st.conds.COND_NPC_FREEZE, st.conds.COND_NPC_UNFREEZE end
 	local pl = I.nearest_player(e:GetPos(), 48)
 	if pl and I.disp(st, pl) == D_LI and pl:GetVelocity():Length2D() > 10 then C.COND_PLAYER_PUSHING = true end
 	st.conds = C
@@ -943,6 +951,7 @@ T.TASK_SET_TOLERANCE_DISTANCE = function(st, a) st.tol = tonumber(a) return true
 T.TASK_SET_ROUTE_SEARCH_TIME = function() return true end
 T.TASK_CLEAR_FAIL_SCHEDULE = function(st) st.fail_sched = nil return true end
 T.TASK_GATHER_CONDITIONS = function() return true end
+T.TASK_FREEZE = function(st) I.stop_move(st) st.ts = { forever = true } return nil end
 T.TASK_IGNORE_OLD_ENEMIES = function() return true end
 -- Outside a scene, the schedule ends at once and the NPC chooses another one.
 T.TASK_PLAY_SCENE = function(st, a, now)
@@ -980,7 +989,8 @@ T.TASK_GET_PATH_TO_ENEMY_LKP = path_task(enemy_lkp)
 T.TASK_GET_PATH_TO_ENEMY_CORPSE = path_task(function(st) return st.lastenemypos end)
 T.TASK_GET_PATH_TO_TARGET = path_task(function(st) return IsValid(st.target) and st.target:GetPos() or nil end, function(st) return st.target end)
 T.TASK_GET_PATH_TO_PLAYER = path_task(function(st) local p = I.nearest_player(st.e:GetPos(), 1e9) return p and p:GetPos() end, function(st) return I.nearest_player(st.e:GetPos(), 1e9) end)
-T.TASK_GET_PATH_TO_LASTPOSITION = path_task(function(st) return st.lastpos end)
+-- The way of SCHED_FORCED_GO: on stock, an NPC goes to the exact point it was sent to.
+T.TASK_GET_PATH_TO_LASTPOSITION = function(st) st.exact = set_path(st, st.lastpos) return st.exact end
 T.TASK_GET_PATH_TO_SAVEPOSITION = path_task(function(st) return st.savepos end)
 T.TASK_GET_PATH_TO_COMMAND_GOAL = path_task(function(st) return st.commandgoal end)
 T.TASK_GET_PATH_TO_HINTNODE = path_task(function(st) return st.hint and AI.hint_pos(st, st.hint) end)
@@ -1252,6 +1262,11 @@ end
 function AI.maintain(st, now)
 	local cur = st.cur
 	local guard = 0
+	if st.conds.COND_NPC_FREEZE then
+		st.conds.COND_NPC_FREEZE, st.conds.COND_NPC_UNFREEZE = nil, nil
+		AI.vacate(st)
+		AI.set_sched(st, "SCHED_NPC_FREEZE", now)
+	end
 	while guard < 12 do
 		guard = guard + 1
 		cur = st.cur
@@ -1285,6 +1300,7 @@ function AI.maintain(st, now)
 			AI.set_sched(st, name, now)
 			local conds = st.conds
 			conds.COND_NEW_ENEMY, conds.COND_LIGHT_DAMAGE, conds.COND_HEAVY_DAMAGE, conds.COND_TASK_FAILED = false, false, false, false
+			conds.COND_NPC_UNFREEZE = nil
 			cur = st.cur
 		end
 		local task = cur.def.tasks[cur.ti]
@@ -1351,44 +1367,28 @@ end
 local NPCMeta = __lemni_metas.NPC
 local base_set = NPCMeta.SetSchedule
 function NPCMeta:SetSchedule(id)
-	local i = self:EntIndex()
-	local st = NPCS[i]
-	if st and st.e == self and st.brain == "sched" then
-		local name = AI.names().sched_name[tonumber(id) or -1]
-		if name then AI.vacate(st) AI.set_sched(st, name, CurTime()) return end
-	end
-	return base_set(self, id)
+	local st = NPCS[AIX(self)]
+	if not (st and st.e == self and st.brain == "sched") then return base_set(self, own_number(id)) end
+	AI.vacate(st)
+	AI.set_sched(st, by_number(AI.sched_name, id) or "SCHED_IDLE_STAND", CurTime())
 end
 local base_cur = NPCMeta.GetCurrentSchedule
 function NPCMeta:GetCurrentSchedule()
 	local st = NPCS[AIX(self)]
-	if st and st.e == self and st.brain == "sched" then return st.cur and (AI.names().sched_id[st.cur.name] or 0) or -1 end
+	if st and st.e == self and st.brain == "sched" then return st.cur and AI.sched_id[st.cur.name] or -1 end
 	return base_cur(self)
 end
+function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == own_number(id) end
 local base_clear = NPCMeta.ClearSchedule
 function NPCMeta:ClearSchedule()
 	local st = NPCS[AIX(self)]
 	if not (st and st.e == self and st.brain == "sched") then return base_clear(self) end
 	AI.vacate(st)
 	AI.end_task(st)
+	I.stop_move(st)
 	st.cur, st.fail_sched, st.task_failed = nil, nil, nil
 	st.firing, st.aimmove, st.movefire = false, nil, nil
 end
-function NPCMeta:IsCurrentSchedule(id)
-	local st = NPCS[AIX(self)]
-	if st and st.e == self and st.brain == "sched" then return (st.cur and AI.names().sched_id[st.cur.name] or 0) == id end
-	return base_cur(self) == id
-end
--- Conditions. The AI calls them by name, addons by number: the one of the COND table, or the one of ConditionID, which is
--- GLOBAL higher. apiparity.lua fills COND_NAMES, as COND does not exist yet when this file loads. The conditions that a class
--- has of its own, from 71 on, are not there.
-AI.COND_NAMES = {}
-local GLOBAL = 1000000000
-local function cond_name(c)
-	c = floor(c)
-	return AI.COND_NAMES[c >= GLOBAL and c - GLOBAL or c]
-end
-
 -- What stock keeps up to date and the AI here does not gather: worked out when an addon asks.
 local ASKED = {}
 function ASKED.COND_IN_PVS(st)
@@ -1435,7 +1435,7 @@ local function conditions(self)
 end
 function NPCMeta:HasCondition(c)
 	local conds, st = conditions(self)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if not st or not name then return false end
 	if conds[name] then return true end
 	local ask = ASKED[name]
@@ -1445,17 +1445,17 @@ function NPCMeta:HasCondition(c)
 	return conds[ask]
 end
 function NPCMeta:SetCondition(c)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if name then conditions(self)[name] = true end
 end
 function NPCMeta:ClearCondition(c)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if not name then return end
 	local conds = conditions(self)
 	conds[name] = nil
 	if ASKED[name] then conds[ASKED[name]] = false end
 end
-function NPCMeta:ConditionName(c) return cond_name(c) or "<<null>>" end
+function NPCMeta:ConditionName(c) return by_number(AI.COND_NAMES, c) or "<<null>>" end
 function NPCMeta:ConditionID(name)
 	for n, known in pairs(AI.COND_NAMES) do if known == name then return GLOBAL + n end end
 	return -1
