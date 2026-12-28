@@ -242,10 +242,10 @@ pub struct World {
     pub edict_high: usize,
     pub trace_gen: u64,
     pub np_split: usize,
-    /// Entities other than players whose position was written, oldest first, for `moves_since`.
-    moves: Vec<u32>,
-    /// How many entries were dropped from the front of `moves`.
-    moves_dropped: u64,
+    /// Entities other than players whose position was written.
+    pub moves: Journal,
+    /// Entities that appeared, went away, or changed in a way that matters to traces, their position aside.
+    pub trace_changes: Journal,
     pub watch: Vec<[usize; 6]>,
     pub hot: Box<[u64]>,
     pub baselines: rustc_hash::FxHashMap<usize, Arc<Vec<Value>>>,
@@ -338,16 +338,32 @@ fn hget(hot: &[u64], i: usize) -> i32 {
     unsafe { *(hot.as_ptr() as *const i32).add(i) }
 }
 
-// Not a method: `set_index` calls it while it holds the entity.
-fn note_move(moves: &mut Vec<u32>, dropped: &mut u64, np_split: usize, idx: usize) {
-    if idx <= np_split {
-        return;
+/// Numbers of the entities something happened to, oldest first, for those who follow them without looking at all.
+#[derive(Default)]
+pub struct Journal {
+    list: Vec<u32>,
+    /// How many entries were dropped from the front of `list`.
+    dropped: u64,
+}
+
+impl Journal {
+    fn note(&mut self, idx: usize) {
+        if self.list.len() >= MAX_EDICTS {
+            self.dropped += self.list.len() as u64;
+            self.list.clear();
+        }
+        self.list.push(idx as u32);
     }
-    if moves.len() >= MAX_EDICTS {
-        *dropped += moves.len() as u64;
-        moves.clear();
+
+    /// The count to give to `since` later, to get only what happens from now on.
+    pub fn end(&self) -> u64 {
+        self.dropped + self.list.len() as u64
     }
-    moves.push(idx as u32);
+
+    /// The entities noted since that count, with repeats; `None` when some were dropped: it may be any entity.
+    pub fn since(&self, count: u64) -> Option<&[u32]> {
+        self.list.get(count.checked_sub(self.dropped)? as usize..)
+    }
 }
 
 impl World {
@@ -413,7 +429,7 @@ impl World {
             })
             .collect();
         let mirror_code: Vec<Box<[u8]>> = reg.classes.iter().map(|c| vec![0u8; c.flat.len()].into_boxed_slice()).collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_split: 128, moves: Vec::new(), moves_dropped: 0, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_split: 128, moves: Default::default(), trace_changes: Default::default(), watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
     }
 
     pub fn mirror_register(&mut self, name: &str) -> Option<usize> {
@@ -461,21 +477,18 @@ impl World {
         }
     }
 
-    /// The count to give to `moves_since` later, to get only the moves made from now on.
-    pub fn moves_end(&self) -> u64 {
-        self.moves_dropped + self.moves.len() as u64
-    }
-
-    /// The entities moved since that count, with repeats; `None` when some were dropped: any entity may have moved.
-    pub fn moves_since(&self, count: u64) -> Option<&[u32]> {
-        self.moves.get(count.checked_sub(self.moves_dropped)? as usize..)
+    fn trace_changed(&mut self, idx: usize) {
+        self.trace_gen += 1;
+        self.trace_changes.note(idx);
     }
 
     fn hot_fill(&mut self, idx: usize) {
         if idx >= MAX_EDICTS {
             return;
         }
-        note_move(&mut self.moves, &mut self.moves_dropped, self.np_split, idx);
+        if idx > self.np_split {
+            self.moves.note(idx);
+        }
         self.mirror_fill(idx);
         let b = idx * HOT_STRIDE;
         let wgen = hget(&self.hot, b + HOT_WGEN);
@@ -620,7 +633,7 @@ impl World {
         if let Some(e) = self.ents[idx].as_mut() {
             if e.dontsend != v {
                 e.dontsend = v;
-                self.trace_gen += 1;
+                self.trace_changed(idx);
             }
         }
     }
@@ -653,7 +666,7 @@ impl World {
         self.spatial_gen += 1;
         self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, version: 0, history: VecDeque::new(), dontsend: false });
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.trace_gen += 1;
+        self.trace_changed(idx);
         self.hot_fill(idx);
         self.live[idx] = serial.wrapping_add(1);
         if idx < MAX_EDICTS {
@@ -731,7 +744,7 @@ impl World {
         self.spatial_gen += 1;
         self.ents[idx] = Some(e);
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.trace_gen += 1;
+        self.trace_changed(idx);
         if idx < MAX_EDICTS {
             self.edict_high = self.edict_high.max(idx + 1);
         }
@@ -782,7 +795,7 @@ impl World {
         if idx >= MAX_EDICTS && idx < self.nonedict_hint {
             self.nonedict_hint = idx;
         }
-        self.trace_gen += 1;
+        self.trace_changed(idx);
         self.hot_fill(idx);
         if idx < self.live.len() {
             self.live[idx] = 0;
@@ -799,7 +812,7 @@ impl World {
 
     pub fn set_index(&mut self, idx: usize, prop: usize, v: Value) {
         let tick = self.tick;
-        let mut watched = false;
+        let (mut watched, mut remodeled) = (false, false);
         if let Some(e) = self.ents[idx].as_mut() {
             if prop < e.values.len() && e.values[prop] != v {
                 if self.spatial_prop[e.class].get(prop).copied().unwrap_or(false) {
@@ -809,7 +822,9 @@ impl World {
                     if prop == self.origin_prop[e.class] {
                         if let Value::Vector(x) = &v {
                             self.pos[idx] = *x;
-                            note_move(&mut self.moves, &mut self.moves_dropped, self.np_split, idx);
+                            if idx > self.np_split {
+                                self.moves.note(idx);
+                            }
                         }
                     } else if prop == self.bounds_prop[e.class][2] {
                         if let Value::Vector(x) = &v {
@@ -842,6 +857,7 @@ impl World {
                 e.prop_tick[prop] = tick;
                 e.record(tick, prop);
                 watched = parent_changed || self.watch.get(e.class).is_some_and(|w| w.contains(&prop));
+                remodeled = prop == self.model_prop[e.class];
                 if parent_changed && idx < MAX_EDICTS {
                     let pf = self.pos_flags(idx);
                     hset(&mut self.hot, idx * HOT_STRIDE + HOT_POSFLAGS, pf);
@@ -849,7 +865,9 @@ impl World {
             }
         }
         if watched {
-            self.trace_gen += 1;
+            self.trace_changed(idx);
+        } else if remodeled {
+            self.trace_changes.note(idx);
         }
     }
 

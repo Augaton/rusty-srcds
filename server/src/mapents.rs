@@ -546,6 +546,8 @@ pub fn rebuild_model_precache(game: &mut Game, map: &str, num_models: usize) {
         }
     }
     game.tables.tables[TABLE_MODELPRECACHE] = t;
+    // The model numbers it read mean something else now.
+    game.tcache = Default::default();
 }
 
 fn set(game: &mut Game, idx: usize, name: &str, v: Value) {

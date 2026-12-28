@@ -270,91 +270,138 @@ fn test_hitboxes(g: &Game, idx: usize, st: &mdl::studio::Studio, set: usize, q: 
     mdl::studio::trace_to_studio(st, set, &bones, start, delta, ext, is_ray, q.mask, origin, g.anim_model_scale(idx))
 }
 
-fn trace_candidates(g: &Game, bidx: &[ClassIdx]) -> std::sync::Arc<Vec<(u32, u32, f32)>> {
-    let nplayers = g.players.len();
-    let hi = g.world.edict_high.max(nplayers + 1).min(g.world.high_water);
+/// What traces have to look at, by entity number. It follows the entities that change instead of being built again.
+#[derive(Default)]
+pub struct TraceCands {
+    list: std::sync::Arc<Vec<Cand>>,
+    /// Entities without bounds of their own. Their radius comes from their physics body, which changes without a word
+    /// to the world, so it is read again with every update.
+    unbounded: Vec<u32>,
+    changes: Option<u64>,
+    players: usize,
+}
+
+/// Past this many changes, looking at every entity costs less.
+const MAX_CAND_CHANGES: usize = 256;
+
+fn trace_candidates(g: &Game, bidx: &[ClassIdx]) -> std::sync::Arc<Vec<Cand>> {
     let mut c = g.tcache.lock();
-    if c.0 == g.world.trace_gen && c.1 == hi && c.2 == nplayers {
-        return c.3.clone();
+    let (end, players) = (g.world.trace_changes.end(), g.players.len());
+    if c.changes == Some(end) && c.players == players {
+        return c.list.clone();
     }
-    let mut out = Vec::with_capacity(512);
-    for idx in 1..hi {
-        let Some(e) = g.world.ents[idx].as_ref() else { continue };
-        if e.dontsend {
-            continue;
+    let changed = c.changes.filter(|_| c.players == players).and_then(|n| g.world.trace_changes.since(n)).filter(|l| l.len() <= MAX_CAND_CHANGES);
+    if let Some(changed) = changed {
+        let mut look: Vec<u32> = changed.iter().chain(&c.unbounded).copied().collect();
+        look.sort_unstable();
+        look.dedup();
+        for idx in look {
+            let (cand, bounded) = trace_candidate(g, bidx, idx as usize).unzip();
+            let at = c.list.binary_search_by_key(&idx, |e| e.0);
+            // Only written when it is different: the grid takes a list at the same address for the same list.
+            match (at, cand) {
+                (Ok(p), Some(new)) if c.list[p] != new => std::sync::Arc::make_mut(&mut c.list)[p] = new,
+                (Ok(p), None) => { std::sync::Arc::make_mut(&mut c.list).remove(p); }
+                (Err(p), Some(new)) => std::sync::Arc::make_mut(&mut c.list).insert(p, new),
+                _ => {}
+            }
+            match (c.unbounded.binary_search(&idx), bounded) {
+                (Ok(p), Some(true) | None) => { c.unbounded.remove(p); }
+                (Err(p), Some(false)) => c.unbounded.insert(p, idx),
+                _ => {}
+            }
         }
-        let mut pre = (u32::MAX, -1.0f32);
-        if idx > nplayers && bidx.get(e.class).is_some_and(|ci| ci.solid_type.is_none() || ci.origin.is_none()) {
-            continue;
+    } else {
+        let (list, unbounded) = all_candidates(g, bidx);
+        (c.list, c.unbounded) = (std::sync::Arc::new(list), unbounded);
+    }
+    (c.changes, c.players) = (Some(end), players);
+    c.list.clone()
+}
+
+fn all_candidates(g: &Game, bidx: &[ClassIdx]) -> (Vec<Cand>, Vec<u32>) {
+    let (mut list, mut unbounded) = (Vec::with_capacity(512), Vec::new());
+    for idx in 1..g.world.edict_high {
+        if let Some((cand, bounded)) = trace_candidate(g, bidx, idx) {
+            list.push(cand);
+            if !bounded {
+                unbounded.push(idx as u32);
+            }
         }
-        if idx > nplayers && bidx.get(e.class).is_some_and(|ci| fi(e, ci.collision_group) == COLLISION_GROUP_VEHICLE_CLIP) {
-            continue;
+    }
+    (list, unbounded)
+}
+
+/// The entity as traces see it, and whether its radius comes from its own bounds; `None` when they never hit it.
+/// What this reads from the entity has to be noted in `World::trace_changes`.
+fn trace_candidate(g: &Game, bidx: &[ClassIdx], idx: usize) -> Option<(Cand, bool)> {
+    if idx == 0 || idx >= world::MAX_EDICTS {
+        return None;
+    }
+    let e = g.world.ents[idx].as_ref().filter(|e| !e.dontsend)?;
+    if idx <= g.players.len() {
+        return Some(((idx as u32, 0, -1.0), true));
+    }
+    let mut radius = -1.0f32;
+    let mut bounded = false;
+    if let Some(ci) = bidx.get(e.class) {
+        if ci.solid_type.is_none() || ci.origin.is_none() || fi(e, ci.collision_group) == COLLISION_GROUP_VEHICLE_CLIP {
+            return None;
         }
-        if idx > nplayers {
-            if let Some(ci) = bidx.get(e.class) {
-                if let (Some(po), Some(pmn), Some(pmx)) = (ci.origin, ci.mins, ci.maxs) {
-                    let parented = ci.moveparent.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(h) if *h != 0 && (*h as i64 & EHANDLE_INVALID) != EHANDLE_INVALID)).unwrap_or(false);
-                    if parented {
-                        continue;
-                    }
-                    let st = ci.solid_type.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(0))).unwrap_or(false);
-                    let sf = ci.solid_flags.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(f) if *f & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0)).unwrap_or(false);
-                    if st || sf {
-                        continue;
-                    }
-                    if !ci.ragdoll {
-                        if let (Some(Value::Vector(mn)), Some(Value::Vector(mx))) = (e.values.get(pmn), e.values.get(pmx)) {
-                            if mn != mx {
-                                let mut r = 0.0f32;
-                                for k in 0..3 {
-                                    r = r.max(mn[k].abs()).max(mx[k].abs());
-                                }
-                                pre = (po as u32, r * 1.7321 + 2.0);
-                            }
+        if let (Some(po), Some(pmn), Some(pmx)) = (ci.origin, ci.mins, ci.maxs) {
+            let parented = ci.moveparent.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(h) if *h != 0 && (*h as i64 & EHANDLE_INVALID) != EHANDLE_INVALID)).unwrap_or(false);
+            if parented {
+                return None;
+            }
+            let st = ci.solid_type.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(0))).unwrap_or(false);
+            let sf = ci.solid_flags.and_then(|i| e.values.get(i)).map(|v| matches!(v, Value::Int(f) if *f & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0)).unwrap_or(false);
+            if st || sf {
+                return None;
+            }
+            if !ci.ragdoll {
+                if let (Some(Value::Vector(mn)), Some(Value::Vector(mx))) = (e.values.get(pmn), e.values.get(pmx)) {
+                    if mn != mx {
+                        let mut r = 0.0f32;
+                        for k in 0..3 {
+                            r = r.max(mn[k].abs()).max(mx[k].abs());
                         }
-                        if pre.1 < 0.0 {
-                            if let (Some(Value::Vector(o)), Some(body), Some(p)) = (e.values.get(po), g.phys_body(idx), g.phys.as_ref()) {
-                                if let Some((mut amn, mut amx)) = p.world.get_aabb(body) {
-                                    if p.world.is_sphere_body(body) {
-                                        if let Some(h) = g.phys_model_trace_hull(idx, body) {
-                                            for k in 0..3 {
-                                                amn[k] = amn[k].min(h.mins[k]);
-                                                amx[k] = amx[k].max(h.maxs[k]);
-                                            }
-                                        }
+                        radius = r * 1.7321 + 2.0;
+                        bounded = true;
+                    }
+                }
+                if !bounded {
+                    if let (Some(Value::Vector(o)), Some(body), Some(p)) = (e.values.get(po), g.phys_body(idx), g.phys.as_ref()) {
+                        if let Some((mut amn, mut amx)) = p.world.get_aabb(body) {
+                            if p.world.is_sphere_body(body) {
+                                if let Some(h) = g.phys_model_trace_hull(idx, body) {
+                                    for k in 0..3 {
+                                        amn[k] = amn[k].min(h.mins[k]);
+                                        amx[k] = amx[k].max(h.maxs[k]);
                                     }
-                                    let mut r2 = 0.0f32;
-                                    for corner in 0..8 {
-                                        let c = [if corner & 1 == 0 { amn[0] } else { amx[0] }, if corner & 2 == 0 { amn[1] } else { amx[1] }, if corner & 4 == 0 { amn[2] } else { amx[2] }];
-                                        let d = (c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2);
-                                        r2 = r2.max(d);
-                                    }
-                                    pre = (po as u32, r2.sqrt() + 4.0);
                                 }
                             }
+                            let mut r2 = 0.0f32;
+                            for corner in 0..8 {
+                                let c = [if corner & 1 == 0 { amn[0] } else { amx[0] }, if corner & 2 == 0 { amn[1] } else { amx[1] }, if corner & 4 == 0 { amn[2] } else { amx[2] }];
+                                let d = (c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2);
+                                r2 = r2.max(d);
+                            }
+                            radius = r2.sqrt() + 4.0;
                         }
                     }
                 }
             }
         }
-        let brush_slot = if idx > nplayers {
-            g.world
-                .model_index(idx)
-                .filter(|mi| *mi > 0)
-                .and_then(|mi| g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<u32>().ok())))
-                .map(|n| n + 1)
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let _ = pre.0;
-        out.push((idx as u32, brush_slot, pre.1));
     }
-    let a = std::sync::Arc::new(out);
-    *c = (g.world.trace_gen, hi, nplayers, a.clone());
-    a
+    let brush_slot = g
+        .world
+        .model_index(idx)
+        .filter(|mi| *mi > 0)
+        .and_then(|mi| g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<u32>().ok())))
+        .map(|n| n + 1)
+        .unwrap_or(0);
+    Some(((idx as u32, brush_slot, radius), bounded))
 }
-
 
 const PLAYER_REJECT_RADIUS: f32 = 400.0;
 
@@ -431,7 +478,7 @@ impl TraceGrid {
                 self.remove(gone.0);
             }
         }
-        match g.world.moves_since(self.moves) {
+        match g.world.moves.since(self.moves) {
             Some(moved) => {
                 for idx in moved {
                     if let Ok(p) = cands.binary_search_by_key(idx, |c| c.0) {
@@ -441,7 +488,7 @@ impl TraceGrid {
             }
             None => cands[split(cands)..].iter().for_each(|c| self.put(g, *c)),
         }
-        self.moves = g.world.moves_end();
+        self.moves = g.world.moves.end();
     }
 
     fn put(&mut self, g: &Game, mut c: Cand) {
@@ -1304,12 +1351,19 @@ mod tests {
         let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
         let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
         let class = g.world.class_index("CPhysicsProp").unwrap();
+        // Models 1 and 2 are brushes of the map.
+        for id in 0..=TABLE_MODELPRECACHE {
+            g.tables.create("", 16, None);
+            for model in ["", "*1", "*2"] {
+                g.tables.tables[id].add(model, None, 0).unwrap();
+            }
+        }
         let mut seed = 7u32;
         let mut random = move |n: u32| {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             (seed >> 16) % n
         };
-        let (mut unknown_moves, mut found) = (0, 0);
+        let (mut unknown_moves, mut found, mut brushes) = (0, 0, 0);
         for round in 0..600 {
             // Now and then more moves than the world remembers.
             let changes = if round % 100 == 99 { 9000 } else { random(12) };
@@ -1319,7 +1373,11 @@ mod tests {
                     g.world.spawn_at(idx, class, None);
                     g.world.set(idx, "m_nSolidType", Value::Int(2));
                 }
-                match random(12) {
+                match random(16) {
+                    12 => g.world.set_dontsend(idx, random(2) == 0),
+                    13 => { g.world.set(idx, "moveparent", Value::Int(random(2) as i32 * 5)); }
+                    14 => { g.world.set(idx, "m_CollisionGroup", Value::Int(random(2) as i32 * COLLISION_GROUP_VEHICLE_CLIP)); }
+                    15 => { g.world.set(idx, "m_nModelIndex", Value::Int(random(3) as i32)); }
                     0 => g.world.remove(idx),
                     1 => {
                         let half = [0.0, 8.0, 200.0, 3000.0][random(4) as usize];
@@ -1343,8 +1401,11 @@ mod tests {
                 }
             }
             let cands = trace_candidates(&g, bounds_index(&g));
+            let (list, unbounded) = all_candidates(&g, bounds_index(&g));
+            assert!(*cands == list && g.tcache.lock().unbounded == unbounded, "round {round}");
+            brushes += cands.iter().filter(|c| c.1 > 0).count();
             let mut grid = g.tgrid.lock();
-            unknown_moves += g.world.moves_since(grid.moves).is_none() as usize;
+            unknown_moves += g.world.moves.since(grid.moves).is_none() as usize;
             grid.sync(&g, &cands);
             let mut new = TraceGrid::new();
             new.sync(&g, &cands);
@@ -1366,6 +1427,6 @@ mod tests {
                 }
             }
         }
-        assert!(unknown_moves > 2 && found > 1000, "{unknown_moves} rounds with unknown moves, {found} found");
+        assert!(unknown_moves > 2 && found > 1000 && brushes > 1000, "{unknown_moves} rounds with unknown moves, {found} found, {brushes} brushes");
     }
 }
