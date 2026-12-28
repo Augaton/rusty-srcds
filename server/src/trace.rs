@@ -1043,7 +1043,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     best.hitgroup = hbhit.map(|h| h.group).unwrap_or(0);
                     best.hitbox = hbhit.map(|h| h.hitbox).unwrap_or(0);
                     best.hitbox_tested = hbhit.is_some() || hb_mode;
-                    best.physics_bone = physics_bone;
+                    best.physics_bone = hbhit.and_then(|h| g.studio_for(idx)?.root().bones.get(h.bone.max(0) as usize).map(|b| b.physicsbone)).unwrap_or(physics_bone);
                     if let Some(tr) = &studio {
                         best.allsolid = tr.allsolid;
                         best.contents = tr.contents;

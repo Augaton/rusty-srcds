@@ -25,6 +25,7 @@ pub struct HitboxHit {
     pub normal: [f32; 3],
     pub group: i32,
     pub hitbox: i32,
+    pub bone: i32,
 }
 
 fn geti(g: &Game, idx: usize, n: &str) -> i32 {
@@ -117,7 +118,7 @@ impl Game {
             let Some(m) = bones.get(h.bone.max(0) as usize) else { continue };
             if let Some((t, n)) = ray_obb(m, h.bbmin, h.bbmax, start, end) {
                 if best.map(|b| t < b.fraction).unwrap_or(true) {
-                    best = Some(HitboxHit { fraction: t, normal: n, group: h.group, hitbox: k as i32 });
+                    best = Some(HitboxHit { fraction: t, normal: n, group: h.group, hitbox: k as i32, bone: h.bone });
                 }
             }
         }

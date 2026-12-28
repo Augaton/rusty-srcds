@@ -25,7 +25,7 @@ local function shoot(st, target)
 	local dir = (N.target_pos(target) - src):GetNormalized()
 	N.emit(st, r.sound, 90, CHAN_WEAPON)
 	if not r.class then
-		e:FireBullets({ Attacker = e, Src = src, Dir = dir, Spread = V(r.cone, r.cone, 0), Damage = r.dmg, Force = r.dmg, Tracer = 1 })
+		e:FireBullets({ Attacker = e, Src = src, Dir = dir, Spread = V(r.cone, r.cone, 0), Damage = r.dmg, Tracer = 1 })
 		e:MuzzleFlash()
 		return
 	end

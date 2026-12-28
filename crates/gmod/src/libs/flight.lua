@@ -172,8 +172,9 @@ function EntityMeta:SetVelocity(v)
 	flight(self).base = V(v.x, v.y, v.z)
 	state(self).basevel = V(v.x, v.y, v.z)
 end
+local base_setlocal = EntityMeta.SetLocalVelocity
 function EntityMeta:SetLocalVelocity(v)
-	if not IsValid(self) or own_movement(self) or self:GetMoveType() == VPHYSICS then return self:SetVelocity(v) end
+	if not IsValid(self) or own_movement(self) or self:GetMoveType() == VPHYSICS then return base_setlocal(self, v) end
 	local r = record(self)
 	r.vel, r.absvel = V(v.x, v.y, v.z), nil
 end

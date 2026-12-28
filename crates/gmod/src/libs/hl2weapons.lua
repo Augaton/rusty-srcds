@@ -617,7 +617,7 @@ local function fire_bullets(W, shots, src, dir, spread, freq)
 	C.pd, C.others, C.impact, C.freq, C.we, C.tracer, C.src = D.damage or 0, others_filter(ply), W.C.impact, freq, W.e, tracer, src
 	FB_DEPTH = depth
 	ply:FireBullets({
-		Attacker = ply, Inflictor = ply, Num = shots, Src = src, Dir = dir, Spread = Vector(spread[1], spread[2], 0), Distance = MAX_TRACE,
+		Attacker = ply, Inflictor = W.e, Num = shots, Src = src, Dir = dir, Spread = Vector(spread[1], spread[2], 0), Distance = MAX_TRACE,
 		AmmoType = aname, Tracer = freq or 4, TracerName = tracer, Force = 1, Damage = 0,
 		Callback = fb_callback,
 	})
@@ -1905,7 +1905,8 @@ local function bludgeon_hit(W, tr, others)
 			local d = __lemni_newdmg()
 			d:SetDamage(dmg)
 			d:SetAttacker(ply)
-			d:SetInflictor(ply)
+			d:SetInflictor(W.e)
+			d:SetWeapon(W.e)
 			d:SetDamageType(DMG_CLUB_)
 			d:SetDamagePosition(tr.HitPos)
 			d:SetDamageForce(dir * dmg * 300)

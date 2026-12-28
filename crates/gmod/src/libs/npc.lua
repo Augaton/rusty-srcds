@@ -1602,13 +1602,13 @@ local function shoot_once(st, target, now)
 	dir:Normalize()
 	st.aimdir = dir
 	local pellet = (wclass == "weapon_shotgun") and cone or 0
-	local hits, push = {}, wd.push or game.GetAmmoForce(game.GetAmmoID(wd.ammo or "Pistol"))
+	local hits = {}
 	st.e:FireBullets({
 		Attacker = st.e, Inflictor = IsValid(w) and w or st.e, Num = wd.pellets or 1, Src = src, Dir = dir, Spread = V(pellet, pellet, 0),
-		Damage = wd.dmg or 0, Force = 1, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
+		Damage = wd.dmg or 0, AmmoType = wd.ammo, TracerName = wd.tracer, Tracer = 1,
 		Callback = function(att, tr, dmg)
 			if wd.dmgtype then dmg:SetDamageType(wd.dmgtype) end
-			dmg:SetDamageForce(tr.Normal * push)
+			if wd.push then dmg:SetDamageForce(tr.Normal * wd.push) end
 			hits[#hits + 1] = tr
 		end,
 	})

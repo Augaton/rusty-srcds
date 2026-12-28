@@ -561,16 +561,30 @@ impl Game {
     pub fn ragdoll_apply_force(&mut self, idx: usize, force: [f32; 3], pos: [f32; 3], bone: i32) {
         let Some(p) = self.phys.as_mut() else { return };
         let Some(r) = p.ragdolls.get(&idx) else { return };
-        let mut el = if bone >= 0 { r.bones.iter().position(|b| *b == bone) } else { None };
-        if el.is_none() {
-            let mut best = f32::MAX;
-            for (i, b) in r.bodies.iter().enumerate() {
-                let bp = p.world.get_mass_center(*b).unwrap_or([0.0; 3]);
-                let d = (bp[0] - pos[0]).powi(2) + (bp[1] - pos[1]).powi(2) + (bp[2] - pos[2]).powi(2);
-                if d < best {
-                    best = d;
-                    el = Some(i);
+        // A new corpse, as on stock: the hit part takes the whole force, and each of the others
+        // takes the share of its mass on top of it.
+        if let Some(hit) = usize::try_from(bone).ok().and_then(|i| r.bodies.get(i)).copied() {
+            let total = r.bodies.iter().filter_map(|b| p.world.get_mass(*b)).sum::<f32>().max(1.0);
+            let at = p.world.get_pos(hit).unwrap_or(pos);
+            for b in r.bodies.clone() {
+                if b == hit {
+                    p.world.apply_force_center(b, force);
+                } else {
+                    let share = p.world.get_mass(b).unwrap_or(0.0) / total;
+                    p.world.apply_force_offset(b, force.map(|f| f * share), at);
                 }
+                p.world.wake(b);
+            }
+            return;
+        }
+        let mut el = None;
+        let mut best = f32::MAX;
+        for (i, b) in r.bodies.iter().enumerate() {
+            let bp = p.world.get_mass_center(*b).unwrap_or([0.0; 3]);
+            let d = (bp[0] - pos[0]).powi(2) + (bp[1] - pos[1]).powi(2) + (bp[2] - pos[2]).powi(2);
+            if d < best {
+                best = d;
+                el = Some(i);
             }
         }
         if let Some(i) = el {

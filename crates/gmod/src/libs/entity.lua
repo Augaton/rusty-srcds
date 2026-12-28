@@ -3213,6 +3213,19 @@ end
 
 local DMG_FALL_, DMG_DROWN_, DMG_POISON_, DMG_RADIATION_ = 32, 16384, 131072, 262144
 
+-- What pushes a player is the damage, not its force: away from the inflictor and a bit upwards, more when crouched.
+E.push_player = function(ply, dmg, attacker, damage)
+	local from = dmg:GetInflictor()
+	if E.falling or ply:GetMoveType() ~= (MOVETYPE_WALK or 2) or not IsValid(from) and from ~= game.GetWorld() then return end
+	if IsValid(attacker) and bit.band(attacker:GetSolidFlags(), FSOLID_TRIGGER or 8) ~= 0 then return end
+	local size = ply:OBBMaxs() - ply:OBBMins()
+	local push = ply:WorldSpaceCenter() - from:WorldSpaceCenter() + Vector(0, 0, 10)
+	push:Normalize()
+	push = push * math.min(damage * 5 * (32 * 32 * 72) / (size.x * size.y * size.z), 1000)
+	push.z = math.min(push.z, 250)
+	ply:SetLocalVelocity(ply:GetVelocity() + push)
+end
+
 local function player_die(ply, dmg)
 	local i = IDX[ply]
 	if not i or not E.alive_i(i) then return end
@@ -3256,6 +3269,10 @@ function EntityMeta:TakeDamageInfo(dmg)
 		local attacker = dmg:GetAttacker()
 		if __lemni_prun("PlayerShouldTakeDamage", self, attacker) == false then return false end
 		if self:HasGodMode() then return false end
+		-- The corpse gets the force of all that hit during the tick, such as the pellets of a shotgun.
+		local tick = engine.TickCount()
+		self.__lemni_force = dmg:GetDamageForce() + (self.__lemni_forcetick == tick and self.__lemni_force or Vector(0, 0, 0))
+		self.__lemni_forcetick = tick
 		local amount = dmg:GetDamage()
 		if amount <= 0 then return false end
 		local taken = amount
@@ -3278,7 +3295,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		local hp = self:Health() - whole
 		if hp < 1 and self.__lemni_buddha then hp = 1 end
 		E.setint(i, "health", hp)
-		self:SetVelocity(dmg:GetDamageForce() / math.max(1, 200 + whole * 4))
+		E.push_player(self, dmg, attacker, taken)
 		__lemni_hrun("PlayerHurt", self, IsValid(attacker) and attacker or game.GetWorld(), hp, taken)
 		if hp <= 0 then player_die(self, dmg) end
 		return IsValid(attacker) or attacker == game.GetWorld()
@@ -3329,7 +3346,7 @@ function EntityMeta:TakeDamage(amount, attacker, inflictor)
 	local world = game.GetWorld()
 	local function ent_or_world(e) if isentity(e) and (IsValid(e) or e == world) then return e end return world end
 	d:SetAttacker(ent_or_world(attacker))
-	d:SetInflictor(ent_or_world(inflictor))
+	d:SetInflictor(ent_or_world(isentity(inflictor) and inflictor ~= NULL and inflictor or attacker))
 	d:SetDamageType(DMG_GENERIC or 0)
 	d:SetDamagePosition(self:GetPos())
 	self:TakeDamageInfo(d)
@@ -3403,7 +3420,9 @@ end
 end
 function PlayerMeta:CreateRagdoll()
 	local i = IDX[self]
-	if i then E.setvec(i, "ragdoll", 0, 0, 0) end
+	if not i then return end
+	local f = self.__lemni_forcetick == engine.TickCount() and self.__lemni_force or Vector(0, 0, 0)
+	E.setvec(i, "ragdoll", f.x, f.y, f.z)
 end
 function PlayerMeta:GetRagdollEntity()
 	local i = IDX[self]
@@ -3478,7 +3497,10 @@ function __lemni_hit_ground(idx, speed)
 	d:SetAttacker(game.GetWorld())
 	d:SetInflictor(game.GetWorld())
 	d:SetDamagePosition(ply:GetPos())
+	-- On stock the end of the movement sets the velocity again, so a fall does not push.
+	E.falling = true
 	ply:TakeDamageInfo(d)
+	E.falling = nil
 end
 
 function __lemni_players_think()
@@ -3521,14 +3543,13 @@ fire_bullets_body = function(self, bullet, suppress)
 	local attacker = bullet.Attacker
 	if not IsValid(attacker) then attacker = self end
 	local inflictor = bullet.Inflictor
-	if not IsValid(inflictor) then inflictor = self:IsPlayer() and self:GetActiveWeapon() or self end
 	if not IsValid(inflictor) then inflictor = self end
 	local src = bullet.Src or self:GetPos()
 	local dir = bullet.Dir or self:GetForward()
 	local n = math.max(1, math.floor(tonumber(bullet.Num) or 1))
 	local dist = tonumber(bullet.Distance) or 56756
 	local damage = tonumber(bullet.Damage) or 1
-	local force = (tonumber(bullet.Force) or 1) * GetConVarNumber("phys_pushscale")
+	local force = tonumber(bullet.Force) or 1
 	local ign = bullet.IgnoreEntity
 	local filter = (IsValid(ign) and ign ~= self) and { self, ign } or self
 	local ammoid = bullet.AmmoType and game.GetAmmoID(bullet.AmmoType) or -1
@@ -3537,6 +3558,7 @@ fire_bullets_body = function(self, bullet, suppress)
 	if ammoid < 1 then ammoid = game.GetAmmoID("Pistol") end
 	-- The type is the one of the ammo. A damage that the script chose adds DMG_ALWAYSGIB or DMG_NEVERGIB.
 	local dmgtype = bit.bor(game.GetAmmoDamageType(ammoid), gib)
+	local push = math.max(force, 0) * game.GetAmmoForce(ammoid) * GetConVarNumber("phys_pushscale")
 	for shot = 1, n do
 		local d = spread_dir(dir, bullet.Spread, self, shot)
 		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
@@ -3544,9 +3566,10 @@ fire_bullets_body = function(self, bullet, suppress)
 		dmg:SetDamage(by_ammo and E.ammo_damage(ammoid, attacker, tr.Entity) or damage)
 		dmg:SetAttacker(attacker)
 		dmg:SetInflictor(inflictor)
+		dmg:SetWeapon(inflictor)
 		dmg:SetDamageType(dmgtype)
 		dmg:SetDamagePosition(tr.HitPos)
-		dmg:SetDamageForce(d * force * 100)
+		dmg:SetDamageForce(d:GetNormalized() * push)
 		dmg:SetAmmoType(ammoid)
 		local cbres
 		if bullet.Callback then
@@ -3561,11 +3584,12 @@ fire_bullets_body = function(self, bullet, suppress)
 				if ent.SetLastHitGroup then ent:SetLastHitGroup(hg) end
 				if __lemni_prun("ScalePlayerDamage", ent, hg, dmg) == true then dmg:SetDamage(0) end
 			elseif ent:IsNPC() then
+				E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
 				__lemni_prun("ScaleNPCDamage", ent, tr.HitGroup or 0, dmg)
 			end
 			if dmg:GetDamage() > 0 then ent:TakeDamageInfo(dmg) end
 		end
-		__lemni_prun("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, TracerName = bullet.TracerName })
+		__lemni_prun("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, Inflictor = bullet.Inflictor or NULL, TracerName = bullet.TracerName })
 	end
 end
 
@@ -5310,7 +5334,7 @@ local function shoot(ply, w, def)
 		return
 	end
 	w:SetClip1(clip - 1)
-	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
 	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
 	w:MuzzleFlash()
 	ply:SetAnimation(PLAYER_ATTACK1 or 5)
@@ -5674,7 +5698,7 @@ shoot = function(ply, w, def)
 		return
 	end
 	w:SetClip1(clip - 1)
-	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
 	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
 	w:MuzzleFlash()
 	ply:SetAnimation(PLAYER_ATTACK1 or 5)

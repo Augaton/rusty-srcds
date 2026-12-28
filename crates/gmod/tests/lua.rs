@@ -623,12 +623,13 @@ fn a_bullet_without_damage_does_the_one_of_its_ammo() {
 
 /// The numbers are those of the stock server.
 #[test]
-fn a_bullet_has_the_damage_type_of_its_ammo() {
+fn a_bullet_has_the_type_and_the_force_of_its_ammo() {
     let _alone = alone();
     let e = env("bullets", cvar::Registry::new());
     let ienv = gmod::ienv(&e.rt.lua);
     let g = e.rt.lua.globals();
     g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    g.set("__lemni_ent", ienv.get::<mlua::Value>("__lemni_ent").unwrap()).unwrap();
     g.set("shooter", ienv.get::<mlua::Function>("__lemni_ent").unwrap().call::<mlua::Value>((5, 1, "thing")).unwrap()).unwrap();
     e.run::<()>(
         r#"
@@ -642,6 +643,12 @@ fn a_bullet_has_the_damage_type_of_its_ammo() {
             local got
             shooter:FireBullets({ Src = Vector(0, 0, 0), Dir = Vector(1, 0, 0), Damage = damage, AmmoType = ammo, DamageType = damage_type, Callback = function(_, _, d) got = { d:GetDamageType(), d:GetAmmoType() } end })
             return got
+        end
+        function push(ammo, force, dir, inflictor)
+            local got
+            shooter:FireBullets({ Src = Vector(0, 0, 0), Dir = dir or Vector(1, 0, 0), AmmoType = ammo, Force = force, Inflictor = inflictor, Callback = function(_, _, d) got = d end })
+            local f = got:GetDamageForce()
+            return string.format("%.0f %.0f %.0f", f.x, f.y, f.z), got:GetInflictor() == (inflictor or shooter) and got:GetWeapon() == (inflictor or shooter)
         end
         "#,
     );
@@ -662,4 +669,57 @@ fn a_bullet_has_the_damage_type_of_its_ammo() {
     ] {
         assert_eq!(e.run::<Vec<i64>>(&format!("return shoot({bullet})")), [damage_type, ammo], "{bullet}");
     }
+    for (bullet, force) in [
+        ("'Pistol'", "668 0 0"),
+        ("'Pistol', 10", "6680 0 0"),
+        ("'Pistol', -2", "0 0 0"),
+        ("'357'", "10906 0 0"),
+        ("nil", "668 0 0"),
+        ("'Pistol', 1, Vector(0, -3, 0)", "0 -668 0"),
+        ("'Pistol', 1, nil, __lemni_ent(6, 1, 'other')", "668 0 0"),
+    ] {
+        assert_eq!(e.run::<(String, bool)>(&format!("return push({bullet})")), (force.into(), true), "{bullet}");
+    }
+}
+
+/// The numbers are those of the stock server, for an attacker 200 units away.
+#[test]
+fn damage_pushes_a_player_away_from_the_inflictor() {
+    let _alone = alone();
+    let e = env("push", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        function thing(center)
+            return { WorldSpaceCenter = function() return center end, GetSolidFlags = function() return flags or 0 end }
+        end
+        world = thing(Vector(0, 0, 0))
+        game.GetWorld = function() return world end
+        function hit(damage, height, move, inflictor)
+            local ply, got = thing(Vector(0, 0, height / 2)), "none"
+            ply.OBBMins, ply.OBBMaxs = function() return Vector(-16, -16, 0) end, function() return Vector(16, 16, height) end
+            ply.GetMoveType = function() return move or 2 end
+            ply.GetVelocity = function() return Vector(0, 1, 0) end
+            ply.SetLocalVelocity = function(_, v) got = string.format("%.1f %.1f %.1f", v.x, v.y, v.z) end
+            local from = inflictor or thing(Vector(-200, 0, 36))
+            I.E.push_player(ply, { GetInflictor = function() return from end }, from, damage)
+            return got
+        end
+        "#,
+    );
+    for (hit, velocity) in [
+        ("hit(10, 72)", "49.9 1.0 2.5"),
+        ("hit(500, 72)", "998.8 1.0 49.9"),
+        ("hit(10, 36)", "99.9 1.0 -4.0"),
+        ("hit(60, 72, 2, thing(Vector(0, 0, -100)))", "0.0 1.0 250.0"),
+        ("hit(10, 72, 8)", "none"),
+        ("hit(10, 72, 2, NULL)", "none"),
+        ("hit(10, 72, 2, world)", "0.0 1.0 50.0"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return {hit}")), velocity, "{hit}");
+    }
+    assert_eq!(e.run::<String>("flags = 8 return hit(10, 72)"), "none", "a trigger pushes nobody");
 }

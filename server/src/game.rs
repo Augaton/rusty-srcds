@@ -728,6 +728,9 @@ impl GameEngine {
                     g.world.set(idx, "m_vecVelocity[0]", Value::Float(a[0]));
                     g.world.set(idx, "m_vecVelocity[1]", Value::Float(a[1]));
                     g.world.set(idx, "m_vecVelocity[2]", Value::Float(a[2]));
+                    if let Some(Some(p)) = idx.checked_sub(1).and_then(|slot| g.players.get_mut(slot)) {
+                        p.mv.velocity = a;
+                    }
                     return true;
                 }
                 return false;
@@ -778,7 +781,6 @@ impl GameEngine {
                         p.mv.origin = *o;
                         p.mv.game_moved = true;
                     }
-                    ("velocity", EVal::Vec(o)) => p.mv.velocity = *o,
                     ("movetype", EVal::Int(m)) => p.mv.movetype = *m as i32,
                     ("flags", EVal::Int(f)) => p.mv.flags = *f as i32,
                     _ => {}
@@ -2681,5 +2683,17 @@ mod tests {
         assert_eq!((0..100).filter(|_| b.take()).count(), 10, "a server that lags does not slow players down");
         b.refill(0, 103, t0, 0.015);
         assert_eq!((0..1000).filter(|_| b.take()).count(), 1000, "0 turns the limit off");
+    }
+
+    #[test]
+    fn the_velocity_of_a_player_reaches_its_movement() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(World::new(Arc::new(reg)), 1);
+        g.players[0] = Some(PlayerSlot::new(Default::default()));
+        let class = g.world.class_index("CGMOD_Player").unwrap();
+        g.world.spawn_at(1, class, None);
+        let engine = GameEngine(Arc::new(Mutex::new(g)));
+        assert!(engine.set_inner(1, "velocity", EVal::Vec([100.0, 0.0, 5.0])));
+        assert_eq!(engine.0.lock().players[0].as_ref().unwrap().mv.velocity, [100.0, 0.0, 5.0]);
     }
 }

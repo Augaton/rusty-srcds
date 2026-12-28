@@ -140,7 +140,7 @@ function __lemni_ragdoll_from(ent, force, forcepos, opts)
 		if force and force:LengthSqr() > 0 then
 			local p = forcepos or ent:WorldSpaceCenter()
 			E.setvec(ri, "physrag_forcepos", p.x, p.y, p.z)
-			E.setnum(ri, "physrag_forcebone", tonumber(opts.forcebone) or -1)
+			E.setnum(ri, "physrag_forcebone", num(ent, "prop:m_nForceBone"))
 			E.setvec(ri, "physrag_force", force.x, force.y, force.z)
 		end
 	end
@@ -153,7 +153,6 @@ function EntityMeta:BecomeRagdollOnClient()
 	if not i or i <= 0 or self:IsPlayer() then return false end
 	local f = self.__lemni_ragforce or Vector(0, 0, 0)
 	E.setvec(i, "prop:m_vecForce", f.x, f.y, f.z)
-	E.setint(i, "prop:m_nForceBone", 0)
 	if self.SetParent then self:SetParent(NULL) end
 	if self.AddFlags then self:AddFlags(FL_TRANSRAGDOLL or 1073741824) end
 	self:SetMoveType(MOVETYPE_NONE or 0)

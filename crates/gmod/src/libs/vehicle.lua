@@ -1178,9 +1178,7 @@ local function airboat_gun(veh, d)
 			local aimp = unable and (src + fwd * 1000) or tr.HitPos
 			local dir = (aimp - src):GetNormalized()
 			local heavy = now >= (d.nextheavy or 0)
-			local dmg = GetConVarNumber("sk_plr_dmg_airboat")
-			if not dmg or dmg <= 0 then dmg = 3 end
-			veh:FireBullets({ Src = src, Dir = dir, Num = heavy and 1 or 2, Spread = heavy and Vector(0, 0, 0) or Vector(0.04362, 0.04362, 0.04362), Distance = 4096, Tracer = 1, TracerName = heavy and "AirboatGunHeavyTracer" or "AirboatGunTracer", Force = heavy and dmg * 1000 or dmg, Damage = 0, AmmoType = "AirboatGun", Attacker = ply, IgnoreEntity = veh })
+			veh:FireBullets({ Src = src, Dir = dir, Num = heavy and 1 or 2, Spread = heavy and Vector(0, 0, 0) or Vector(0.04362, 0.04362, 0.04362), Distance = 4096, Tracer = 1, TracerName = heavy and "AirboatGunHeavyTracer" or "AirboatGunTracer", Force = heavy and 1000 or 1, Damage = 0, AmmoType = "AirboatGun", Attacker = ply, IgnoreEntity = veh })
 			local ed = EffectData()
 			ed:SetEntity(veh)
 			ed:SetAttachment(veh:LookupAttachment("muzzle"))
@@ -1219,8 +1217,8 @@ local function gun_think(veh, d)
 	if ply:KeyDown(IN_ATTACK2_N) then buttons = buttons + IN_ATTACK2_N end
 	local muzzle = veh:GetAttachment(veh:LookupAttachment("muzzle")) or veh:GetAttachment(veh:LookupAttachment("gun_ref"))
 	local src = muzzle and muzzle.Pos or eye
-	local function fire(dmg, snd)
-		veh:FireBullets({ Src = src, Dir = (tr.HitPos - src):GetNormalized(), Num = 1, Spread = Vector(0, 0, 0), Tracer = 1, TracerName = "GaussTracer", Force = dmg * 0.5, Damage = dmg, AmmoType = "GaussEnergy", Attacker = ply, IgnoreEntity = veh, Callback = function(_, _, d) d:SetDamageType(DMG_SHOCK_N) end })
+	local function fire(dmg, snd, force)
+		veh:FireBullets({ Src = src, Dir = (tr.HitPos - src):GetNormalized(), Num = 1, Spread = Vector(0, 0, 0), Tracer = 1, TracerName = "GaussTracer", Force = force, Damage = dmg, AmmoType = "GaussEnergy", Attacker = ply, IgnoreEntity = veh, Callback = function(_, _, d) d:SetDamageType(DMG_SHOCK_N) end })
 		veh:EmitSound(snd)
 	end
 	if bit.band(buttons, IN_ATTACK2_N) ~= 0 then
@@ -1228,10 +1226,10 @@ local function gun_think(veh, d)
 	elseif d.charge_start then
 		local t = math.Clamp(now - d.charge_start, 0, 3)
 		d.charge_start = nil
-		fire(15 + t / 3 * 135, "PropJeep.FireChargedCannon")
+		fire(15 + t / 3 * 135, "PropJeep.FireChargedCannon", 1 + t / 3 * 4)
 		d.next_fire = now + 0.5
 	elseif bit.band(buttons, IN_ATTACK_N) ~= 0 and (d.next_fire or 0) <= now then
-		fire(15, "PropJeep.FireCannon")
+		fire(15, "PropJeep.FireCannon", 1)
 		d.next_fire = now + 0.2
 	end
 end
