@@ -588,6 +588,14 @@ local function cvar(name, def)
 	return c:GetFloat()
 end
 
+-- Only these two functions tell what a nextbot sees, and those of base_nextbot are empty. Most bases look for their
+-- enemies themselves: without a function of their own, tracing a line to every player and nextbot is for nothing.
+local function wants_sight(t)
+	local base = scripted_ents and scripted_ents.GetStored("base_nextbot")
+	base = base and base.t
+	return not base or t.OnEntitySight ~= base.OnEntitySight or t.OnEntitySightLost ~= base.OnEntitySightLost
+end
+
 local function bot_update(e, s, now)
 	local i = IDX[e]
 	local la = { nmove(i, OP_LASTAREA) }
@@ -617,7 +625,7 @@ local function bot_update(e, s, now)
 		end
 		if not valid(e) then return end
 	end
-	if lstate and lstate.inited then
+	if lstate and lstate.inited and wants_sight(t) then
 		local r = { nmove(i, OP_VISION, cvar("nb_blind", "0") ~= 0 and 1 or 0) }
 		if #r > 0 then dispatch_events(e, r, 1, #r / 2) end
 	end

@@ -472,6 +472,22 @@ fn local_addresses_get_no_web_request() {
     assert!(service.accept().is_err(), "the service was reached");
 }
 
+/// Bases like DrGBase count their seconds from the first Think: bots that start together do their heavy work together.
+#[test]
+fn nextbots_that_spawn_together_do_not_think_together() {
+    let _alone = alone();
+    let e = env("think_turn", cvar::Registry::new());
+    e.rt.lua.globals().set("I", gmod::ienv(&e.rt.lua).get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    e.run::<()>("engine.TickCount = function() return TICK end function turns(tick, n) TICK = tick local t = {} for k = 1, n do t[k] = I.E.think_turn() end return t end");
+    assert_eq!(e.run::<Vec<i64>>("return turns(10, 4)"), [0, 1, 2, 3]);
+    assert_eq!(e.run::<Vec<i64>>("return turns(11, 2)"), [0, 1], "a bot that spawns alone does not wait");
+    let (second, turns) = (e.run::<f64>("return 1 / engine.TickInterval()").round() as i64, e.run::<Vec<i64>>("return turns(12, 200)"));
+    for turn in 0..second {
+        let n = turns.iter().filter(|t| **t == turn).count() as i64;
+        assert!((200 / second..=200 / second + 1).contains(&n), "{n} bots at turn {turn} of {second}");
+    }
+}
+
 /// The state closes at each change of map. The finalizer of a `Path` frees it in the engine, and closed the state a second time.
 #[test]
 fn finalizers_that_call_the_engine_do_not_crash_when_the_state_closes() {

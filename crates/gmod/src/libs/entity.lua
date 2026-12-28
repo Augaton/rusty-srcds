@@ -1173,6 +1173,16 @@ local THINK_NEXT = {}
 local function think_tick(time)
 	return floor(time / engine.TickInterval() + 0.5)
 end
+-- A nextbot thinks at each tick, and its base does the heavy work once per second, counted from its first Think
+-- (DrGBase looks for enemies that way). Those that spawn in the same tick would do it in the same tick for ever, so
+-- each one starts a tick after the previous one, for up to a second.
+E.nb_born, E.nb_turn = -1, 0
+function E.think_turn()
+	local tick = engine.TickCount()
+	if E.nb_born ~= tick then E.nb_born, E.nb_turn = tick, 0 return 0 end
+	E.nb_turn = (E.nb_turn + 1) % floor(1 / engine.TickInterval() + 0.5)
+	return E.nb_turn
+end
 local FIRES = {}
 
 local function state(e)
@@ -1311,6 +1321,7 @@ function EntityMeta:Spawn()
 	call_ent(self, "Initialize")
 	if i and SCRIPTED[i] and THINK_NEXT[i] == nil then
 		THINK_NEXT[i] = think_tick(CurTime() + 0.1)
+		if self:IsNextBot() then THINK_NEXT[i] = THINK_NEXT[i] + E.think_turn() end
 	end
 end
 function EntityMeta:Activate() end
