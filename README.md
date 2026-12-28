@@ -533,7 +533,7 @@ end)
 
 ## Extending Rusty SRCDS
 
-Rusty SRCDS can be extended without changing its source code, from Lua with the `lemni` library and from binary modules with the Rusty SRCDS native API. Both only exist on the server, nothing is sent to clients, and neither gives access to passwords or to anything outside the server process.
+Rusty SRCDS can be extended without changing its source code, from Lua with the `lemni` library and from binary modules with the Rusty SRCDS native API. Both only exist on the server, nothing is sent to clients except the small file of the [NPC base](#npc-base), and neither gives access to passwords or to anything outside the server process.
 
 ### Lua API
 
@@ -569,6 +569,46 @@ hook.Add("PlayerSay", "radio", function(ply, text)
     end
 end)
 ```
+
+### NPC base
+
+`lemni_npc` is a base for the NPCs of your addons, in place of VJ Base or `base_ai`. The addon describes the NPC and the server does the rest, with the code of the Half-Life 2 NPCs: it sees, moves, attacks and plays the animations. The Lua code of the addon only runs on events, so the NPC costs much less: 120 creatures that fight take 14% of a CPU core, and 47% with VJ Base on the same server ([measurement](benchmark/linux.md#npc-base-134)).
+
+```lua
+-- lua/entities/npc_my_zombie.lua
+AddCSLuaFile()
+ENT.Base = "lemni_npc"
+ENT.PrintName = "My zombie"
+ENT.Model = "models/zombie/classic.mdl"
+ENT.HP = 200
+ENT.Melee = { Range = 60, Damage = 20, Cooldown = 1, HitSound = "Zombie.AttackHit" }
+ENT.Ranged = { Class = "hunter_flechette", Range = 1200, Burst = 8, Speed = 2000 }
+ENT.Sounds = { Idle = "Zombie.Idle", Alert = "Zombie.Alert", Pain = "Zombie.Pain", Death = "Zombie.Die" }
+
+function ENT:OnAttack(enemy, ranged)
+    if not ranged then enemy:Ignite(3) end
+end
+
+list.Set("NPC", "npc_my_zombie", { Name = ENT.PrintName, Class = "npc_my_zombie", Category = "My addon" })
+```
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `Model`, `HP`, `Hull` | classic zombie, `100`, `HULL_HUMAN` | Body. |
+| `NPCClass` | `CLASS_ZOMBIE` | Decides who its enemies are. `AddRelationship` and `AddEntityRelationship` work too. |
+| `SightDistance`, `BloodColor` | `2048`, `BLOOD_COLOR_RED` | |
+| `Melee` | none | `Range` (gap between the two bodies, `50`, at least `25`), `Damage` (`10`), `Cooldown` (`0.5`), `DamageType` (`DMG_SLASH`), `HitTime` (moment of the blow in the animation, from 0 to 1, `0.4`), `Act`, `Sound`, `HitSound`, `MissSound`. |
+| `Ranged` | none | `Class` (projectile to create; without it the NPC fires bullets of `Damage`, `10`), `Range` (`1000`), `Burst` (`1`), `Delay` between two shots (`0.1`), `Cooldown` between two bursts (`2`), `Speed` of the projectile (`1000`), `Spread` in degrees (`2`), `Act`, `Sound`. |
+| `Sounds` | none | `Idle`, `Alert`, `Pain`, `Death`. A sound is a name, or a list of names to choose from. |
+
+| Event | When |
+| --- | --- |
+| `ENT:OnNewEnemy(enemy)` | It has a new enemy. |
+| `ENT:OnAttack(enemy, ranged)` | A blow lands or a shot leaves. `return true` replaces it with your own code. |
+| `ENT:OnTakeDamage(dmg)` | Before it loses health. Change `dmg`, or `return true` to take nothing. |
+| `ENT:OnDeath(dmg)` | It dies. `return true` leaves no corpse. |
+
+An NPC without any attack runs away from its enemies. There is nothing to install: players get the base from the server. An addon that uses it does not work on the stock server.
 
 ### Native API for binary modules
 

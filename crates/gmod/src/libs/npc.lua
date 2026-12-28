@@ -525,6 +525,7 @@ local function disp(st, c)
 end
 
 local function emit(st, snd, lvl, ch)
+	if type(snd) == "table" then snd = snd[random(#snd)] end
 	if snd and snd ~= "" then st.e:EmitSound(snd, lvl or 75, 100, 1, ch or CHAN_VOICE) end
 end
 local function snd_of(st, k)
@@ -604,6 +605,7 @@ local function set_enemy(st, c, now, nosquad)
 			voice(st, "alert")
 		end
 		if st.scripted then call_ent(st.e, "OnCondition", 7) end
+		if st.def.found then st.def.found(st, c) end
 		if not nosquad and st.squad then
 			for _, m in ipairs(squad_members(st.squad)) do
 				local ms = NPCS[IDX[m]]
@@ -1554,6 +1556,7 @@ end
 local function shoot_once(st, target, now)
 	local wd = st.wdef
 	if not wd then return end
+	if wd.shoot then return wd.shoot(st, target) end
 	local w = st.weapon
 	if IsValid(w) and SCRIPTED[IDX[w]] then
 		local src = muzzle_pos(st)
@@ -2375,9 +2378,9 @@ local function apply_hull(st, e)
 end
 
 local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
-local function npc_init(e, class)
+local function npc_init(e, class, def)
 	if __lemni_precache_chain then __lemni_precache_chain(class) end
-	local def = DEFS[class]
+	def = def or DEFS[class]
 	if not def then
 		if SKIP[class] then return end
 		local mdl = e:GetModel()
@@ -2987,7 +2990,8 @@ function EntityMeta:Spawn()
 	local c = CLASSES[self] or ""
 	if SCRIPTED[i] then
 		if self:IsNPC() then
-			local ok, err = pcall(scripted_init, self)
+			local def = E.npc_def(self)
+			local ok, err = pcall(def and npc_init or scripted_init, self, c, def)
 			if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 		end
 	elseif c:sub(1, 4) == "npc_" and self:IsNPC() then

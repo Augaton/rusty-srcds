@@ -794,6 +794,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     crate::iload(&lua, include_str!("mapclasses3.lua"), "=lemni_mapclasses3").exec()?;
     crate::iload(&lua, include_str!("npc_heavy.lua"), "=lemni_npc_heavy").exec()?;
     crate::iload(&lua, include_str!("mapclasses4.lua"), "=lemni_mapclasses4").exec()?;
+    crate::iload(&lua, include_str!("npc_base.lua"), "=lemni_npc_base").exec()?;
     crate::iload(&lua, include_str!("entity_api.lua"), "=lemni_entity_api").exec()?;
     crate::iload(&lua, include_str!("flight.lua"), "=lemni_flight").exec()?;
     crate::iload(&lua, include_str!("kvtempl.lua"), "=lemni_kvtempl").exec()?;

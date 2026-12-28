@@ -252,6 +252,7 @@ fn main() -> Result<()> {
     let vfs = Arc::new(vfs::Vfs::new());
     let t = std::time::Instant::now();
     let mounted = vfs::GameLayout { base: cfg.game_dir.clone() }.mount_standard(&vfs);
+    vfs.mount_builtin(&[("lua/entities/lemni_npc.lua", include_str!("../../data/lua/entities/lemni_npc.lua"))]);
     tracing::info!("mounted {} content sources in {:?}", mounted.len(), t.elapsed());
     let rcon_addr = SocketAddr::new(cfg.ip, cfg.port);
     let mut srv = server::Server::new(cfg, cvars, handle, inbound, query, console_rx, tables, vfs);

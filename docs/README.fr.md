@@ -533,7 +533,7 @@ end)
 
 ## Étendre Rusty SRCDS
 
-Rusty SRCDS peut être étendu sans modifier son code source, en Lua avec la bibliothèque `lemni` et depuis des modules binaires avec l'API native de Rusty SRCDS. Les deux n'existent que sur le serveur, rien n'est envoyé aux clients, et aucune ne donne accès aux mots de passe ni à quoi que ce soit hors du processus du serveur.
+Rusty SRCDS peut être étendu sans modifier son code source, en Lua avec la bibliothèque `lemni` et depuis des modules binaires avec l'API native de Rusty SRCDS. Les deux n'existent que sur le serveur, rien n'est envoyé aux clients sauf le petit fichier de la [base de PNJ](#base-de-pnj), et aucune ne donne accès aux mots de passe ni à quoi que ce soit hors du processus du serveur.
 
 ### API Lua
 
@@ -569,6 +569,46 @@ hook.Add("PlayerSay", "radio", function(ply, text)
     end
 end)
 ```
+
+### Base de PNJ
+
+`lemni_npc` est une base pour les PNJ de vos addons, à la place de VJ Base ou de `base_ai`. L'addon décrit le PNJ et le serveur fait le reste, avec le code des PNJ de Half-Life 2 : il voit, se déplace, attaque et joue les animations. Le code Lua de l'addon ne tourne que sur des événements, donc le PNJ coûte beaucoup moins cher : 120 créatures qui se battent prennent 14 % d'un cœur, et 47 % avec VJ Base sur le même serveur ([mesure](../benchmark/linux.md#npc-base-134)).
+
+```lua
+-- lua/entities/npc_my_zombie.lua
+AddCSLuaFile()
+ENT.Base = "lemni_npc"
+ENT.PrintName = "Mon zombie"
+ENT.Model = "models/zombie/classic.mdl"
+ENT.HP = 200
+ENT.Melee = { Range = 60, Damage = 20, Cooldown = 1, HitSound = "Zombie.AttackHit" }
+ENT.Ranged = { Class = "hunter_flechette", Range = 1200, Burst = 8, Speed = 2000 }
+ENT.Sounds = { Idle = "Zombie.Idle", Alert = "Zombie.Alert", Pain = "Zombie.Pain", Death = "Zombie.Die" }
+
+function ENT:OnAttack(enemy, ranged)
+    if not ranged then enemy:Ignite(3) end
+end
+
+list.Set("NPC", "npc_my_zombie", { Name = ENT.PrintName, Class = "npc_my_zombie", Category = "Mon addon" })
+```
+
+| Champ | Défaut | Description |
+| --- | --- | --- |
+| `Model`, `HP`, `Hull` | zombie classique, `100`, `HULL_HUMAN` | Le corps. |
+| `NPCClass` | `CLASS_ZOMBIE` | Décide de ses ennemis. `AddRelationship` et `AddEntityRelationship` marchent aussi. |
+| `SightDistance`, `BloodColor` | `2048`, `BLOOD_COLOR_RED` | |
+| `Melee` | aucune | `Range` (espace entre les deux corps, `50`, au moins `25`), `Damage` (`10`), `Cooldown` (`0.5`), `DamageType` (`DMG_SLASH`), `HitTime` (moment du coup dans l'animation, de 0 à 1, `0.4`), `Act`, `Sound`, `HitSound`, `MissSound`. |
+| `Ranged` | aucune | `Class` (projectile à créer ; sans lui, le PNJ tire des balles de `Damage`, `10`), `Range` (`1000`), `Burst` (`1`), `Delay` entre deux tirs (`0.1`), `Cooldown` entre deux rafales (`2`), `Speed` du projectile (`1000`), `Spread` en degrés (`2`), `Act`, `Sound`. |
+| `Sounds` | aucun | `Idle`, `Alert`, `Pain`, `Death`. Un son est un nom, ou une liste de noms où choisir. |
+
+| Événement | Quand |
+| --- | --- |
+| `ENT:OnNewEnemy(enemy)` | Il a un nouvel ennemi. |
+| `ENT:OnAttack(enemy, ranged)` | Un coup porte ou un tir part. `return true` le remplace par votre propre code. |
+| `ENT:OnTakeDamage(dmg)` | Avant qu'il perde de la vie. Modifiez `dmg`, ou `return true` pour ne rien subir. |
+| `ENT:OnDeath(dmg)` | Il meurt. `return true` ne laisse pas de corps. |
+
+Un PNJ sans aucune attaque fuit ses ennemis. Il n'y a rien à installer : les joueurs reçoivent la base du serveur. Un addon qui l'utilise ne marche pas sur le serveur d'origine.
 
 ### API native pour les modules binaires
 

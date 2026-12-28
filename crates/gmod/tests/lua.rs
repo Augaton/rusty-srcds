@@ -324,6 +324,48 @@ fn npcs_come_within_range() {
     assert!(e.run::<bool>("return STRIKER(40, 40) < 40 + 40 + 16"), "a wide one comes within reach");
 }
 
+/// The fields of an NPC based on lemni_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
+#[test]
+fn npc_base_reads_its_fields() {
+    let _alone = alone();
+    let e = env("npc_base", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let engine: mlua::Table = ienv.get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    engine.set("serial", e.rt.lua.create_function(|_, _: i64| Ok(1)).unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    let g = e.rt.lua.globals();
+    g.set("DEF", engine.get::<mlua::Function>("npc_def").unwrap()).unwrap();
+    g.set("NPC", wrap.call::<mlua::Value>((5, 1, "npc_test")).unwrap()).unwrap();
+    g.set("OTHER", wrap.call::<mlua::Value>((6, 1, "npc_other")).unwrap()).unwrap();
+    let base = include_str!("../../../data/lua/entities/lemni_npc.lua");
+    g.set("BASE", e.rt.lua.load(base).into_function().unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        scripted_ents = { IsBasedOn = function(class, base) return class == "npc_test" and base == "lemni_npc" end, GetStored = function() end }
+        -- What scripted_ents does: the fields of the base, then those of the NPC.
+        ENT, SERVER, AddCSLuaFile = {}, true, function() end
+        BASE()
+        for _, npc in ipairs({ NPC, OTHER }) do for k, v in pairs(ENT) do npc[k] = v end end
+        "#,
+    );
+    assert!(e.run::<bool>("return DEF(OTHER) == nil"), "another NPC keeps its own code");
+    assert!(e.run::<bool>("local d = DEF(NPC) return d.hp == 100 and d.melee == nil and d.gun == nil and d.found == nil and d.snd.idle == nil"), "the defaults");
+    e.run::<()>(
+        r#"
+        NPC.HP, NPC.Melee, NPC.Sounds = 200, { Damage = 20, Act = "ACT_MELEE_ATTACK2", HitSound = {} }, { Idle = { "a.wav", "b.wav" } }
+        NPC.Ranged = { Class = "hunter_flechette", Burst = 8 }
+        TAKEN = {}
+        function NPC:OnTakeDamage(dmg) TAKEN[#TAKEN + 1] = dmg:GetDamage() if dmg:GetDamage() > 50 then return true end dmg:ScaleDamage(0.5) end
+        D = DEF(NPC)
+        function HURT(amount) local d = DamageInfo() d:SetDamage(amount) return D.resist({ e = NPC }, d, amount) end
+        "#,
+    );
+    assert!(e.run::<bool>("local m = D.melee return D.hp == 200 and m.dmg == 20 and m.range == 50 and m.act == 'ACT_MELEE_ATTACK2' and m.hit == nil"));
+    assert!(e.run::<bool>("local r = D.gun return r.class == 'hunter_flechette' and r.burst[1] == 8 and r.act == 'attack' and #D.snd.idle == 2"));
+    assert!(e.run::<bool>("NPC.Melee = { Range = 5 } return DEF(NPC).melee.range == 25"), "two bodies that touch are within reach");
+    assert_eq!(e.run::<Vec<f64>>("return { HURT(40), HURT(60), unpack(TAKEN) }"), [20.0, 0.0, 40.0, 60.0]);
+}
+
 /// A host that accepts connections and never answers holds back its own requests only.
 #[test]
 fn a_silent_host_does_not_block_the_others() {

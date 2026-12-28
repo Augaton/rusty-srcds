@@ -123,6 +123,8 @@ pub enum Source {
     Vpk(Vpk),
     Gma(Gma),
     Zip(Zip),
+    /// Files that the program carries itself.
+    Builtin(HashMap<String, &'static str>),
 }
 
 pub struct Mount {
@@ -167,6 +169,7 @@ impl Mount {
                 Source::Vpk(v) => v.entries.keys().for_each(|k| add(k)),
                 Source::Gma(g) => g.files.keys().for_each(|k| add(k)),
                 Source::Zip(z) => z.entries.keys().for_each(|k| add(k)),
+                Source::Builtin(b) => b.keys().for_each(|k| add(k)),
             }
             m
         })
@@ -177,6 +180,7 @@ impl Mount {
             Source::Vpk(v) => v.read(path).ok().flatten(),
             Source::Gma(g) => g.read(path).map(|s| s.to_vec()),
             Source::Zip(z) => z.read(path),
+            Source::Builtin(b) => b.get(&normalize(path)).map(|s| s.as_bytes().to_vec()),
         }
     }
 
@@ -198,6 +202,7 @@ impl Mount {
             Source::Vpk(v) => v.entries.contains_key(p),
             Source::Gma(g) => g.files.contains_key(p),
             Source::Zip(z) => z.entries.contains_key(p),
+            Source::Builtin(b) => b.contains_key(p),
         }
     }
 
@@ -206,7 +211,7 @@ impl Mount {
         match &self.source {
             Source::Dir(d) => d.is_dir(&p),
             Source::Vpk(_) => self.archive_dirs().get(&p).copied().unwrap_or(false),
-            Source::Gma(_) | Source::Zip(_) => self.archive_dirs().contains_key(&p),
+            Source::Gma(_) | Source::Zip(_) | Source::Builtin(_) => self.archive_dirs().contains_key(&p),
         }
     }
 
@@ -217,6 +222,7 @@ impl Mount {
             Source::Vpk(v) => v.entries.get(&p).map(|e| e.size()),
             Source::Gma(g) => g.files.get(&p).map(|e| e.size),
             Source::Zip(z) => z.entries.get(&p).map(|e| e.size as u64),
+            Source::Builtin(b) => b.get(&p).map(|s| s.len() as u64),
         }
     }
 
@@ -224,7 +230,7 @@ impl Mount {
         match &self.source {
             Source::Dir(d) => d.mtime(&normalize(path)),
             Source::Gma(g) => if g.files.contains_key(&normalize(path)) { Some(g.timestamp) } else { None },
-            Source::Vpk(_) | Source::Zip(_) => None,
+            Source::Vpk(_) | Source::Zip(_) | Source::Builtin(_) => None,
         }
     }
 
@@ -262,6 +268,7 @@ impl Mount {
                     Source::Vpk(v) => scan(&mut v.entries.keys()),
                     Source::Gma(g) => scan(&mut g.files.keys()),
                     Source::Zip(z) => scan(&mut z.entries.keys()),
+                    Source::Builtin(b) => scan(&mut b.keys()),
                     Source::Dir(_) => {}
                 }
                 let e = std::sync::Arc::new((f.into_iter().collect::<Vec<_>>(), s.into_iter().collect::<Vec<_>>()));
@@ -391,6 +398,11 @@ impl Vfs {
         let idx = DirIndex::build(root.as_ref())?;
         self.mount(Mount::new(name.to_string(), tag, Source::Dir(Arc::new(idx))));
         Ok(())
+    }
+
+    pub fn mount_builtin(&self, files: &[(&str, &'static str)]) {
+        let files = files.iter().map(|(path, text)| (normalize(path), *text)).collect();
+        self.mount(Mount::new("builtin".into(), Tag::Fallback, Source::Builtin(files)));
     }
 
     pub fn mount_vpk(&self, tag: Tag, path: impl AsRef<Path>) -> Result<(), VfsError> {
@@ -728,6 +740,16 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn builtin_files_are_found_like_others() {
+        let vfs = Vfs::new();
+        vfs.mount_builtin(&[("lua/entities/a.lua", "return 1")]);
+        assert_eq!(vfs.read("entities/A.lua", PathId::Lua).unwrap(), b"return 1");
+        assert_eq!(vfs.size("lua/entities/a.lua", PathId::Game), Some(8));
+        assert_eq!(vfs.find("entities/*", PathId::Lua).0, ["a.lua"]);
+        assert!(vfs.is_dir("lua/entities", PathId::Game) && !vfs.exists("entities/b.lua", PathId::Lua));
     }
 
     #[test]

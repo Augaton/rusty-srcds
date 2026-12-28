@@ -98,6 +98,18 @@ Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. Tw
 
 DrGBase updates the AI of all its NextBots in the same tick, once per second, on both servers: these are the long ticks. On Rusty the first two or three are the longest, about 130, 65 and 45 ms with 40 NextBots, because the Lua code is not compiled yet. With 120 of them neither server keeps a regular pace.
 
+## NPC base, 1.3.4
+
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../README.md#npc-base) and on `npc_vj_creature_base`. Two camps fight, nobody dies, and no player is connected, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
+
+| | VJ Base CPU | `lemni_npc` CPU | VJ Base, blows | `lemni_npc`, blows |
+|---|---:|---:|---:|---:|
+| 1 creature | 5% | 5% | 6 | 12 |
+| 40 creatures | 21% | 8% | 57 | 213 |
+| 120 creatures | 47% | 14% | 171 | 636 |
+
+The creatures of `lemni_npc` struck almost four times as often, so they do more work in this test, not less. The line with 1 creature was measured once.
+
 ## Lua timings
 
 Microseconds per call, best of three starts, without load.

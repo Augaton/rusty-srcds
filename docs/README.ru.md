@@ -516,7 +516,7 @@ end)
 
 ## Расширение Rusty SRCDS
 
-Rusty SRCDS можно расширять без изменения исходного кода: из Lua через библиотеку `lemni` и из бинарных модулей через нативный API Rusty SRCDS. Оба существуют только на сервере, клиентам ничего не отправляется, и ни один не дает доступа к паролям или к чему-либо вне процесса сервера.
+Rusty SRCDS можно расширять без изменения исходного кода: из Lua через библиотеку `lemni` и из бинарных модулей через нативный API Rusty SRCDS. Оба существуют только на сервере, клиентам ничего не отправляется, кроме маленького файла [базы NPC](#база-npc), и ни один не дает доступа к паролям или к чему-либо вне процесса сервера.
 
 ### Lua API
 
@@ -552,6 +552,46 @@ hook.Add("PlayerSay", "radio", function(ply, text)
     end
 end)
 ```
+
+### База NPC
+
+`lemni_npc` — база для NPC ваших аддонов вместо VJ Base или `base_ai`. Аддон описывает NPC, а остальное делает сервер кодом NPC из Half-Life 2: видит, ходит, атакует и проигрывает анимации. Код Lua аддона выполняется только по событиям, поэтому NPC обходится намного дешевле: 120 сражающихся существ занимают 14% ядра процессора, а с VJ Base на том же сервере — 47% ([измерение](../benchmark/linux.md#npc-base-134)).
+
+```lua
+-- lua/entities/npc_my_zombie.lua
+AddCSLuaFile()
+ENT.Base = "lemni_npc"
+ENT.PrintName = "My zombie"
+ENT.Model = "models/zombie/classic.mdl"
+ENT.HP = 200
+ENT.Melee = { Range = 60, Damage = 20, Cooldown = 1, HitSound = "Zombie.AttackHit" }
+ENT.Ranged = { Class = "hunter_flechette", Range = 1200, Burst = 8, Speed = 2000 }
+ENT.Sounds = { Idle = "Zombie.Idle", Alert = "Zombie.Alert", Pain = "Zombie.Pain", Death = "Zombie.Die" }
+
+function ENT:OnAttack(enemy, ranged)
+    if not ranged then enemy:Ignite(3) end
+end
+
+list.Set("NPC", "npc_my_zombie", { Name = ENT.PrintName, Class = "npc_my_zombie", Category = "My addon" })
+```
+
+| Поле | По умолчанию | Описание |
+| --- | --- | --- |
+| `Model`, `HP`, `Hull` | обычный зомби, `100`, `HULL_HUMAN` | Тело. |
+| `NPCClass` | `CLASS_ZOMBIE` | Определяет, кто его враги. `AddRelationship` и `AddEntityRelationship` тоже работают. |
+| `SightDistance`, `BloodColor` | `2048`, `BLOOD_COLOR_RED` | |
+| `Melee` | нет | `Range` (расстояние между телами, `50`, не меньше `25`), `Damage` (`10`), `Cooldown` (`0.5`), `DamageType` (`DMG_SLASH`), `HitTime` (момент удара в анимации, от 0 до 1, `0.4`), `Act`, `Sound`, `HitSound`, `MissSound`. |
+| `Ranged` | нет | `Class` (создаваемый снаряд; без него NPC стреляет пулями с уроном `Damage`, `10`), `Range` (`1000`), `Burst` (`1`), `Delay` между выстрелами (`0.1`), `Cooldown` между очередями (`2`), `Speed` снаряда (`1000`), `Spread` в градусах (`2`), `Act`, `Sound`. |
+| `Sounds` | нет | `Idle`, `Alert`, `Pain`, `Death`. Звук — это имя или список имен для выбора. |
+
+| Событие | Когда |
+| --- | --- |
+| `ENT:OnNewEnemy(enemy)` | Появился новый враг. |
+| `ENT:OnAttack(enemy, ranged)` | Удар достигает цели или вылетает выстрел. `return true` заменяет его вашим кодом. |
+| `ENT:OnTakeDamage(dmg)` | Перед потерей здоровья. Измените `dmg` или верните `true`, чтобы не получить урон. |
+| `ENT:OnDeath(dmg)` | Он умирает. `return true` не оставляет тела. |
+
+NPC без атак убегает от врагов. Устанавливать ничего не нужно: игроки получают базу с сервера. Аддон, который ее использует, не работает на обычном сервере.
 
 ### Нативный API для бинарных модулей
 

@@ -1,7 +1,8 @@
 -- NPCs that fight each other: HL2, VJ Base (workshop 131759821) and DrGBase (workshop 1560118657).
--- Put this file in lua/autorun/server/, and "<kind> <count> <count>..." in data/npc_cfg.txt. Kinds: hl2, vj, vjcreature, drg.
+-- Put this file in lua/autorun/server/, and "<kind> <count> <count>..." in data/npc_cfg.txt. Kinds: hl2, vj, vjcreature, lemni, drg.
 -- Start the server, let the players join in the first 9 seconds. Results in the console and in data/npc_out.txt: 10 seconds for each count.
 -- "vjcreature" needs an entity of your own, class npc_vj_bench_zombie, based on npc_vj_creature_base with a melee attack.
+-- "lemni" is the same creature on lemni_npc, the base of Rusty SRCDS.
 local cfg = file.Read("npc_cfg.txt", "DATA") if not cfg then return end
 cfg = string.Explode(" ", string.Trim(cfg))
 local kind, npcs, spots, stage = cfg[1], {}, nil, 0
@@ -9,6 +10,14 @@ local WARM, TIME = 6, 10
 file.Write("npc_out.txt", "")
 local function out(s) file.Append("npc_out.txt", s .. "\n") print("NPC " .. s) end
 math.randomseed(3)
+
+if kind == "lemni" then
+	scripted_ents.Register({
+		Base = "lemni_npc", Model = "models/zombie/classic.mdl", HP = 200,
+		Melee = { Damage = 10, Sound = "Zombie.Attack", HitSound = "Zombie.AttackHit", MissSound = "Zombie.AttackMiss" },
+		Sounds = { Idle = "Zombie.Idle", Alert = "Zombie.Alert", Pain = "Zombie.Pain", Death = "Zombie.Die" },
+	}, "npc_lemni_bench_zombie")
+end
 
 -- Free ground around the first spawn point, nearest first.
 local function find_spots()
@@ -36,6 +45,11 @@ local make = {
 	vjcreature = function(i, p)
 		local e = ents.Create("npc_vj_bench_zombie") if not IsValid(e) then return e end
 		e:SetPos(p) if i % 2 == 0 then e.VJ_NPC_Class = { "CLASS_BENCH" } end
+		return e
+	end,
+	lemni = function(i, p)
+		local e = ents.Create("npc_lemni_bench_zombie") e:SetPos(p)
+		if i % 2 == 0 then e.NPCClass = CLASS_ANTLION end
 		return e
 	end,
 	drg = function(i, p)
