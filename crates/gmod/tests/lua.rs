@@ -608,6 +608,56 @@ fn soldiers_keep_their_distance() {
     assert_eq!(e.run::<(bool, bool, bool)>("return SHOT('npc_combine_s', 0.8), SHOT('npc_combine_s', 0.9), SHOT('npc_citizen', 0.1)"), (false, true, true));
 }
 
+/// Beyond the range of its weapon, an NPC knows it, with one condition below 1024 units and another above. The spawn flag
+/// SF_NPC_LONG_RANGE takes the limit away, but not from the weapon of another NPC.
+#[test]
+fn weapons_have_a_maximum_range() {
+    let _alone = alone();
+    let e = env("npc_range", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    g.set("E", ienv.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Table>("E").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("GUN", wrap.call::<mlua::Value>((7, 1, "weapon_shotgun")).unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        local function body(x) return { GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end } end
+        function N.alive() return true end
+        function N.disp() return 1 end
+        function N.nearest_player() end
+        function N.sync_clip() end
+        function N.target_pos(e) return e:GetPos() end
+        function AI.test_shoot() return true end
+        E.setint = function() end
+        function GUN:RemoveEffects() end
+        function GUN:Clip1() return 6 end
+        SHOTGUN = { t = "shotgun", range = 500 }
+        function CONDS(dist, long)
+            local en = body(dist)
+            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, long = long, prof_forced = true }
+            E.npc_hold(st, GUN, SHOTGUN)
+            AI.gather(st, 0)
+            for _, c in ipairs({ "CAN_RANGE_ATTACK1", "TOO_FAR_TO_ATTACK", "ENEMY_TOO_FAR" }) do if st.conds["COND_" .. c] then return c end end
+        end
+        function FAIL(name, conds)
+            local seen = {}
+            for _ = 1, 60 do seen[AI.CLASS.npc_citizen.fail({ wdef = SHOTGUN, conds = conds }, name) or "none"] = true end
+            local o = {} for k in pairs(seen) do o[#o + 1] = k end table.sort(o) return table.concat(o, " ")
+        end
+        "#,
+    );
+    for (dist, long, want) in [(400, "nil", "CAN_RANGE_ATTACK1"), (600, "nil", "TOO_FAR_TO_ATTACK"), (1100, "nil", "ENEMY_TOO_FAR"), (5000, "true", "CAN_RANGE_ATTACK1"), (600, "nil", "TOO_FAR_TO_ATTACK")] {
+        assert_eq!(e.run::<String>(&format!("return CONDS({dist}, {long})")), want, "{dist} units, long range: {long}");
+    }
+    // A citizen that finds no way there shoots from where it is, sometimes.
+    assert_eq!(e.run::<String>("return FAIL('SCHED_MOVE_TO_WEAPON_RANGE', { COND_SEE_ENEMY = true })"), "SCHED_RANGE_ATTACK1 SCHED_STANDOFF");
+    assert_eq!(e.run::<String>("return FAIL('SCHED_MOVE_TO_WEAPON_RANGE', {})"), "SCHED_STANDOFF");
+    assert_eq!(e.run::<String>("return FAIL('SCHED_CHASE_ENEMY', { COND_SEE_ENEMY = true })"), "none");
+}
+
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
 #[test]
 fn fast_zombies_chase_below_their_shortest_leap() {

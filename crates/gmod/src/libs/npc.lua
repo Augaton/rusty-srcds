@@ -61,15 +61,15 @@ end
 
 -- The bullets of these weapons have the damage and the push of their ammo, unless `dmg` and `push` give others.
 local NW = {
-	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1200, minrange = 24, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
-	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1500, minrange = 65, ammo = "357", model = "models/weapons/w_357.mdl" },
-	weapon_alyxgun = { t = "pistol", rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 1200, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
+	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1500, minrange = 24, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
+	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1024, minrange = 65, ammo = "357", model = "models/weapons/w_357.mdl" },
+	weapon_alyxgun = { t = "pistol", rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 5000, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
 	weapon_smg1 = { t = "smg", rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
 	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, minrange = 65, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
-	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
-	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
-	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, minrange = 65, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
-	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 3000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
+	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 500, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
+	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 500, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
+	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 1024, minrange = 65, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
+	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 6000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
 }
@@ -2197,6 +2197,12 @@ function E.npc_weps_sent(st)
 	for k = 1, max(#l, st.weps_sent or 0) do E.setint(st.idx, string.format("handle:m_hMyWeapons.%03d", k - 1), l[k] and IDX[l[k]] or -1) end
 	st.weps_sent = #l
 end
+function E.npc_gun(st, wd)
+	if st.long then wd = setmetatable({ range = 1e9 }, { __index = wd }) end
+	st.wdef, st.wtype, st.melee = wd, wd.t, wd.melee or st.def.melee
+	-- The model of a soldier has no animation for a rocket launcher: it carries one like an AR2.
+	if wd.rocket and st.class == "npc_combine_s" then st.wtype = "ar2" end
+end
 function E.npc_hold(st, w, wd)
 	local old, wi = st.weapon, IDX[w]
 	if IsValid(old) and old ~= w then
@@ -2206,9 +2212,8 @@ function E.npc_hold(st, w, wd)
 	setpropi(wi, "m_iState", 2)
 	w:RemoveEffects(32)
 	E.setint(st.idx, "handle:m_hActiveWeapon", wi)
-	st.weapon, st.wdef, st.wtype, st.melee = w, wd, wd.t, wd.melee or st.def.melee
-	-- The model of a soldier has no animation for a rocket launcher: it carries one like an AR2.
-	if wd.rocket and st.class == "npc_combine_s" then st.wtype = "ar2" end
+	st.weapon = w
+	E.npc_gun(st, wd)
 	if not st.prof_forced then st.prof = PROF.calc(st, w:GetClass()) end
 	st.clip = w:Clip1()
 	st.actkey = nil
@@ -2255,7 +2260,7 @@ local function weapon_def_for(w, class)
 	local t = TABLES[w]
 	local hold = t and w:GetHoldType() or "smg"
 	local ty = HOLD_TO_T[tostring(hold):lower()] or "smg"
-	local d = { t = ty, dmg = (t and t.Primary and t.Primary.Damage) or 5, rate = (t and t.Primary and t.Primary.Delay) or 0.15, burst = { 1, 4 }, rest = { 0.4, 1.0 }, spread = 0.04, clip = (t and t.Primary and t.Primary.ClipSize and t.Primary.ClipSize > 0 and t.Primary.ClipSize) or 30, range = 1500, model = t and t.WorldModel }
+	local d = { t = ty, dmg = (t and t.Primary and t.Primary.Damage) or 5, rate = (t and t.Primary and t.Primary.Delay) or 0.15, burst = { 1, 4 }, rest = { 0.4, 1.0 }, spread = 0.04, clip = (t and t.Primary and t.Primary.ClipSize and t.Primary.ClipSize > 0 and t.Primary.ClipSize) or 30, range = 1500, minrange = 24, model = t and t.WorldModel }
 	if t and t.GetNPCRestTimes then local ok, a, b = pcall(t.GetNPCRestTimes, w) if ok and a then d.rest = { a, b or a } end end
 	if t and t.GetNPCBurstSettings then local ok, a, b, r = pcall(t.GetNPCBurstSettings, w) if ok and a then d.burst = { a, b or a } if r then d.rate = r end end end
 	if ty == "melee" then d.melee = { range = 48, dmg = d.dmg > 5 and d.dmg or 20, dmgtype = DMG_CLUB, act = "melee", hitfrac = 0.35, cooldown = 0.6 } end
@@ -2298,7 +2303,7 @@ local function npc_give(st, class)
 		call_ent(w, "OwnerChanged")
 		if not IsValid(w) or st.weapon ~= w then return IsValid(w) and w or NULL end
 		wd = weapon_def_for(w, class)
-		st.wdef, st.wtype, st.melee = wd, wd.t, wd.melee or st.def.melee
+		E.npc_gun(st, wd)
 		w:SetClip1(w:GetMaxClip1() > 0 and w:GetMaxClip1() or wd.clip)
 		st.clip = w:Clip1()
 	end
@@ -2518,6 +2523,8 @@ local function npc_init(e, class, def)
 	local kv = state(e).kv
 	local sf = tonumber(kvget(kv, "spawnflags") or "") or e:GetSpawnFlags()
 	if sf ~= 0 then E.setint(i, "prop:m_spawnflags", sf) end
+	-- SF_NPC_LONG_RANGE: it sees further, and its weapons have no maximum range.
+	if bit.band(sf, 256) ~= 0 then st.long, st.lookdist = true, max(st.lookdist, 6000) end
 	if class == "npc_breen" and bit.band(sf, 131072) ~= 0 then st.cls = 9 end
 	if class == "npc_ichthyosaur" then st.cls = 4 end
 	if def.idlestart then st.npcstate = 1 end

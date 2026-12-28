@@ -580,7 +580,7 @@ local function innate_melee(st) return st.melee ~= nil end
 local function no_conds()
 	return {
 		COND_SEE_ENEMY = false, COND_HAVE_ENEMY_LOS = false, COND_ENEMY_OCCLUDED = false, COND_NEW_ENEMY = false, COND_ENEMY_DEAD = false, COND_SEE_FEAR = false,
-		COND_ENEMY_FACING_ME = false, COND_BEHIND_ENEMY = false, COND_TOO_CLOSE_TO_ATTACK = false, COND_TOO_FAR_TO_ATTACK = false, COND_NOT_FACING_ATTACK = false,
+		COND_ENEMY_FACING_ME = false, COND_BEHIND_ENEMY = false, COND_TOO_CLOSE_TO_ATTACK = false, COND_TOO_FAR_TO_ATTACK = false, COND_ENEMY_TOO_FAR = false, COND_NOT_FACING_ATTACK = false,
 		COND_CAN_RANGE_ATTACK1 = false, COND_CAN_MELEE_ATTACK1 = false, COND_WEAPON_HAS_LOS = false, COND_WEAPON_SIGHT_OCCLUDED = false, COND_ENEMY_UNREACHABLE = false,
 		COND_LOST_ENEMY = false, COND_NO_PRIMARY_AMMO = false, COND_LOW_PRIMARY_AMMO = false, COND_HEAVY_DAMAGE = false, COND_LIGHT_DAMAGE = false,
 		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false,
@@ -619,7 +619,7 @@ function AI.gather(st, now)
 				-- A rocket launcher measures on the ground, without the height.
 				local away = wd.rocket and sqrt(max(dist * dist - dz * dz, 0)) or dist
 				if away < (wd.minrange or 0) then C.COND_TOO_CLOSE_TO_ATTACK = true
-				elseif away > (wd.range or 1024) then C.COND_TOO_FAR_TO_ATTACK = true
+				elseif away > (wd.range or 1024) then C[dist >= 1024 and "COND_ENEMY_TOO_FAR" or "COND_TOO_FAR_TO_ATTACK"] = true
 				elseif dot < 0.5 then C.COND_NOT_FACING_ATTACK = true
 				elseif st.class ~= "npc_combine_s" or not IsValid(st.missile) then -- a soldier cannot fire while its last rocket flies
 					if AI.test_shoot(st, e:GetPos(), I.target_pos(en)) then C.COND_CAN_RANGE_ATTACK1 = true C.COND_WEAPON_HAS_LOS = true else C.COND_WEAPON_SIGHT_OCCLUDED = true end
@@ -864,6 +864,11 @@ end
 
 AI.CLASS = {}
 for c in pairs(COMPANION) do AI.CLASS[c] = { select = AI.select_companion } end
+-- A citizen that finds no way to a place in range shoots from where it is, one time out of two.
+AI.CLASS.npc_citizen.fail = function(st, failed)
+	if failed ~= "SCHED_MOVE_TO_WEAPON_RANGE" and failed ~= "SCHED_ESTABLISH_LINE_OF_FIRE_FALLBACK" then return end
+	return has_gun(st) and random(0, 1) == 1 and has(st, "COND_SEE_ENEMY") and not has(st, "COND_NO_PRIMARY_AMMO") and "SCHED_RANGE_ATTACK1" or "SCHED_STANDOFF"
+end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
 -- With a rocket launcher the police keeps its distance, as other NPCs do; it does not charge like a soldier.
 AI.CLASS.npc_metropolice = { select = function(st) return (st.wdef and st.wdef.rocket and AI.select_base or AI.select_combine)(st) end, translate = AI.translate_combine }
@@ -909,7 +914,7 @@ end
 function AI.move_shoot(st, now)
 	local C, aim = st.conds, false
 	if st.moving and not st.flee and IsValid(st.enemy) and has_gun(st) and bit.band(st.caps or 0, 64) ~= 0 and now < (st.moveshoot_end or 1e9) and I.has_act(st, "run_aim") then
-		aim = not (C.COND_ENEMY_DEAD or C.COND_TOO_FAR_TO_ATTACK or C.COND_ENEMY_OCCLUDED)
+		aim = not (C.COND_ENEMY_DEAD or C.COND_TOO_FAR_TO_ATTACK or C.COND_ENEMY_TOO_FAR or C.COND_ENEMY_OCCLUDED)
 	end
 	if st.movefire and not (aim and st.firing) then
 		st.movefire, st.firing = nil, false
@@ -1029,7 +1034,8 @@ local function los_task(flank)
 		if not IsValid(st.enemy) then return false end
 		local threat = enemy_lkp(st)
 		local eye = threat + (st.enemy:EyePos() - st.enemy:GetPos())
-		local maxd = (st.wdef and st.wdef.range) or 1024
+		-- It looks for a place within 1024 units of the enemy, even with a weapon that reaches further.
+		local maxd = min((st.wdef and st.wdef.range) or 2000, st.long and 1e9 or 1024)
 		local mind = (st.wdef and st.wdef.minrange) or 0
 		local pos = AI.find_lateral_los(st, eye)
 		-- Seeing the enemy from there is not enough, the weapon has to reach it.
@@ -1309,15 +1315,15 @@ function AI.maintain(st, now)
 		-- In a script (NPC_STATE_SCRIPT), the NPC only runs the schedules it is given.
 		if need and st.npcstate == ST_SCRIPT then st.cur = nil return end
 		if need then
-			local name
+			local cl = AI.CLASS[st.class]
+			local name = cur and cur.failed and (cl and cl.fail and cl.fail(st, cur.name) or st.fail_sched)
 			AI.vacate(st)
-			if cur and cur.failed and st.fail_sched then
-				name = st.fail_sched
+			if name then
+				-- The way out of the schedule that failed.
 			elseif cur and cur.failed then
 				name = st.npcstate == ST_COMBAT and "SCHED_FAIL" or "SCHED_IDLE_STAND"
 				if cur.name == "SCHED_FAIL" then name = "SCHED_IDLE_STAND" end
 			else
-				local cl = AI.CLASS[st.class]
 				name = (cl and cl.select or AI.select_base)(st)
 			end
 			AI.set_sched(st, name, now)
