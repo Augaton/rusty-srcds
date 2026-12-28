@@ -104,6 +104,7 @@ local function step(e, r, dt)
 		r.vel = r.vel + r.base * (1 + dt * 0.5)
 		r.base, s.basevel, r.absvel = nil, nil, nil
 	end
+	if r.manual then return end -- its class moves it, and only keeps its velocity here
 	if mt == NOCLIP then
 		spin(e, s, dt)
 		local v = r.absvel or r.vel

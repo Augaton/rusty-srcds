@@ -450,8 +450,6 @@ end
 function EntityMeta:SetLocalAngles(a) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then return self:SetAngles(a) end E.setvec(i, "localangles", a.p, a.y, a.r) end end
 function EntityMeta:GetNetworkOrigin() return self:GetPos() end
 function EntityMeta:GetNetworkAngles() return self:GetAngles() end
--- The velocity of the entities that Lua moves itself: they have no body, and the server keeps none for them.
-E.flyvel = setmetatable({}, { __mode = "k" })
 function EntityMeta:GetVelocity()
 	local i, hp = IDX[self], E.HOTP
 	if i and hp and i > 0 and i < 8192 then
@@ -472,13 +470,11 @@ function EntityMeta:GetVelocity()
 			end
 		end
 	end
-	local fly = E.flyvel[self]
-	if fly then return V(fly.x, fly.y, fly.z) end
 	local s = E.STATE[self]
 	if s and s.fly then return V(s.fly.vel.x, s.fly.vel.y, s.fly.vel.z) end
 	return vec(self, "velocity")
 end
-function EntityMeta:SetVelocity(v) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then E.setvec(i, "velimpulse", v.x, v.y, v.z) elseif E.flyvel[self] then E.flyvel[self] = V(v.x, v.y, v.z) else E.setvec(i, "velocity", v.x, v.y, v.z) end end end
+function EntityMeta:SetVelocity(v) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then E.setvec(i, "velimpulse", v.x, v.y, v.z) else E.setvec(i, "velocity", v.x, v.y, v.z) end end end
 function EntityMeta:GetAbsVelocity() return self:GetVelocity() end
 function EntityMeta:GetForward() return self:GetAngles():Forward() end
 function EntityMeta:GetRight() return self:GetAngles():Right() end

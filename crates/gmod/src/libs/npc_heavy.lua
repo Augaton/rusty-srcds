@@ -806,7 +806,7 @@ end
 local function stick(e, s, tr, now)
 	e:SetPos(tr.HitPos)
 	e:SetMoveType(0)
-	E.flyvel[e] = nil
+	s.fly = nil
 	e:SetSaveValue("m_takedamage", 0)
 	if IsValid(tr.Entity) then
 		e:AddSolidFlags(4)
@@ -838,7 +838,8 @@ M.MC.hunter_flechette = {
 	init = function(e, s)
 		e:SetModel("models/weapons/hunter_flechette.mdl")
 		e:SetSkin(1)
-		E.setint(IDX[e], "movetype", 5) -- Its flight is below, not in flight.lua.
+		e:SetMoveType(5)
+		s.fly.manual = true
 		e:SetMoveCollide(2)
 		e:SetGravity(0.05)
 		e:SetSolid(2)
@@ -846,7 +847,6 @@ M.MC.hunter_flechette = {
 		e:SetCollisionBounds(V(-1, -1, -1), V(1, 1, 1))
 		ParticleEffectAttach("hunter_flechette_trail", 1, e, 0)
 		s.lost = CurTime() + 15
-		E.flyvel[e] = V(0, 0, 0)
 		M.CONT[e] = true
 	end,
 	cont = function(e, s, now, dt)
@@ -866,7 +866,7 @@ M.MC.hunter_flechette = {
 			return
 		end
 		if now >= s.lost then e:Remove() return end
-		local v = E.flyvel[e]
+		local v = s.fly.vel
 		if v:LengthSqr() < 1 then return end
 		v = v - V(0, 0, e:GetGravity() * setting("sv_gravity", 600) * dt)
 		local from, owner = e:GetPos(), e:GetOwner()
@@ -874,7 +874,7 @@ M.MC.hunter_flechette = {
 		local tr = util.TraceLine({ start = from, endpos = to, mask = MASK_SHOT, filter = function(o) return o ~= e and o ~= owner and o:GetClass() ~= "hunter_flechette" end })
 		if tr.Hit then return hit(e, s, tr, v:GetNormalized(), now) end
 		e:SetPos(to)
-		E.flyvel[e] = v
+		s.fly.vel = v
 		if s.passed then return end
 		-- It whistles once, when it goes past a player.
 		for _, p in ipairs(player.GetAll()) do
