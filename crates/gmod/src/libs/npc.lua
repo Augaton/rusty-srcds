@@ -73,7 +73,7 @@ local NW = {
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
 	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
 	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
-	weapon_rpg = { t = "rpg", rocket = true, dmg = 100, rate = 3, burst = { 1, 1 }, rest = { 2.5, 4 }, sound = "Weapon_RPG.NPC_Single", clip = 1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
+	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 3, burst = { 1, 1 }, rest = { 2.5, 4 }, sound = "Weapon_RPG.NPC_Single", clip = 1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
 }
@@ -1504,7 +1504,7 @@ local function fire_rocket(st, target)
 		r:SetSolid(0)
 		r:SetMoveType(0)
 	end
-	PROJ[#PROJ + 1] = { ent = r, pos = src, dir = dir, speed = 1200, attacker = st.e, dmg = st.wdef.dmg or 100, t0 = CurTime(), filter = st.e }
+	PROJ[#PROJ + 1] = { ent = r, pos = src, dir = dir, speed = 1200, attacker = st.e, dmg = st.wdef.dmg, t0 = CurTime(), filter = st.e }
 end
 
 local function proj_tick(now, dt)
@@ -1513,7 +1513,7 @@ local function proj_tick(now, dt)
 		local np = p.pos + p.dir * p.speed * dt
 		local tr = util.TraceLine({ start = p.pos, endpos = np, filter = { p.filter, p.ent }, mask = MASK_SHOT })
 		if tr.Hit or now - p.t0 > 8 then
-			explode(tr.HitPos, p.attacker, IsValid(p.ent) and p.ent or p.attacker, p.dmg, 200)
+			explode(tr.HitPos, p.attacker, IsValid(p.ent) and p.ent or p.attacker, p.dmg, p.dmg * 2)
 			if IsValid(p.ent) then p.ent:Remove() end
 			table.remove(PROJ, k)
 		else
