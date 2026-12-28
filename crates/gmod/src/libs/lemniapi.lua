@@ -22,10 +22,9 @@ local function idx_of(ent)
 end
 
 local function vec(v)
-	if type(v) == "Vector" then return v end
-	if type(v) == "Player" and IsValid(v) then return v:EyePos() end
-	if type(v) == "Entity" and IsValid(v) then return v:WorldSpaceCenter() end
-	return nil
+	if isvector(v) then return v end
+	if not isentity(v) or not IsValid(v) then return nil end
+	return v:IsPlayer() and v:EyePos() or v:WorldSpaceCenter()
 end
 
 local L = {}
