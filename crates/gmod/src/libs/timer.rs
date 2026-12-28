@@ -452,10 +452,20 @@ pub fn run_due(rt: &Runtime, now: f64) {
     run_due_lua(&rt.lua, now);
 }
 
+/// Only the `timer.Simple` that are due, at the time where the clock stands.
+pub fn run_simple(rt: &Runtime) {
+    let now = rt.shared.lock().curtime;
+    run_kinds(&rt.lua, now, &[true]);
+}
+
 pub fn run_due_lua(lua: &Lua, now: f64) {
+    run_kinds(lua, now, &[true, false]);
+}
+
+fn run_kinds(lua: &Lua, now: f64, kinds: &[bool]) {
     let now = now + 1e-6;
     let c = ctx(lua);
-    for simple in [true, false] {
+    for &simple in kinds {
         let mut floor: Option<u64> = None;
         for _ in 0..1024 {
             let (due, top) = {

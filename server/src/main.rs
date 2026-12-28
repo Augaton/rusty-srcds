@@ -23,6 +23,7 @@ mod engcmds;
 mod gameevents;
 mod luabundle;
 mod clrefresh;
+mod hibernate;
 mod sentence;
 mod hitbox;
 mod fixture;

@@ -54,7 +54,7 @@ pub struct Server {
     serving: Option<i32>,
     pub console_rx: Receiver<String>,
     pub quit: bool,
-    empty_ticks: u64,
+    pub hibernation: crate::hibernate::Hibernation,
     pub fixture: Option<crate::fixture::SignonFixture>,
     pub static_decals: Vec<Msg>,
     pub lua_archive_written: Option<String>,
@@ -259,7 +259,7 @@ impl Server {
             refusals: std::cell::Cell::new((Instant::now(), 0)),
             console_rx,
             quit: false,
-            empty_ticks: 0,
+            hibernation: Default::default(),
             fixture: None,
             static_decals: Vec::new(),
             lua_archive_written: None,
@@ -415,7 +415,7 @@ impl Server {
         out
     }
 
-    fn update_game_description(&mut self) {
+    pub fn update_game_description(&mut self) {
         let Some(rt) = &self.lua else { return };
         let r = rt.hook_call("GetGameDescription", ());
         let d = r.into_iter().next().and_then(|v| match v {
@@ -2337,7 +2337,7 @@ Server Number: {}
         }
     }
 
-    fn process_outbox(&mut self) {
+    pub fn process_outbox(&mut self) {
         let ntick = self.net_tick;
         for c in self.clients.iter_mut().flatten() {
             if c.resync_at.is_some_and(|t| Instant::now() >= t) {
@@ -2443,7 +2443,7 @@ Server Number: {}
         }
     }
 
-    fn process_lua_console(&mut self) {
+    pub fn process_lua_console(&mut self) {
         let Some(rt) = &self.lua else { return };
         let lines = rt.take_console_queue();
         for line in lines {
@@ -3332,6 +3332,14 @@ Server Number: {}
         gmod::set_lua_archive_saved(m);
     }
 
+    pub fn save_changed_lua_archive(&mut self) {
+        let gen = self.cvars.generation();
+        if gen != self.lua_archive_gen {
+            self.lua_archive_gen = gen;
+            self.save_lua_archive();
+        }
+    }
+
     pub fn save_lua_archive(&mut self) {
         let mut vars = self.cvars.with_flag(cvar::flags::LUA_ARCHIVE);
         vars.retain(|v| v.flags & cvar::flags::LUA_SERVER != 0);
@@ -3495,6 +3503,9 @@ Server Number: {}
                 let _ = req.reply.send(out);
             }
             wait_until(next);
+            if self.hibernation.asleep() {
+                self.nap();
+            }
             if !self.eng.killed {
                 let pending = self.inbound.len();
                 for _ in 0..pending {
@@ -3524,6 +3535,10 @@ Server Number: {}
                 if next < Instant::now() {
                     next = Instant::now();
                 }
+                continue;
+            }
+            if self.hibernate() {
+                next = Instant::now() + tick_interval;
                 continue;
             }
             let work_start = Instant::now();
@@ -3691,18 +3706,8 @@ Server Number: {}
                 trim_memory();
             }
             let trim_time = trim_at.elapsed();
-            if self.tick % 66 == 7 && crate::updater::UPDATE_READY.load(std::sync::atomic::Ordering::Relaxed) && crate::settings::get().update_restart_when_empty {
-                let humans = self.clients.iter().flatten().count();
-                if humans == 0 {
-                    self.empty_ticks += 66;
-                    if self.empty_ticks >= 66 * 30 {
-                        tracing::info!("Server is empty, restarting into the downloaded Rusty SRCDS update");
-                        crate::updater::RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
-                        self.quit = true;
-                    }
-                } else {
-                    self.empty_ticks = 0;
-                }
+            if self.tick % 66 == 7 {
+                self.restart_if_empty();
             }
             let work = work_start.elapsed();
             if work.as_secs_f64() > 0.04 && self.cvars.float("lemni_perf") >= 1.0 {
@@ -3732,11 +3737,7 @@ Server Number: {}
             self.perf.1 = self.perf.1.max(work.as_secs_f64());
             self.perf.2 += 1;
             if self.perf.2 % 66 == 0 {
-                let gen = self.cvars.generation();
-                if gen != self.lua_archive_gen {
-                    self.lua_archive_gen = gen;
-                    self.save_lua_archive();
-                }
+                self.save_changed_lua_archive();
             }
             if self.perf.2 >= 660 {
                 if self.cvars.float("lemni_perf") >= 1.0 {

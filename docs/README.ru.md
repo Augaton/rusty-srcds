@@ -549,7 +549,7 @@ LEMNI_EXPORT int lemni_open(const LemniApi *api) {
 | `ent_get(index, key, out)` / `ent_set(index, key, value)` | Чтение и запись любого значения движка у сущности через типизированный `LemniValue`. Ключи: `origin`, `angles`, `velocity`, `health`, `model`, любая сетевая переменная как `prop:<имя>` (например `prop:m_iHealth`), физика (`phys_vel`, `phys_angvel`, `phys_mass`, `phys_motion`, `phys_collide`, `phys_gravity`, `phys_damping`, `phys_inertia`, `phys_material`, `phys_asleep`, `phys_wake`, `phys_sleep`, `phys_impulse`, `phys_torque` и другие) и транспорт (`veh_speed`, `veh_throttle`, `veh_steering`, `veh_engine`, `veh_gear`, `veh_rpm` и другие). Для строкового результата передайте свой буфер в `s` и `s_len`. |
 | `trace(start, end, mask, ignore_entity, out)` | Трассировка по миру и сущностям (`mask 0` = твердое). |
 | `player_traffic(player_index, out4)` | Байты и пакеты, отправленные и полученные для игрока. |
-| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Вызывается раз в тик сервера в главном потоке, после Lua. |
+| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Вызывается раз в тик сервера в главном потоке, после Lua. Пока пустой сервер спит (`sv_hibernate_think 0`), тиков нет. |
 | `register_command(name, help, fn, user)` | Добавляет консольную команду (буквы, цифры и `_`; существующие имена запрещены). |
 | `set_stream_policy(index, distance)` | То же, что `lemni.SetStreaming`. |
 | `set_hibernation(index, mode)` | То же, что `lemni.SetHibernation`. |

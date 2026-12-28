@@ -569,7 +569,11 @@ fn set_clock(curtime: f64, frametime: f64, ticks: u64) {
     CLOCK[0].store(curtime.to_bits(), Relaxed);
     CLOCK[1].store(frametime.to_bits(), Relaxed);
     CLOCK[2].store((ticks as f64).to_bits(), Relaxed);
-    CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), Relaxed);
+    set_real_time();
+}
+
+fn set_real_time() {
+    CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
 pub struct Runtime {
@@ -661,7 +665,7 @@ impl Runtime {
         libs::net::install(self, self.net.clone())?;
         let ffi: Value = lua.load("return require('ffi')").eval()?;
         crate::ffiapi::set_start(self.shared.lock().start);
-        CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        set_real_time();
         if crate::env_flag("LEMNI_DEVPROF") {
             crate::iload(&lua, "local p = package.preload[\"jit.profile\"] if p then __lemni_jitprofile_early = p(\"jit.profile\") end", "=lemni_jp").exec()?;
         }
@@ -866,6 +870,13 @@ impl Runtime {
             let _ = crate::iload(&self.lua, include_str!("libs/jitflush.lua"), "=lemni_jitflush").exec();
         }
         libs::http::pump(self);
+    }
+
+    /// For a server that hibernates: only what does not wait for the clock to advance.
+    pub fn think_asleep(&self) {
+        set_real_time();
+        libs::http::pump(self);
+        libs::timer::run_simple(self);
     }
 
     pub fn run_timers(&self, curtime: f64) {

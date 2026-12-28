@@ -549,7 +549,7 @@ LEMNI_EXPORT int lemni_open(const LemniApi *api) {
 | `ent_get(index, key, out)` / `ent_set(index, key, value)` | Lit et écrit n'importe quelle valeur moteur d'une entité via un `LemniValue` typé. Clés : `origin`, `angles`, `velocity`, `health`, `model`, toute variable réseau en `prop:<nom>` (par exemple `prop:m_iHealth`), les valeurs physiques (`phys_vel`, `phys_angvel`, `phys_mass`, `phys_motion`, `phys_collide`, `phys_gravity`, `phys_damping`, `phys_inertia`, `phys_material`, `phys_asleep`, `phys_wake`, `phys_sleep`, `phys_impulse`, `phys_torque` et d'autres) et les valeurs de véhicule (`veh_speed`, `veh_throttle`, `veh_steering`, `veh_engine`, `veh_gear`, `veh_rpm` et d'autres). Pour un résultat texte, mettez votre buffer dans `s` et `s_len`. |
 | `trace(start, end, mask, ignore_entity, out)` | Trace contre le monde et les entités (`mask 0` = solide). |
 | `player_traffic(player_index, out4)` | Octets et paquets envoyés et reçus pour un joueur. |
-| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Appelé une fois par tick serveur sur le thread principal, après le Lua. |
+| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Appelé une fois par tick serveur sur le thread principal, après le Lua. Un serveur vide qui hiberne (`sv_hibernate_think 0`) n'a pas de ticks. |
 | `register_command(name, help, fn, user)` | Ajoute une commande console (lettres, chiffres et `_` ; les noms qui existent déjà sont refusés). |
 | `set_stream_policy(index, distance)` | Comme `lemni.SetStreaming`. |
 | `set_hibernation(index, mode)` | Comme `lemni.SetHibernation`. |

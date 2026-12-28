@@ -549,7 +549,7 @@ LEMNI_EXPORT int lemni_open(const LemniApi *api) {
 | `ent_get(index, key, out)` / `ent_set(index, key, value)` | Reads and writes any engine value of an entity through a typed `LemniValue`. Keys: `origin`, `angles`, `velocity`, `health`, `model`, any network variable as `prop:<name>` (for example `prop:m_iHealth`), physics values (`phys_vel`, `phys_angvel`, `phys_mass`, `phys_motion`, `phys_collide`, `phys_gravity`, `phys_damping`, `phys_inertia`, `phys_material`, `phys_asleep`, `phys_wake`, `phys_sleep`, `phys_impulse`, `phys_torque` and more) and vehicle values (`veh_speed`, `veh_throttle`, `veh_steering`, `veh_engine`, `veh_gear`, `veh_rpm` and more). For string results set `s` and `s_len` to your buffer. |
 | `trace(start, end, mask, ignore_entity, out)` | World and entity trace (`mask 0` = solid). |
 | `player_traffic(player_index, out4)` | Bytes and packets sent and received for a player. |
-| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Called once per server tick on the main thread, after Lua. |
+| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Called once per server tick on the main thread, after Lua. There are no ticks while an empty server hibernates (`sv_hibernate_think 0`). |
 | `register_command(name, help, fn, user)` | Adds a console command (letters, digits and `_`; names that already exist are refused). |
 | `set_stream_policy(index, distance)` | Same as `lemni.SetStreaming`. |
 | `set_hibernation(index, mode)` | Same as `lemni.SetHibernation`. |
