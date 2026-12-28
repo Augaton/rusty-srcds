@@ -288,21 +288,27 @@ for name, d in pairs(SCHED_DEFS) do
 	for _, c in ipairs(d.i) do ints[c] = true end
 	AI.defs[name] = { name = name, tasks = tasks, ints = ints }
 end
--- The SCHED_ constants are registered after this file runs, so their names are read on first use.
--- The schedules of the soldiers have no constant in Lua: stock numbers them from 173, in this order.
+-- Addons call schedules and conditions by number. Their constants do not exist yet when this file loads: apiparity.lua calls
+-- this once they do. The schedules of a class have no constant, and their numbers change on stock with the order in which
+-- the classes appear, so any will do as long as it is the same for SetSchedule and GetCurrentSchedule.
 function AI.names()
-	if next(AI.sched_id) then return AI end
 	for k, v in pairs(_G) do
 		if type(k) == "string" and k:sub(1, 6) == "SCHED_" and type(v) == "number" then AI.sched_id[k] = v AI.sched_name[v] = k end
 	end
-	for i, n in ipairs({ "SUPPRESS", "COMBAT_FAIL", "VICTORY_DANCE", "COMBAT_FACE", "HIDE_AND_RELOAD", "SIGNAL_SUPPRESS", "ENTER_OVERWATCH", "OVERWATCH", "ASSAULT", "ESTABLISH_LINE_OF_FIRE", "PRESS_ATTACK",
-		"WAIT_IN_COVER", "RANGE_ATTACK1", "RANGE_ATTACK2", "TAKE_COVER1", "TAKE_COVER_FROM_BEST_SOUND", "RUN_AWAY_FROM_BEST_SOUND", "GRENADE_COVER1", "TOSS_GRENADE_COVER1", "TAKECOVER_FAILED", "GRENADE_AND_RELOAD", "PATROL" }) do
-		n = "SCHED_COMBINE_" .. n
-		AI.sched_id[n] = 172 + i
-		AI.sched_name[172 + i] = n
-	end
-	return AI
+	local own = {}
+	for name in pairs(AI.defs) do if not AI.sched_id[name] then own[#own + 1] = name end end
+	table.sort(own)
+	local n = #AI.sched_name -- the last constant
+	for i, name in ipairs(own) do AI.sched_id[name], AI.sched_name[n + i] = n + i, name end
+	for k, v in pairs(COND) do if k ~= "LAST_SHARED_CONDITION" then AI.COND_NAMES[v] = "COND_" .. k end end
 end
+-- ai.GetScheduleID and NPC:ConditionID give numbers that are GLOBAL higher, and the functions of NPCs take both.
+local GLOBAL = 1000000000
+local function own_number(n)
+	n = floor(n)
+	return n >= GLOBAL and n - GLOBAL or n
+end
+local function by_number(names, n) return names[own_number(n)] end
 
 local SLOT = { ATTACK1 = 0, ATTACK2 = 1, INVESTIGATE_SOUND = 2, EXCLUSIVE_HANDSIGN = 3, EXCLUSIVE_RELOAD = 4, PICKUP_WEAPON1 = 5, PICKUP_WEAPON2 = 6, SPECIAL_ATTACK = 7,
 	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15 }
@@ -654,6 +660,8 @@ function AI.gather(st, now)
 		st.hurt = nil
 	end
 	if st.task_failed then C.COND_TASK_FAILED = true end
+	-- Only addons set these two, between two thinks.
+	if st.conds then C.COND_NPC_FREEZE, C.COND_NPC_UNFREEZE = st.conds.COND_NPC_FREEZE, st.conds.COND_NPC_UNFREEZE end
 	local pl = I.nearest_player(e:GetPos(), 48)
 	if pl and I.disp(st, pl) == D_LI and pl:GetVelocity():Length2D() > 10 then C.COND_PLAYER_PUSHING = true end
 	st.conds = C
@@ -747,7 +755,10 @@ function AI.select_combine(st)
 		end
 		if (has(st, "COND_NO_PRIMARY_AMMO") or has(st, "COND_LOW_PRIMARY_AMMO")) and not has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_HIDE_AND_RELOAD" end
 		if has(st, "COND_LIGHT_DAMAGE") then
-			if not st.crouching and random(0, 100) < 50 and has(st, "COND_SEE_ENEMY") then st.crouching = true else return "SCHED_TAKE_COVER_FROM_ENEMY" end
+			-- Standing, it crouches or runs to cover. Crouching, it stays there.
+			if not st.crouching then
+				if random(0, 100) < 50 and has(st, "COND_SEE_ENEMY") then st.crouching = true else return "SCHED_TAKE_COVER_FROM_ENEMY" end
+			end
 		end
 		if I.disp(st, en) == D_FR then return AI.select_base(st) end
 		if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
@@ -775,6 +786,11 @@ function AI.select_combine(st)
 	return b
 end
 
+-- Has it a weapon that shoots? The teeth of a zombie and the flechettes of a hunter are not weapons.
+local function armed(e)
+	local st = NPCS[AIX(e)]
+	return st ~= nil and (IsValid(st.weapon) and has_gun(st) or bit.band(st.caps or 0, 8192) ~= 0) -- CAP_WEAPON_RANGE_ATTACK1
+end
 function AI.translate_combine(st, name)
 	if name == "SCHED_TAKE_COVER_FROM_ENEMY" then
 		if st.squad and has_gun(st) then
@@ -782,8 +798,14 @@ function AI.translate_combine(st, name)
 		end
 		return "SCHED_COMBINE_TAKE_COVER1"
 	elseif name == "SCHED_ESTABLISH_LINE_OF_FIRE" then
-		if IsValid(st.enemy) and has(st, "COND_SEE_ENEMY") and st.squad and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_COMBINE_PRESS_ATTACK" end
 		return "SCHED_COMBINE_ESTABLISH_LINE_OF_FIRE"
+	elseif name == "SCHED_COMBINE_ASSAULT" then
+		-- It only charges those that can shoot at it. From the others it moves to where its weapon reaches them.
+		if IsValid(st.enemy) and st.enemy:IsNPC() and not armed(st.enemy) or (st.hintgroup or "") ~= "" then return "SCHED_COMBINE_ESTABLISH_LINE_OF_FIRE" end
+	elseif name == "SCHED_COMBINE_TAKECOVER_FAILED" then
+		if has(st, "COND_CAN_RANGE_ATTACK1") and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return AI.translate_combine(st, "SCHED_RANGE_ATTACK1") end
+		return AI.translate_combine(st, "SCHED_FAIL")
+	elseif name == "SCHED_FAIL" then return IsValid(st.enemy) and "SCHED_COMBINE_COMBAT_FAIL" or name
 	elseif name == "SCHED_HIDE_AND_RELOAD" then return "SCHED_COMBINE_HIDE_AND_RELOAD"
 	elseif name == "SCHED_RANGE_ATTACK1" then
 		if has(st, "COND_NO_PRIMARY_AMMO") or has(st, "COND_LOW_PRIMARY_AMMO") then return "SCHED_HIDE_AND_RELOAD" end
@@ -792,7 +814,10 @@ function AI.translate_combine(st, name)
 	elseif name == "SCHED_VICTORY_DANCE" then return "SCHED_COMBINE_VICTORY_DANCE"
 	elseif name == "SCHED_IDLE_STAND" or name == "SCHED_ALERT_STAND" then
 		if st.npcstate == ST_ALERT then return "SCHED_COMBINE_PATROL" end
-	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_COMBINE_WAIT_IN_COVER"
+	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then
+		if not has(st, "COND_SEE_ENEMY") then return IsValid(st.enemy) and I.alive(st.enemy) and "SCHED_COMBINE_PATROL_ENEMY" or "SCHED_COMBINE_PATROL" end
+		if not st.crouching then st.crouching = true return "SCHED_COMBAT_FACE" end
+		return "SCHED_COMBINE_TAKE_COVER1"
 	end
 	return name
 end
@@ -892,8 +917,10 @@ function AI.move_shoot(st, now)
 	end
 	if not aim then st.aimmove = nil return end
 	if not st.aimmove then st.aimmove = true st.next_fire = max(st.next_fire or 0, now + 0.3) end
-	if not st.firing and C.COND_CAN_RANGE_ATTACK1 and not C.COND_NO_PRIMARY_AMMO and now >= (st.next_fire or 0) and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then
+	if not st.firing and C.COND_CAN_RANGE_ATTACK1 and not C.COND_NO_PRIMARY_AMMO and now >= (st.next_fire or 0) and now >= (st.next_run_rocket or 0) and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then
 		I.start_burst(st, st.enemy, now, true)
+		-- The rest of the launcher only counts between two rockets fired on the run.
+		if st.wdef.rocket then st.next_run_rocket = now + 4 end
 	end
 end
 
@@ -943,6 +970,7 @@ T.TASK_SET_TOLERANCE_DISTANCE = function(st, a) st.tol = tonumber(a) return true
 T.TASK_SET_ROUTE_SEARCH_TIME = function() return true end
 T.TASK_CLEAR_FAIL_SCHEDULE = function(st) st.fail_sched = nil return true end
 T.TASK_GATHER_CONDITIONS = function() return true end
+T.TASK_FREEZE = function(st) I.stop_move(st) st.ts = { forever = true } return nil end
 T.TASK_IGNORE_OLD_ENEMIES = function() return true end
 -- Outside a scene, the schedule ends at once and the NPC chooses another one.
 T.TASK_PLAY_SCENE = function(st, a, now)
@@ -980,7 +1008,8 @@ T.TASK_GET_PATH_TO_ENEMY_LKP = path_task(enemy_lkp)
 T.TASK_GET_PATH_TO_ENEMY_CORPSE = path_task(function(st) return st.lastenemypos end)
 T.TASK_GET_PATH_TO_TARGET = path_task(function(st) return IsValid(st.target) and st.target:GetPos() or nil end, function(st) return st.target end)
 T.TASK_GET_PATH_TO_PLAYER = path_task(function(st) local p = I.nearest_player(st.e:GetPos(), 1e9) return p and p:GetPos() end, function(st) return I.nearest_player(st.e:GetPos(), 1e9) end)
-T.TASK_GET_PATH_TO_LASTPOSITION = path_task(function(st) return st.lastpos end)
+-- The way of SCHED_FORCED_GO: on stock, an NPC goes to the exact point it was sent to.
+T.TASK_GET_PATH_TO_LASTPOSITION = function(st) st.exact = set_path(st, st.lastpos) return st.exact end
 T.TASK_GET_PATH_TO_SAVEPOSITION = path_task(function(st) return st.savepos end)
 T.TASK_GET_PATH_TO_COMMAND_GOAL = path_task(function(st) return st.commandgoal end)
 T.TASK_GET_PATH_TO_HINTNODE = path_task(function(st) return st.hint and AI.hint_pos(st, st.hint) end)
@@ -1008,9 +1037,12 @@ local function los_task(flank)
 		if d and (d >= maxd or d <= mind) then pos = nil end
 		if not pos then pos = AI.find_los_node(st, threat, eye, mind, maxd, 1.0, flank, flank and st.e:GetPos() or nil, tonumber(a) or 0) end
 		if not pos then return false end
-		return set_path(st, pos)
+		-- To the exact point: 48 units before it, the enemy may be too close or hidden.
+		st.exact = set_path(st, pos)
+		return st.exact
 	end
 end
+T.TASK_COMBINE_SET_STANDING = function(st, a) st.crouching = tonumber(a) ~= 1 return true end
 T.TASK_GET_PATH_TO_ENEMY_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_ENEMY_LKP_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS = los_task(nil)
@@ -1064,7 +1096,7 @@ T.TASK_STORE_BESTSOUND_IN_SAVEPOSITION = function() return true end
 T.TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION = function() return true end
 T.TASK_GET_PATH_TO_BESTSOUND = function() return false end
 T.TASK_GET_PATH_TO_BESTSCENT = function() return false end
-local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.run = run if st.def.norun then st.run = false end return true end end
+local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.crouching = false st.run = run if st.def.norun then st.run = false end return true end end
 T.TASK_RUN_PATH = run_task(true)
 T.TASK_WALK_PATH = run_task(false)
 T.TASK_RUN_PATH_FLEE = function(st) st.run = true st.flee = true return true end
@@ -1128,7 +1160,8 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	if now < (st.next_fire or 0) then st.ts = { until_t = st.next_fire, face_enemy = true } return nil end
 	I.start_burst(st, en, now)
 	st.face_target = true
-	st.ts = { burst = true, t0 = now }
+	-- A soldier stays in place for the time of its launcher (one shot per second), even once the rocket is gone.
+	st.ts = { burst = true, t0 = now, stay = st.wdef.rocket and st.class == "npc_combine_s" and now + 0.9 or now }
 	return nil
 end
 T.TASK_RANGE_ATTACK2 = function() return true end
@@ -1216,7 +1249,7 @@ function AI.run_task(st, name, a, now)
 	if ts.forever then return nil end
 	if ts.units then if st.e:GetPos():Distance(ts.from) >= ts.units or not st.moving then I.stop_move(st) return true end return nil end
 	if ts.within then if st.goal and st.goal:Distance(st.e:GetPos()) <= ts.within or not st.moving then return true end return nil end
-	if ts.burst then if not st.firing then return true end if now - ts.t0 > 5 then st.firing = false return true end return nil end
+	if ts.burst then if not st.firing then return now >= ts.stay or nil end if now - ts.t0 > 5 then st.firing = false return true end return nil end
 	if ts.melee then
 		local at = st.attack
 		if at and not at.didhit and now >= at.hit then at.didhit = true I.do_melee_hit(st, at) end
@@ -1252,6 +1285,11 @@ end
 function AI.maintain(st, now)
 	local cur = st.cur
 	local guard = 0
+	if st.conds.COND_NPC_FREEZE then
+		st.conds.COND_NPC_FREEZE, st.conds.COND_NPC_UNFREEZE = nil, nil
+		AI.vacate(st)
+		AI.set_sched(st, "SCHED_NPC_FREEZE", now)
+	end
 	while guard < 12 do
 		guard = guard + 1
 		cur = st.cur
@@ -1285,6 +1323,7 @@ function AI.maintain(st, now)
 			AI.set_sched(st, name, now)
 			local conds = st.conds
 			conds.COND_NEW_ENEMY, conds.COND_LIGHT_DAMAGE, conds.COND_HEAVY_DAMAGE, conds.COND_TASK_FAILED = false, false, false, false
+			conds.COND_NPC_UNFREEZE = nil
 			cur = st.cur
 		end
 		local task = cur.def.tasks[cur.ti]
@@ -1302,9 +1341,7 @@ function AI.maintain(st, now)
 			else
 				r = true
 			end
-			if r == "switched" then r = nil else
-				if r == nil then r = AI.run_task(st, task.name, task.arg, now) end
-			end
+			if r == nil then r = AI.run_task(st, task.name, task.arg, now) end
 		else
 			r = AI.run_task(st, task.name, task.arg, now)
 		end
@@ -1312,7 +1349,7 @@ function AI.maintain(st, now)
 			AI.complete(st)
 		elseif r == false then
 			AI.fail(st, task.name)
-		else
+		elseif r ~= "switched" then -- a new schedule starts in the same think
 			break
 		end
 	end
@@ -1339,7 +1376,7 @@ BRAINS.sched = function(st, now)
 	AI.maintain(st, now)
 	if script then return end
 	AI.move_shoot(st, now)
-	if not st.moving and not st.attack and not st.firing and not (st.ts and (st.ts.anim or st.ts.reload)) then
+	if not st.moving and not st.attack and not st.firing and not (st.ts and (st.ts.anim or st.ts.reload or st.ts.burst)) then
 		play(st, (IsValid(st.enemy) or (st.alert_until and now < st.alert_until)) and "angry" or "idle")
 	end
 end
@@ -1351,44 +1388,28 @@ end
 local NPCMeta = __lemni_metas.NPC
 local base_set = NPCMeta.SetSchedule
 function NPCMeta:SetSchedule(id)
-	local i = self:EntIndex()
-	local st = NPCS[i]
-	if st and st.e == self and st.brain == "sched" then
-		local name = AI.names().sched_name[tonumber(id) or -1]
-		if name then AI.vacate(st) AI.set_sched(st, name, CurTime()) return end
-	end
-	return base_set(self, id)
+	local st = NPCS[AIX(self)]
+	if not (st and st.e == self and st.brain == "sched") then return base_set(self, own_number(id)) end
+	AI.vacate(st)
+	AI.set_sched(st, by_number(AI.sched_name, id) or "SCHED_IDLE_STAND", CurTime())
 end
 local base_cur = NPCMeta.GetCurrentSchedule
 function NPCMeta:GetCurrentSchedule()
 	local st = NPCS[AIX(self)]
-	if st and st.e == self and st.brain == "sched" then return st.cur and (AI.names().sched_id[st.cur.name] or 0) or -1 end
+	if st and st.e == self and st.brain == "sched" then return st.cur and AI.sched_id[st.cur.name] or -1 end
 	return base_cur(self)
 end
+function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == own_number(id) end
 local base_clear = NPCMeta.ClearSchedule
 function NPCMeta:ClearSchedule()
 	local st = NPCS[AIX(self)]
 	if not (st and st.e == self and st.brain == "sched") then return base_clear(self) end
 	AI.vacate(st)
 	AI.end_task(st)
+	I.stop_move(st)
 	st.cur, st.fail_sched, st.task_failed = nil, nil, nil
 	st.firing, st.aimmove, st.movefire = false, nil, nil
 end
-function NPCMeta:IsCurrentSchedule(id)
-	local st = NPCS[AIX(self)]
-	if st and st.e == self and st.brain == "sched" then return (st.cur and AI.names().sched_id[st.cur.name] or 0) == id end
-	return base_cur(self) == id
-end
--- Conditions. The AI calls them by name, addons by number: the one of the COND table, or the one of ConditionID, which is
--- GLOBAL higher. apiparity.lua fills COND_NAMES, as COND does not exist yet when this file loads. The conditions that a class
--- has of its own, from 71 on, are not there.
-AI.COND_NAMES = {}
-local GLOBAL = 1000000000
-local function cond_name(c)
-	c = floor(c)
-	return AI.COND_NAMES[c >= GLOBAL and c - GLOBAL or c]
-end
-
 -- What stock keeps up to date and the AI here does not gather: worked out when an addon asks.
 local ASKED = {}
 function ASKED.COND_IN_PVS(st)
@@ -1435,7 +1456,7 @@ local function conditions(self)
 end
 function NPCMeta:HasCondition(c)
 	local conds, st = conditions(self)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if not st or not name then return false end
 	if conds[name] then return true end
 	local ask = ASKED[name]
@@ -1445,17 +1466,17 @@ function NPCMeta:HasCondition(c)
 	return conds[ask]
 end
 function NPCMeta:SetCondition(c)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if name then conditions(self)[name] = true end
 end
 function NPCMeta:ClearCondition(c)
-	local name = cond_name(c)
+	local name = by_number(AI.COND_NAMES, c)
 	if not name then return end
 	local conds = conditions(self)
 	conds[name] = nil
 	if ASKED[name] then conds[ASKED[name]] = false end
 end
-function NPCMeta:ConditionName(c) return cond_name(c) or "<<null>>" end
+function NPCMeta:ConditionName(c) return by_number(AI.COND_NAMES, c) or "<<null>>" end
 function NPCMeta:ConditionID(name)
 	for n, known in pairs(AI.COND_NAMES) do if known == name then return GLOBAL + n end end
 	return -1

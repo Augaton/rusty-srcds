@@ -61,14 +61,14 @@ end
 
 -- The bullets of these weapons have the damage and the push of their ammo, unless `dmg` and `push` give others.
 local NW = {
-	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1200, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
-	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1500, ammo = "357", model = "models/weapons/w_357.mdl" },
+	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1200, minrange = 24, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
+	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1500, minrange = 65, ammo = "357", model = "models/weapons/w_357.mdl" },
 	weapon_alyxgun = { t = "pistol", rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 1200, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
 	weapon_smg1 = { t = "smg", rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
-	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
+	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, minrange = 65, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
 	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
-	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
+	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, minrange = 65, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
 	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 3000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
@@ -139,7 +139,8 @@ DEFS = {
 		melee = { range = 60, dmg = { "sk_vortigaunt_dmg_claw", 10 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Vortigaunt.Swing", hit = "NPC_Vortigaunt.Claw", hitfrac = 0.4, cooldown = 0.8 },
 		zap = { range = 800, dmg = { "sk_vortigaunt_dmg_zap", 25 }, dmgtype = DMG_SHOCK, act = "zap", sound = "NPC_Vortigaunt.ZapPowerup", hit = "NPC_Vortigaunt.Shoot", hitfrac = 0.65, cooldown = 3 } },
 	npc_combine_s = { model = "models/combine_soldier.mdl", hull = 0, hp = { "sk_combine_s_health", 50 }, cls = 9, brain = "human", weapons = true, prof = 2, eye = 64, unarmed = "melee",
-		melee = { range = 50, dmg = { "sk_combine_s_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_Combine.WeaponBash", hitfrac = 0.4, cooldown = 1.2, knock = 250 } },
+		-- 64 units between the two centres, and one blow after the other.
+		melee = { range = 35, dmg = { "sk_combine_s_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_Combine.WeaponBash", hitfrac = 0.4, cooldown = 0, knock = 250 } },
 	npc_metropolice = { model = "models/police.mdl", hull = 0, hp = { "sk_metropolice_health", 40 }, cls = 14, brain = "human", weapons = true, prof = 1, eye = 64, unarmed = "melee", die = "NPC_MetroPolice.Die", pain = "NPC_MetroPolice.Pain", alert = "NPC_MetroPolice.Alert",
 		melee = { range = 50, dmg = { "sk_metropolice_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_MetroPolice.Shove", hitfrac = 0.4, cooldown = 1.2, knock = 250 } },
 	npc_zombie = { model = "models/zombie/classic.mdl", hull = 0, hp = { "sk_zombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 64, snd = SND_ZOMBIE, norun = true, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 10) },
@@ -854,6 +855,7 @@ local function move_to(st, pos, run, tol, target)
 	local now = CurTime()
 	if st.scripted and bit.band(st.caps or 0, 1 + 2 + 4 + 8) == 0 then return false end
 	run = run and true or false
+	st.exact = nil
 	if st.goal and st.moving and st.route and #st.route > 0 then
 		if st.goal:DistToSqr(pos) < 16 and st.run == run then st.goal_tol = tol or st.goal_tol return true end
 		if st.goal:DistToSqr(pos) < 128 * 128 and now < (st.next_repath or 0) then
@@ -911,7 +913,7 @@ local function facing(st, p, tol) return abs(normyaw(yawto(st.e:GetPos(), p) - s
 
 local function move_speed(st)
 	local si = st.si
-	local sp = si and si.speed or 0
+	local sp = st.aimmove and st.aimspeed or si and si.speed or 0
 	if sp < 5 then
 		if st.fly then sp = st.def.flyspeed or 250 else sp = st.run and (st.def.runspeed or 190) or (st.def.walkspeed or 80) end
 	end
@@ -1109,9 +1111,10 @@ local function ground_tick(st, now, dt)
 		to.z = 0
 		local dist = to:Length()
 		local last = #st.route == 1
-		local gtol = last and (st.goal_tol or 24) or 0.1
+		-- With `exact`, the tolerance only counts when something stands on the goal (see NAV.avoid).
+		local gtol = last and not st.exact and (st.goal_tol or 24) or 0.1
 		local gd = st.goal and dist2d(st.goal, pos) or dist
-		if last and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
+		if last and not st.exact and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
 		if dist <= gtol then
 			st.last_node = w.node
 			table.remove(st.route, 1)
@@ -1764,6 +1767,8 @@ local function look_poses(st, target)
 		local p = look[k]
 		set_pose(st, p[1], val[p[2]])
 	end
+	-- An NPC that aims while it moves goes slower sideways or backwards than towards its enemy.
+	if st.aimmove then st.aimspeed = st.e:GetSequenceGroundSpeed(st.e:GetSequence()) end
 end
 
 -- The living players and where they are, read once per tick.
@@ -2204,6 +2209,8 @@ function E.npc_hold(st, w, wd)
 	w:RemoveEffects(32)
 	E.setint(st.idx, "handle:m_hActiveWeapon", wi)
 	st.weapon, st.wdef, st.wtype, st.melee = w, wd, wd.t, wd.melee or st.def.melee
+	-- The model of a soldier has no animation for a rocket launcher: it carries one like an AR2.
+	if wd.rocket and st.class == "npc_combine_s" then st.wtype = "ar2" end
 	if not st.prof_forced then st.prof = PROF.calc(st, w:GetClass()) end
 	st.clip = w:Clip1()
 	st.actkey = nil
@@ -2756,7 +2763,7 @@ local function sched_start(st, id, now)
 		local p = goal_pos(st, s.chase)
 		if not p then s.done = true s.fail = true else sched_set_move(st, p, true, 64) s.move = true end
 	elseif id == 71 or id == 72 then
-		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else s.move = true s.until_t = now + 20 end
+		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else st.exact = true s.move = true s.until_t = now + 20 end
 	elseif id == 43 or id == 44 or id == 39 then
 		local en = st.enemy
 		if not IsValid(en) then s.done = true else
@@ -2991,6 +2998,11 @@ local function think(st, now)
 	end
 	sense(st, now)
 	if st.react_until and now < st.react_until then return end
+	if st.sched then
+		sched_tick(st, now)
+		-- A manhack or a scanner under orders leaves its own flight aside.
+		if st.sched and st.fly then return end
+	end
 	local b = BRAINS[st.brain] or BRAINS.static
 	b(st, now)
 	if not IsValid(st.enemy) and now > (st.next_idle_snd or 0) then
@@ -3419,7 +3431,6 @@ function NPCMeta:SetSchedule(id)
 	sched_start(st, tonumber(id) or 0, CurTime())
 end
 function NPCMeta:GetCurrentSchedule() local st = npc_st(self) if not st then return 0 end if st.sched then st.had_sched = true return st.sched.id or 0 end if st.scripted and not st.had_sched then return -1 end return (st.npcstate == 1 and not st.moving and not st.def.nostate) and 1 or 0 end
-function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == id end
 function NPCMeta:ClearSchedule() local st = npc_st(self) if st then if st.sched then sched_finish(st) end st.task = nil end end
 function NPCMeta:StartEngineTask(id, data)
 	local st = npc_st(self)
@@ -3904,12 +3915,6 @@ ai = ai or {}
 function ai.GetSquadMemberCount(name) return #squad_members(tostring(name or "")) end
 function ai.GetSquadMembers(name) return squad_members(tostring(name or "")) end
 function ai.GetSquadLeader(name) return squad_members(tostring(name or ""))[1] or NULL end
-function ai.GetScheduleID(name)
-	if type(name) == "number" then return name end
-	local v = _G[tostring(name or "")]
-	if type(v) == "number" then return v end
-	return -1
-end
 function ai.GetTaskID(name) return TASKID[tostring(name or "")] or -1 end
 function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 end
 
