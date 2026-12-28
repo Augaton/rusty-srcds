@@ -221,6 +221,32 @@ impl RecvState {
     fn new() -> Self {
         RecvState { splits: HashMap::new(), split_bytes: 0, last_gc: Instant::now(), responder: a2s::Responder::default() }
     }
+
+    /// Keeps a part of a split packet. Gives the whole packet with its last part.
+    fn reassemble(&mut self, from: SocketAddr, part: &[u8]) -> Option<Vec<u8>> {
+        // A flood of forged first parts: start over rather than keep them or refuse everybody else.
+        if self.splits.len() > 4096 || self.split_bytes + part.len() > MAX_SPLIT_BYTES {
+            self.splits.clear();
+            self.split_bytes = 0;
+        }
+        let (parts, last) = self.splits.entry(from).or_insert_with(|| (split::Reassembler::default(), Instant::now()));
+        *last = Instant::now();
+        let before = parts.held();
+        let full = parts.push(part);
+        self.split_bytes = self.split_bytes - before + parts.held();
+        full.ok().flatten()
+    }
+
+    fn forget_splits(&mut self, older_than: Duration) {
+        let bytes = &mut self.split_bytes;
+        self.splits.retain(|_, (parts, last)| {
+            let keep = last.elapsed() < older_than;
+            if !keep {
+                *bytes -= parts.held();
+            }
+            keep
+        });
+    }
 }
 
 fn p2p_loop(tx: Sender<Inbound>, query: Arc<RwLock<QueryState>>, out: NetHandle) {
@@ -285,30 +311,16 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
 pub static INFO_SERVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &Sender<Inbound>, query: &Arc<RwLock<QueryState>>, out: &NetHandle) {
-    let splits = &mut st.splits;
-    let responder = &mut st.responder;
     {
         if st.last_gc.elapsed() > Duration::from_secs(5) {
-            splits.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
+            st.forget_splits(Duration::from_secs(10));
             st.last_gc = Instant::now();
         }
         if classify(&data) == Some(PacketKind::Split) {
-            // A flood of forged first parts: start over rather than keep them or refuse everybody else.
-            st.split_bytes += data.len();
-            if splits.len() > 4096 || st.split_bytes > MAX_SPLIT_BYTES {
-                splits.clear();
-                st.split_bytes = data.len();
-            }
-            let e = splits.entry(from).or_insert_with(|| (split::Reassembler::default(), Instant::now()));
-            e.1 = Instant::now();
-            match e.0.push(&data) {
-                Ok(Some(full)) => {
-                    st.split_bytes = st.split_bytes.saturating_sub(full.len());
-                    data = full;
-                }
-                _ => return,
-            }
+            let Some(full) = st.reassemble(from, &data) else { return };
+            data = full;
         }
+        let responder = &mut st.responder;
         match classify(&data) {
             Some(PacketKind::Connectionless) => {
                 if matches!(data.get(4), Some(b'T' | b'U' | b'V' | b'W')) {
@@ -340,5 +352,44 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_packets_are_counted_until_they_are_complete_or_forgotten() {
+        let mut st = RecvState::new();
+        let from = |port| SocketAddr::from(([127, 0, 0, 1], port));
+        let payload = vec![7u8; 5000];
+        let parts = split::split(&payload, 1, split::DEFAULT_SPLIT_SIZE).unwrap();
+        let body = |part: &[u8]| part.len() - split::SPLIT_HEADER_SIZE;
+
+        for (i, part) in parts.iter().enumerate() {
+            let full = st.reassemble(from(1), part);
+            assert_eq!(full.is_some(), i + 1 == parts.len());
+            assert!(full.is_none_or(|f| f == payload));
+        }
+        assert_eq!(st.split_bytes, 0, "nothing is held once the packet is complete");
+
+        st.reassemble(from(1), &parts[0]);
+        st.reassemble(from(1), &parts[0]);
+        st.reassemble(from(2), &parts[1]);
+        assert_eq!(st.split_bytes, body(&parts[0]) + body(&parts[1]), "a repeated part counts once");
+        // The sender gave up on that packet and starts another.
+        let next = split::split(&payload, 2, split::DEFAULT_SPLIT_SIZE).unwrap();
+        st.reassemble(from(1), &next[4]);
+        assert_eq!(st.split_bytes, body(&next[4]) + body(&parts[1]));
+
+        st.forget_splits(Duration::from_secs(10));
+        assert_eq!(st.splits.len(), 2);
+        st.forget_splits(Duration::ZERO);
+        assert_eq!((st.splits.len(), st.split_bytes), (0, 0));
+
+        st.split_bytes = MAX_SPLIT_BYTES;
+        st.reassemble(from(3), &parts[0]);
+        assert_eq!((st.splits.len(), st.split_bytes), (1, body(&parts[0])), "past the limit it starts over");
     }
 }

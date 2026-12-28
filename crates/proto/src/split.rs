@@ -66,6 +66,11 @@ impl Default for Reassembler {
 }
 
 impl Reassembler {
+    /// Bytes of the packet whose parts are still arriving.
+    pub fn held(&self) -> usize {
+        self.pending.as_ref().map_or(0, |p| p.parts.iter().flatten().map(Vec::len).sum())
+    }
+
     pub fn push(&mut self, data: &[u8]) -> Result<Option<Vec<u8>>> {
         let (h, body) = parse_header(data)?;
         let now = Instant::now();
