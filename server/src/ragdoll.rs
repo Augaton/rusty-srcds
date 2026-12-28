@@ -7,8 +7,8 @@ use sendtable::Value;
 
 pub const RAGDOLL_MAX_ELEMENTS: usize = 32;
 const EHANDLE_INVALID: i32 = 0x7f_ffff;
-const FSOLID_CUSTOMRAYTEST: i32 = 0x1;
-const FSOLID_CUSTOMBOXTEST: i32 = 0x2;
+pub const FSOLID_CUSTOMRAYTEST: i32 = 0x1;
+pub const FSOLID_CUSTOMBOXTEST: i32 = 0x2;
 const FSOLID_FORCE_WORLD_ALIGNED: i32 = 0x40;
 const USE_COLLISION_BOUNDS_NEVER_VPHYSICS: i32 = 6;
 
@@ -87,7 +87,7 @@ fn invert(m: &Mat34) -> Mat34 {
     o
 }
 
-fn matrix_quat(m: &Mat34) -> [f32; 4] {
+pub fn matrix_quat(m: &Mat34) -> [f32; 4] {
     let (m00, m11, m22) = (m[0][0], m[1][1], m[2][2]);
     let tr = m00 + m11 + m22;
     let q = if tr > 0.0 {
@@ -207,6 +207,27 @@ impl Game {
         let p = std::sync::Arc::new(PhyFile::parse(&self.read_model(path)?).ok()?);
         PHY_CACHE.lock().insert(path.to_string(), p.clone());
         Some(p)
+    }
+
+    /// The physics solids that the stock server ties to the bones of a unit, next to its hitboxes. Only a strider has some.
+    pub fn followers(&self, idx: usize, st: &mdl::studio::Studio) -> std::sync::Arc<Vec<Follower>> {
+        let model = self.model_name(idx).unwrap_or_default().to_ascii_lowercase();
+        if let Some(f) = FOLLOWERS.lock().get(&model) {
+            return f.clone();
+        }
+        let phy = self.cached_phy(&model.replace(".mdl", ".phy"));
+        let hitboxes = st.root().hitbox_sets.first().map(|s| &s.boxes[..]).unwrap_or_default();
+        let physics_bone = |bone: i32| st.root().bones.get(bone.max(0) as usize).map(|b| b.physicsbone);
+        let list = STRIDER_FOLLOWERS.iter().filter_map(|name| {
+            let phy = phy.as_ref()?;
+            let solid = phy.solids.iter().enumerate().position(|(i, _)| phy.solid_params(i).is_some_and(|p| p.name.eq_ignore_ascii_case(name)))?;
+            let bone = usize::try_from(st.find_bone(name)).ok()?;
+            let group = hitboxes.iter().find(|h| physics_bone(h.bone) == Some(solid as i32)).map(|h| h.group).unwrap_or(0);
+            Some(Follower { solid: solid as i32, bone, group, shape: CollisionShape::from_phy_solid(&phy.solids[solid]) })
+        });
+        let list = std::sync::Arc::new(list.collect::<Vec<_>>());
+        FOLLOWERS.lock().insert(model, list.clone());
+        list
     }
 
     pub fn model_pose(&self, model: &str, seq: i32, cycle: f32) -> Option<ModelPose> {
@@ -734,4 +755,14 @@ pub fn rag_set(g: &mut Game, idx: usize, bone: Option<usize>, key: &str, v: &EVa
 }
 
 static MODEL_BYTES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>>> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+/// A solid that follows a bone of a unit: its number in the physics of the model, the bone, its hitgroup and its shape.
+pub struct Follower {
+    pub solid: i32,
+    pub bone: usize,
+    pub group: i32,
+    pub shape: CollisionShape,
+}
+
+const STRIDER_FOLLOWERS: [&str; 7] = ["Combine_Strider.Body_Bone", "Combine_Strider.Leg_Left_Bone", "Combine_Strider.Leg_Left_Bone1", "Combine_Strider.Leg_Right_Bone", "Combine_Strider.Leg_Right_Bone1", "Combine_Strider.Leg_Hind_Bone", "Combine_Strider.Leg_Hind_Bone1"];
+pub(crate) static FOLLOWERS: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<Follower>>>>> = std::sync::LazyLock::new(Default::default);
 static PHY_CACHE: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<PhyFile>>>> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));

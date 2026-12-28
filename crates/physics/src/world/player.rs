@@ -27,6 +27,14 @@ pub struct BodyHull {
 }
 
 impl BodyHull {
+    /// A shape that belongs to no body, at this place. The rotation is a quaternion, `[x, y, z, w]`.
+    pub fn at(shape: &CollisionShape, pos: [f32; 3], q: [f32; 4]) -> Option<BodyHull> {
+        let pose = Pose::from_parts(to_m(pos), Rotation::from_xyzw(q[0], q[1], q[2], q[3]).normalize());
+        let shape = shape.shared()?;
+        let aabb = shape.compute_aabb(&pose);
+        Some(BodyHull { parts: vec![(shape, pose)], model_trace: false, mins: from_m(aabb.mins), maxs: from_m(aabb.maxs) })
+    }
+
     pub fn sweep(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<(f32, [f32; 3], bool)> {
         sweep_parts(self.parts.iter().map(|(s, p)| (s, p)), start, end, mins, maxs, self.model_trace && start == end)
     }

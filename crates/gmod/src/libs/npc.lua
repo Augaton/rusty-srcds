@@ -2468,6 +2468,7 @@ local function npc_init(e, class, def)
 	if eq and eq ~= "" and eq ~= "none" and eq ~= "0" then npc_give(st, eq) end
 	init_poses(st)
 	play(st, def.brain == "turret" and "closed" or (def.fly and "fly" or "idle"), true)
+	if def.spawned then def.spawned(st) end
 	return st
 end
 

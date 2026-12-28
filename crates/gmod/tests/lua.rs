@@ -288,14 +288,17 @@ fn heavy_units_resist_like_stock() {
     e.run::<()>("function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end function GetConVar() end");
     let g = e.rt.lua.globals();
     g.set("DEFS", gmod::ienv(&e.rt.lua).get::<mlua::Table>("__lemni_npc").unwrap().get::<mlua::Table>("DEFS").unwrap()).unwrap();
-    let taken = |class: &str, mode: &str, types: &str, amount: i64| -> f64 {
+    let taken_at = |class: &str, mode: &str, types: &str, amount: i64, x: i64| -> f64 {
         e.run(&format!(
             r#"
-            local d = DamageInfo() d:SetDamage({amount}) d:SetMaxDamage({amount}) d:SetDamageType({types})
-            local st = {{ mode = "{mode}", e = {{ GetMaxHealth = function() return 100 end }} }}
+            local d = DamageInfo() d:SetDamage({amount}) d:SetMaxDamage({amount}) d:SetDamageType({types}) d:SetDamagePosition(Vector({x}, 0, 0))
+            local st = {{ mode = "{mode}", e = {{ GetMaxHealth = function() return 100 end, LookupBone = function() return 0 end, GetBonePosition = function() return Vector() end }} }}
             return DEFS.{class}.resist(st, d, {amount})"#
         ))
     };
+    let taken = |class: &str, mode: &str, types: &str, amount: i64| taken_at(class, mode, types, amount, 0);
+    // Too far from the head of a strider, an explosion does nothing.
+    assert_eq!((taken_at("npc_strider", "", "DMG_BLAST", 150, 237), taken_at("npc_strider", "", "DMG_BLAST", 150, -239)), (50.0, 0.0));
     for (class, types, amount, lost) in [
         ("npc_strider", "DMG_BULLET", 100, 0.0),
         ("npc_strider", "DMG_DISSOLVE", 100, 0.0),

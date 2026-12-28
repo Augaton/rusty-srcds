@@ -443,29 +443,34 @@ end
 
 do
 local GUN = { ammo = "StriderMinigun", tracer = "StriderTracer", impact = "AR2Impact" }
-local HEIGHT, POSE_EXTRA = 487, 3
--- The height of its body on its legs, lower under a ceiling.
-local function stand(st)
-	local e = st.e
-	local p = e:GetPos()
-	local down = util.TraceHull({ start = p, endpos = p - V(0, 0, 4096), mins = V(-8, -8, 0), maxs = V(8, 8, 8), filter = e, mask = MASK_NPCSOLID })
-	if not down.Hit or down.StartSolid then return nil end
-	st.ground = down.HitPos.z
-	local up = N.trace_hull(st, p, V(p.x, p.y, st.ground + HEIGHT))
-	return up.StartSolid and p.z or up.HitPos.z
+-- Heights of its body over the ground: where it appears, and where it comes down to. Its legs are always unfolded.
+local SPAWN_HEIGHT, HEIGHT, BODY_HEIGHT = 506, 487, 490
+-- An explosion at its feet does nothing: it has to be within 200 units of a box around the neck.
+local function near_head(e, pos)
+	local neck = e:GetBonePosition(e:LookupBone("Combine_Strider.Neck_Bone") or 0)
+	local d = 0
+	for _, k in ipairs({ "x", "y", "z" }) do d = d + max(abs(pos[k] - neck[k]) - 38, 0) ^ 2 end
+	return d < 200 * 200
 end
 define("npc_strider", {
 	hull = 8, bounds = false, collision = 29, movetype = 3, fly = true, blood = -1, eye = -56.4, fovdot = 0, caps = 68943876,
 	snd = { alert = "NPC_Strider.Alert", pain = "NPC_Strider.Pain", die = "NPC_Strider.Death" },
-	start = function(st, now)
-		local p, z = st.e:GetPos(), stand(st)
-		if z then place(st, V(p.x, p.y, z), 0, 0) end
-		st.next_burst, st.left = now, 0
+	-- It stands on its legs as soon as it appears, even through a ceiling and when nothing thinks: they are what an attack
+	-- hits. Without ground near, it goes up as much and falls once it thinks.
+	spawned = function(st)
+		local p = st.e:GetPos()
+		local down = util.TraceLine({ start = p, endpos = p - V(0, 0, 1024), filter = st.e, mask = MASK_NPCSOLID })
+		st.yaw = st.e:GetAngles().y
+		place(st, V(p.x, p.y, down.Hit and down.HitPos.z + SPAWN_HEIGHT or p.z + BODY_HEIGHT), 0, 0)
+		N.set_pose(st, "body_height", BODY_HEIGHT)
 	end,
+	start = function(st, now) st.next_burst, st.left = now, 0 end,
 	think = function(st, now)
 		N.play(st, "idle")
 		st.target = seen(st, now)
-		st.want_z = stand(st)
+		local p = st.e:GetPos()
+		local down = util.TraceHull({ start = p, endpos = p - V(0, 0, 4096), mins = V(-8, -8, 0), maxs = V(8, 8, 8), filter = st.e, mask = MASK_NPCSOLID })
+		st.low_z = down.Hit and not down.StartSolid and down.HitPos.z + HEIGHT or nil
 		if not st.target and now >= (st.next_gun_look or 0) then
 			st.next_gun_look = now + 0.3 + random() * 1.5
 			st.gun_yaw, st.gun_pitch = random(-87, 87), random(-40, 30)
@@ -473,7 +478,10 @@ define("npc_strider", {
 	end,
 	tick = function(st, now, dt)
 		local p = st.e:GetPos()
-		local dz = (st.want_z or p.z) - p.z
+		-- It falls down to its height, and never goes up by itself.
+		local z, low = p.z, st.low_z or p.z
+		st.fall = z > low + 1 and (st.fall or 0) + 630 * dt or 0
+		if st.fall > 0 then z = max(low, z - st.fall * dt) end
 		local yaw0 = st.yaw
 		local en = st.target
 		if IsValid(en) and N.alive(en) then
@@ -484,8 +492,7 @@ define("npc_strider", {
 			pose_to(st, "minigunYaw", st.gun_yaw or 0, 330 * dt)
 			pose_to(st, "minigunPitch", st.gun_pitch or 0, 330 * dt)
 		end
-		if abs(dz) > 1 or st.yaw ~= yaw0 then place(st, V(p.x, p.y, p.z + clamp(dz, -200 * dt, 200 * dt)), 0, 0) end
-		if st.ground then pose_to(st, "body_height", clamp(floor(p.z - st.ground + POSE_EXTRA + 0.5), 0, 500), 500) end
+		if z ~= p.z or st.yaw ~= yaw0 then place(st, V(p.x, p.y, z), 0, 0) end
 		if not en then return end
 		if st.left <= 0 then
 			if now < st.next_burst then return end
@@ -518,7 +525,7 @@ define("npc_strider", {
 			local ply = inf:GetOwner()
 			return IsValid(ply) and ply:IsPlayer() and setting("strider_ar2_altfire_dmg", 25) or amt
 		end
-		if band(t, DMG_BLAST) ~= 0 and max(dmg:GetMaxDamage() or 0, amt) > 50 then
+		if band(t, DMG_BLAST) ~= 0 and dmg:GetMaxDamage() > 50 and near_head(st.e, dmg:GetDamagePosition()) then
 			local skill = clamp(floor(setting("skill", 2)), 1, 3)
 			return floor(setting("sk_strider_health", 350) / max(1, setting("sk_strider_num_missiles" .. skill, skill == 1 and 5 or 7)))
 		end
