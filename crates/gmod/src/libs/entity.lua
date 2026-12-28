@@ -474,6 +474,8 @@ function EntityMeta:GetVelocity()
 	end
 	local fly = E.flyvel[self]
 	if fly then return V(fly.x, fly.y, fly.z) end
+	local s = E.STATE[self]
+	if s and s.fly then return V(s.fly.vel.x, s.fly.vel.y, s.fly.vel.z) end
 	return vec(self, "velocity")
 end
 function EntityMeta:SetVelocity(v) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then E.setvec(i, "velimpulse", v.x, v.y, v.z) elseif E.flyvel[self] then E.flyvel[self] = V(v.x, v.y, v.z) else E.setvec(i, "velocity", v.x, v.y, v.z) end end end
@@ -1411,8 +1413,12 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	if not IsValid(e) and idx ~= 0 then return false end
 	activator = activator or NULL
 	caller = caller or NULL
-	if __lemni_prun("AcceptInput", e, input, activator, caller, param) == true then return true end
-	if call_ent(e, "AcceptInput", input, activator, caller, param) == true then return true end
+	-- Hooks get the value with its type, as on the stock server: nothing at all from an output without a value.
+	local value, typed = param, E.INVAL
+	E.INVAL = nil
+	if typed == E then value = nil elseif typed ~= nil then value = typed end
+	if __lemni_prun("AcceptInput", e, input, activator, caller, value) == true then return true end
+	if call_ent(e, "AcceptInput", input, activator, caller, value) == true then return true end
 	if string.lower(input) == "kill" or string.lower(input) == "killhierarchy" then
 		if SCRIPTED[idx] then e:Remove() return true end
 	end
@@ -2999,6 +3005,8 @@ function __lemni_cmd_pre(idx)
 	if ct then clkw[0] = IO[35] end
 	__lemni_prun("StartCommand", ply, cmd)
 	if ct then clkw[0] = ct end
+	local ps = STATE[ply]
+	if ps and ps.btnoff and ps.btnoff ~= 0 then cf.buttons = bit.band(cf.buttons, bit.bnot(ps.btnoff)) end
 	local op, oy, orr = cf.p, cf.y, cf.r
 	local mv = MVS[idx]
 	if not mv then mv = newmv() MVS[idx] = mv end
@@ -3286,13 +3294,24 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if td ~= 2 or hp <= 0 then return true end
 	local c = self:GetClass()
 	local s = STATE[self]
-	if s and s.spawn_tick == engine.TickCount() and (c:sub(1, 12) == "prop_physics" or c:sub(1, 12) == "prop_dynamic") then return true end
+	local crate = c == "item_item_crate"
+	if s and s.spawn_tick == engine.TickCount() and (crate or c:sub(1, 12) == "prop_physics" or c:sub(1, 12) == "prop_dynamic") then return true end
 	local amount = dmg:GetDamage()
 	if __lemni_prop_dmgscale then amount = __lemni_prop_dmgscale(self, dmg, amount) end
 	hp = hp - math.floor(amount)
 	E.setint(i, "health", hp)
+	local prop = crate or c:sub(1, 5) == "prop_"
+	if prop and s and s.def then
+		local by = dmg:GetAttacker()
+		if hp <= 0 then
+			__lemni_fire_output(self, "OnBreak", by)
+			if s.def.broken then s.def.broken(self, s, by) end
+		end
+		__lemni_fire_output(self, "OnHealthChanged", by, math.max(hp, 0) / math.max(num(self, "maxhealth", 1), 1))
+		__lemni_fire_output(self, "OnTakeDamage", by)
+	end
 	if hp <= 0 then
-		if c:sub(1, 5) == "prop_" or c:sub(1, 11) == "func_breaka" then
+		if prop or c:sub(1, 11) == "func_breaka" then
 			__lemni_hrun("PropBreak", dmg:GetAttacker(), self)
 			self:Remove()
 		end
@@ -3410,6 +3429,7 @@ function PlayerMeta:Spawn()
 	if respawn then self:AddFlags(FL_AIMTARGET or 131072) end
 	self.__lemni_spawned = true
 	self.__lemni_dmgacc = 0
+	if __lemni_speedmod_reset then __lemni_speedmod_reset(self) end
 	local sp = __lemni_prun("PlayerSelectSpawn", self, false)
 	if IsValid(sp) then
 		local sp0 = sp:GetPos()
@@ -4839,7 +4859,7 @@ function PlayerMeta:GetUnDuckSpeed() return num(self, "prop:m_fUnDuckSpeed", 0.1
 function PlayerMeta:SetStepSize(v) local i = IDX[self] if i then E.setnum(i, "prop:m_StepSize", tonumber(v) or 18) E.setnum(i, "prop:m_flStepSize", tonumber(v) or 18) end end
 function PlayerMeta:GetStepSize() return num(self, "prop:m_StepSize", 18) end
 function EntityMeta:SetGravity(v) local i = IDX[self] if not i or i < 0 then return end if self:IsPlayer() then E.setnum(i, "gravityscale", tonumber(v) or 1) else state(self).gravity = tonumber(v) or 1 end end
-function EntityMeta:GetGravity() local i = IDX[self] if not i or i < 0 then return 1 end if self:IsPlayer() then return E.get(i, "gravityscale") or 1 end local s = STATE[self] return s and s.gravity or 1 end
+function EntityMeta:GetGravity() local i = IDX[self] if not i or i < 0 then return 1 end if self:IsPlayer() then return E.get(i, "gravityscale") or 1 end local s = STATE[self] return s and s.gravity or 0 end
 
 function EntityMeta:SetUseType(t) state(self).usetype = tonumber(t) or 0 end
 function EntityMeta:GetUseType() local s = STATE[self] return s and s.usetype or 0 end
@@ -5688,6 +5708,7 @@ function __lemni_impulse(idx, imp)
 	if not IsValid(ply) then return end
 	if imp == 100 then
 		local on = not ply:FlashlightIsOn()
+		if on and STATE[ply] and STATE[ply].nolight then return end
 		if __lemni_prun("PlayerSwitchFlashlight", ply, on) == false then return end
 		ply:Flashlight(on)
 	end

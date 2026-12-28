@@ -2125,7 +2125,7 @@ function EntityMeta:GetSaveTable(all)
 		if ok and v ~= nil then out[k] = v end
 	end
 	if s and s.def and prev_gst then
-		for k, v in pairs(prev_gst(self, all)) do out[k] = v end
+		for k, v in pairs(prev_gst(self, all)) do if not (s.save and s.save[k] ~= nil) then out[k] = v end end
 	end
 	if all then
 		local t = TABLES[self]
@@ -2255,7 +2255,7 @@ local function propdata(model)
 end
 I.propdata = propdata
 function EntityMeta:GetPropData() return propdata(self:GetModel()) end
-local PROP_CLASSES = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true, prop_dynamic = true, prop_dynamic_override = true }
+local PROP_CLASSES = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true, prop_dynamic = true, prop_dynamic_override = true, item_item_crate = true }
 local GIBS_DONE = {}
 local function precache_gibs(model)
 	if not model or model == "" or GIBS_DONE[model] then return end

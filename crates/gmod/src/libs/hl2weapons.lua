@@ -1079,7 +1079,7 @@ local function smg_grenade(W)
 	g:SetAngles(Angle(0, 0, 0))
 	g:SetOwner(ply)
 	g:Spawn()
-	g:SetMoveType(MOVETYPE_FLYGRAVITY or 5)
+	E.setint(IDX[g], "movetype", 5)
 	__lemni_hl2_proj_add(g, { kind = "ar2grenade", vel = dir * 1000, ply = ply, grav = 400 / 600, dmg = 100, radius = 250, die = W.t + 10, born = W.t })
 end
 CL.weapon_smg1 = {

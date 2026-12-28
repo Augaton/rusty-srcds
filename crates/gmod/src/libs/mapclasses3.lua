@@ -109,12 +109,23 @@ MC.prop_dynamic = PDYN
 MC.prop_dynamic_override = PDYN
 MC.prop_dynamic_ornament = PDYN
 
+local function break_prop(e, s, p, act)
+	fire(e, "OnBreak", act)
+	if s.def.broken then s.def.broken(e, s, act) end
+	__lemni_hrun("PropBreak", act, e)
+	local c = e:GetColor()
+	local color = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216
+	if color >= 2147483648 then color = color - 4294967296 end
+	I.prop_broken(CLASSES[e], e:GetModel(), e:GetPos(), e:GetAngles(), act, act, e:GetVelocity(), e:GetSkin(), e:GetEffects(), color, e:GetModelScale())
+	if valid(e) then e:Remove() end
+end
+PDYN.input["break"] = break_prop
 local PHYSPROP = { input = {} }
 PHYSPROP.input.wake = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:Wake() end end
 PHYSPROP.input.sleep = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:Sleep() end end
 PHYSPROP.input.enablemotion = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:EnableMotion(true) ph:Wake() end end
 PHYSPROP.input.disablemotion = function(e) local ph = e:GetPhysicsObject() if IsValid(ph) then ph:EnableMotion(false) end end
-PHYSPROP.input["break"] = function(e, s, p, act) e:TakeDamage(e:Health() + 1000, act, act) if valid(e) then e:Remove() end end
+PHYSPROP.input["break"] = break_prop
 PHYSPROP.input.disablefloating = function() end
 PHYSPROP.brushphys = false
 PHYSPROP.init = function(e, s, kv)
@@ -574,6 +585,8 @@ local function gui_off(e, s)
 		if hasf(s, 32) then p:Freeze(false) end
 		if hasf(s, 64) and p.DrawViewModel then p:DrawViewModel(true) end
 		fire(e, "PlayerOff", p)
+		fire(e, "XAxis", p, 0)
+		fire(e, "YAxis", p, 0)
 	end
 	M.CONT[e] = nil
 end
@@ -586,6 +599,8 @@ GUI.input.activate = function(e, s, p, act)
 	if hasf(s, 32) then act:Freeze(true) end
 	if hasf(s, 64) and act.DrawViewModel then act:DrawViewModel(false) end
 	fire(e, "PlayerOn", act)
+	fire(e, "XAxis", act, 0)
+	fire(e, "YAxis", act, 0)
 	M.CONT[e] = true
 end
 GUI.input.deactivate = function(e, s) gui_off(e, s) end

@@ -379,3 +379,91 @@ fn local_addresses_get_no_web_request() {
     wait(13);
     assert!(service.accept().is_err(), "the service was reached");
 }
+
+/// The numbers are those of the stock server, played with the same entities.
+#[test]
+fn what_flies_falls_slides_bounces_and_rests() {
+    let _alone = alone();
+    let e = env("flight", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let int: mlua::Table = ienv.get("__lemni_int").unwrap();
+    let g = e.rt.lua.globals();
+    g.set("I", int).unwrap();
+    for name in ["__lemni_ent", "__lemni_metas", "__lemni_mapapi"] {
+        g.set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    g.set("tick", ienv.get::<mlua::Value>("__lemni_mapents_tick").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local E, EM = I.E, __lemni_metas.Entity
+        local movetype, at, group = {}, {}, {}
+        E.serial = function() return 1 end
+        IsValid = function(e) return e ~= nil and e ~= NULL and I.IDX[e] ~= 0 end
+        E.get = function() end
+        E.setnum, E.setvec, E.setstr = function() end, function() end, function() end
+        E.setint = function(i, k, v) if k == "movetype" then movetype[i] = v elseif k == "prop:movecollide" then group[i] = v end end
+        EM.GetMoveType = function(e) return movetype[I.IDX[e]] or 0 end
+        EM.GetMoveCollide = function(e) return group[I.IDX[e]] or 0 end
+        EM.GetPos = function(e) return at[e] end
+        EM.SetPos = function(e, v) at[e] = v end
+        EM.GetAngles, EM.SetAngles = function() return Angle(0, 0, 0) end, function() end
+        EM.GetParent, EM.GetOwner = function() return NULL end, function() return NULL end
+        EM.IsNPC, EM.IsNextBot = function() return false end, function() return false end
+        EM.OBBMins, EM.OBBMaxs = function() return Vector(0, 0, 0) end, function() return Vector(0, 0, 0) end
+        EM.GetCollisionGroup = function() return 0 end
+        GetConVarNumber = function() return 600 end
+        util.GetSurfaceData = function() return { friction = 0.8, elasticity = 0.2 } end
+        local world = __lemni_ent(0, 1, "worldspawn")
+        game.GetWorld = function() return world end
+        util.TraceHull = function(t)
+            local a, b = t.start, t.endpos
+            if b.z >= 0 then return { Hit = false, Fraction = 1, HitPos = b } end
+            local f = a.z / (a.z - b.z)
+            return { Hit = true, HitWorld = true, Entity = world, Fraction = f, HitPos = a + (b - a) * f, HitNormal = Vector(0, 0, 1) }
+        end
+        local n = 4
+        function fly(movetype, velocity, collide)
+            n = n + 1
+            local e = __lemni_ent(n, 1, "thing")
+            local count = { start = 0, stay = 0, stop = 0 }
+            I.SCRIPTED[n], I.TABLES[e] = true, { StartTouch = function() count.start = count.start + 1 end, Touch = function() count.stay = count.stay + 1 end, EndTouch = function() count.stop = count.stop + 1 end }
+            e:SetPos(Vector(0, 0, 50))
+            e:SetMoveType(movetype)
+            e:SetMoveCollide(collide or 0)
+            e:SetLocalVelocity(velocity)
+            return e, count
+        end
+        function run(ticks) for _ = 1, ticks do tick(0, 0.015) end end
+        function shown(v) return string.format("%.2f %.2f %.2f", v.x, v.y, v.z) end
+        "#,
+    );
+    let shown = |src: &str| e.run::<Vec<String>>(src);
+    assert_eq!(shown("local e = fly(5, Vector(150, 0, 0)) run(11) return { shown(e:GetVelocity()), shown(e:GetPos()) }"), ["150.00 0.00 -99.00", "24.75 0.00 41.83"], "gravity");
+    assert_eq!(shown("local e = fly(5, Vector(100, 0, 0)) e:SetGravity(0.5) run(11) return { shown(e:GetVelocity()), shown(e:GetPos()) }"), ["100.00 0.00 -49.50", "16.50 0.00 45.92"], "half gravity");
+    assert_eq!(shown("local e = fly(4, Vector(0, 0, 0)) e:SetVelocity(Vector(100, 0, 0)) run(1) return { shown(e:GetVelocity()) }"), ["100.75 0.00 0.00"], "impulse");
+    assert_eq!(shown("local e = fly(4, Vector(100, 0, 0)) e:SetAbsVelocity(Vector(0, 80, 0)) run(7) return { shown(e:GetVelocity()) }"), ["100.00 0.00 0.00"], "absolute velocity");
+    // It slides on the floor at 0.8 of its speed and touches it again at every tick.
+    assert_eq!(e.run::<(String, i64, i64)>("local e, c = fly(5, Vector(150, 0, 0)) run(60) local x, n = e:GetPos().x, c.start run(10) return shown(e:GetPos() - Vector(x, 0, 0)), c.start - n, c.start - c.stop"), ("18.00 0.00 0.00".into(), 10, 1));
+    // It keeps a fifth of its speed at the first bounce, then rests: one last touch, that ends when it is removed.
+    assert_eq!(
+        e.run::<(String, i64, i64, bool, i64)>(
+            r#"local e, c = fly(5, Vector(200, 0, 0), 1) run(30) local v = e:GetVelocity().x run(100)
+            local open, ground = c.start - c.stop, e:GetGroundEntity() == game.GetWorld() local rest = shown(e:GetVelocity())
+            e:Remove() return rest, math.floor(v + 0.5), open, ground, c.start - c.stop"#
+        ),
+        ("0.00 0.00 0.00".into(), 40, 1, true, 0)
+    );
+}
+
+#[test]
+fn outputs_of_map_entities_are_told_from_their_keys() {
+    let _alone = alone();
+    let e = env("outputs", cvar::Registry::new());
+    e.rt.lua.globals().set("M", gmod::ienv(&e.rt.lua).get::<mlua::Value>("__lemni_mapapi").unwrap()).unwrap();
+    let is_output = |k: &str, v: &str| e.run::<bool>(&format!("return M.looks_output({k:?}, {v:?}) and true or false"));
+    assert!(is_output("OnTrigger", "door,Open,,0,-1"));
+    assert!(is_output("Position", "sink,Add,1,0.5,1"), "an output does not always start with On");
+    assert!(is_output("PlayersInCount", "sink\u{1b}SetValue\u{1b}\u{1b}0\u{1b}-1"));
+    assert!(!is_output("origin", "0 0 0"));
+    assert!(!is_output("message", "one, two, three"));
+}

@@ -838,7 +838,7 @@ M.MC.hunter_flechette = {
 	init = function(e, s)
 		e:SetModel("models/weapons/hunter_flechette.mdl")
 		e:SetSkin(1)
-		e:SetMoveType(5)
+		E.setint(IDX[e], "movetype", 5) -- Its flight is below, not in flight.lua.
 		e:SetMoveCollide(2)
 		e:SetGravity(0.05)
 		e:SetSolid(2)

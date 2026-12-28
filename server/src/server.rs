@@ -1763,7 +1763,7 @@ Server Number: {}
                     } else {
                         p.mv.touched = -1;
                         let tmv = Instant::now();
-                        movement::Mover::near_solids(&solids, &p.mv, &settings, ft, &mut near);
+                        movement::Mover::near_solids(&solids, &p.mv, &settings, ft * p.mv.lagged, &mut near);
                         let local = movement::Mover::new(&cm, settings).with_solids(&near, slot as u32 + 1).with_extra(&disp_fn);
                         local.run_with(&mut p.mv, &c, &speeds, ft, maxspeed);
                         self.pdetail[11] += tmv.elapsed().as_secs_f64();

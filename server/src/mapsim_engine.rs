@@ -49,8 +49,10 @@ pub fn kinematic_class(cls: &str) -> bool {
         "func_door"
             | "func_door_rotating"
             | "func_movelinear"
+            | "momentary_door"
             | "func_rotating"
             | "func_tracktrain"
+            | "func_tanktrain"
             | "func_train"
             | "func_plat"
             | "func_platrot"
@@ -157,7 +159,10 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
         }
         "mapspawn" => {
             let EVal::Str(s) = v else { return Some(false) };
-            let e = parse_kvlist(s);
+            let mut e = parse_kvlist(s);
+            if e.classname().is_empty() {
+                e.kv.push(("classname".into(), g.classname(idx)));
+            }
             let models: Vec<bsp::Model> = g.collision.as_ref().map(|c| c.models.clone()).unwrap_or_default();
             if let Some(vfs) = g.vfs.clone() {
                 crate::mapents::apply_common(g, idx, &e, &models, &vfs);
@@ -290,6 +295,7 @@ pub fn engine_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {
             v.sort();
             Some(EVal::Str(v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")))
         }
+        k if k.starts_with("holds:") => Some(EVal::Bool(k[6..].parse().is_ok_and(|o| g.brush_holds(idx, o)))),
         "touchdebug" => Some(EVal::Str(g.touch_debug(idx))),
         "worldorigin" => Some(EVal::Vec(g.world_transform(idx).0)),
         "worldangles" => Some(EVal::Vec(g.world_transform(idx).1)),

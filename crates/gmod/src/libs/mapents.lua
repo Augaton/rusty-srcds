@@ -154,11 +154,14 @@ end
 
 local function looks_output(k, v)
 	local lk = lower(k)
-	if lk:sub(1, 2) ~= "on" and lk:sub(1, 3) ~= "out" then return false end
 	v = tostring(v or "")
 	if v:find("\27", 1, true) then return true end
-	local _, n = v:gsub(",", "")
-	return n >= 2
+	if lk:sub(1, 2) == "on" or lk:sub(1, 3) == "out" then
+		local _, n = v:gsub(",", "")
+		return n >= 2
+	end
+	-- Outputs with another kind of name (Position, XAxis, PlayersInCount): target,input,parameter,delay,times.
+	return v:find("^[^,]+,[^,]+,.*,%s*[%d%.]+%s*,%s*%-?%d+%s*$") ~= nil
 end
 
 local function add_output(e, k, v)
@@ -172,9 +175,10 @@ local function add_output(e, k, v)
 	return true
 end
 
-local function qpush(t, target, input, param, activator, caller, self_ent)
+-- `raw` is the value with its type, for hooks; the table E stands for no value.
+local function qpush(t, target, input, param, activator, caller, self_ent, raw)
 	QSEQ = QSEQ + 1
-	QUEUE[#QUEUE + 1] = { t = t, seq = QSEQ, target = target, input = input, param = param, activator = activator, caller = caller, self_ent = self_ent }
+	QUEUE[#QUEUE + 1] = { t = t, seq = QSEQ, target = target, input = input, param = param, activator = activator, caller = caller, self_ent = self_ent, raw = raw }
 end
 
 local function valstr(v)
@@ -201,8 +205,12 @@ local function fire_output(e, name, activator, value, caller)
 		if o.times ~= 0 then
 			if o.times > 0 then o.times = o.times - 1 end
 			local p = o.param
-			if p == "" and value ~= nil then p = valstr(value) end
-			qpush(t + o.delay, o.target, o.input, p, activator, caller, e)
+			local raw = p
+			if p == "" then
+				raw = (type(value) == "number" or type(value) == "string") and value or E
+				if value ~= nil then p = valstr(value) end
+			end
+			qpush(t + o.delay, o.target, o.input, p, activator, caller, e, raw)
 		end
 	end
 end
@@ -220,7 +228,7 @@ end
 function EntityMeta:Fire(input, param, delay, activator, caller)
 	local i = IDX[self]
 	if not i or i < 0 then return end
-	qpush(now() + (tonumber(delay) or 0), self, tostring(input or ""), tostring(param or ""), activator, caller or activator, self)
+	qpush(now() + (tonumber(delay) or 0), self, tostring(input or ""), tostring(param or ""), activator, caller or activator, self, type(param) == "number" and param or nil)
 end
 function __lemni_take_fires() return nil end
 
@@ -456,9 +464,10 @@ UNIVERSAL.removecontext = function() return true end
 UNIVERSAL.clearcontext = function() return true end
 
 local prev_accept = __lemni_accept_input
-local function accept(e, input, param, activator, caller)
+local function accept(e, input, param, activator, caller, raw)
 	if not valid(e) and e ~= game.GetWorld() then return false end
 	local idx = IDX[e]
+	E.INVAL = raw
 	if prev_accept(idx, input, param, activator, caller, true) then return true end
 	local li = lower(tostring(input))
 	local s = STATE[e]
@@ -475,9 +484,9 @@ end
 function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	local e = wrap(idx)
 	if idx == 0 then e = game.GetWorld() end
-	return accept(e, tostring(input or ""), tostring(param or ""), activator or NULL, caller or NULL)
+	return accept(e, tostring(input or ""), tostring(param or ""), activator or NULL, caller or NULL, type(param) == "number" and param or nil)
 end
-EntityMeta.Input = function(self, input, activator, caller, param) return accept(self, tostring(input or ""), tostring(param or ""), activator or NULL, caller or NULL) end
+EntityMeta.Input = function(self, input, activator, caller, param) return accept(self, tostring(input or ""), tostring(param or ""), activator or NULL, caller or NULL, type(param) == "number" and param or nil) end
 
 local IOCTL = { paused = false, step = 0 }
 local function service_queue()
@@ -497,7 +506,7 @@ local function service_queue()
 		guard = guard + 1
 		local targets = resolve(best.target, best.activator, best.caller, best.self_ent)
 		for _, tg in ipairs(targets) do
-			local ok, err = pcall(accept, tg, best.input, best.param, best.activator, best.caller)
+			local ok, err = pcall(accept, tg, best.input, best.param, best.activator, best.caller, best.raw)
 			if not ok then ErrorNoHalt("map I/O " .. tostring(best.input) .. ": " .. tostring(err) .. "\n") end
 		end
 	end
@@ -822,6 +831,6 @@ local M = {
 	set_think = set_think, esound = esound, estop = estop, move_linear = move_linear, move_angular = move_angular, stop_move = stop_move, push_to = push_to,
 	lock_sound = lock_sound, passes_filter = passes_filter, hurt = hurt, all_player_idx = all_player_idx, ent_use = ent_use, accept = accept,
 	cancel_pending = cancel_pending, map_init = map_init, valid = valid, isvalid = isvalid, now = now, valstr = valstr, serialize_kv = serialize_kv,
-	looks_output = looks_output, parse_output = parse_output, index_name = index_name, def_for = def_for, apply_basetoggle = apply_basetoggle,
+	looks_output = looks_output, parse_output = parse_output, index_name = index_name, def_for = def_for, touch_dispatch = touch_dispatch, apply_basetoggle = apply_basetoggle,
 }
 __lemni_mapapi = M

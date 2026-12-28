@@ -93,6 +93,15 @@ pub fn rotated_box(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f32; 3], 
     (lo, hi)
 }
 
+/// Whether a box in the world overlaps the brush model of an entity placed at `at`.
+fn box_in_brush(cm: &bsp::CollisionModel, model: usize, at: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3]), grow: f32) -> bool {
+    let c: [f32; 3] = std::array::from_fn(|k| (b.0[k] + b.1[k]) * 0.5);
+    let h: [f32; 3] = std::array::from_fn(|k| (b.1[k] - b.0[k]) * 0.5 + grow);
+    let (mn, mx) = inverse_rotated_box([-h[0], -h[1], -h[2]], h, at.1);
+    let center = if at.1 == [0.0; 3] { sub(c, at.0) } else { world_to_local(c, at.0, at.1) };
+    cm.box_overlaps_model(model, center, mn, mx, -1)
+}
+
 pub fn inverse_rotated_box(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     if ang == [0.0; 3] {
         return (mins, maxs);
@@ -328,6 +337,16 @@ impl Game {
         )
     }
 
+    /// Whether the brush of an entity holds a player, even if that entity is not solid.
+    pub fn brush_holds(&self, idx: usize, player: usize) -> bool {
+        let np = self.players.len();
+        if !(1..=np).contains(&player) {
+            return false;
+        }
+        let (Some(m), Some(cm), Some(b)) = (self.brush_of(idx), self.collision.as_ref(), self.touch_box(player, np, false)) else { return false };
+        box_in_brush(cm, m, self.world_transform(idx), b, 0.0)
+    }
+
     pub fn compute_touch_events(&mut self) -> (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>) {
         let np = self.players.len();
         let mut ph = np as u64;
@@ -490,16 +509,7 @@ impl Game {
                     continue;
                 }
                 if let (Some(m), Some(cm)) = (brush, cm.as_ref()) {
-                    let c = [(omn[0] + omx[0]) * 0.5, (omn[1] + omx[1]) * 0.5, (omn[2] + omx[2]) * 0.5];
-                    let g = if *grow { 2.0 } else { 0.0 };
-                    let h = [(omx[0] - omn[0]) * 0.5 + g, (omx[1] - omn[1]) * 0.5 + g, (omx[2] - omn[2]) * 0.5 + g];
-                    let (lc, mn, mx) = if ta == [0.0; 3] {
-                        (sub(c, to), [-h[0], -h[1], -h[2]], h)
-                    } else {
-                        let (mn, mx) = inverse_rotated_box([-h[0], -h[1], -h[2]], h, ta);
-                        (world_to_local(c, to, ta), mn, mx)
-                    };
-                    if !cm.box_overlaps_model(*m, lc, mn, mx, -1) {
+                    if !box_in_brush(cm, *m, (to, ta), (*omn, *omx), if *grow { 2.0 } else { 0.0 }) {
                         continue;
                     }
                 }

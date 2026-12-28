@@ -791,7 +791,7 @@ local function take_events(self, dmg)
 	local alive0 = isply and self:Alive() or hp0 > 0
 	local cls0 = I.CLASSES[self] or ""
 	-- What a prop that breaks leaves behind. Reading it costs more than the rest of the damage, so only for those that can.
-	local breakable = not isply and alive0 and (cls0:sub(1, 5) == "prop_" or cls0:sub(1, 11) == "func_breaka")
+	local breakable = not isply and alive0 and (cls0:sub(1, 5) == "prop_" or cls0 == "item_item_crate" or cls0:sub(1, 11) == "func_breaka")
 	local model0, pos0, ang0, vel0, skin0, eff0, col0, sc0
 	if breakable then
 		model0, pos0, ang0, vel0, skin0, eff0 = self:GetModel(), self:GetPos(), self:GetAngles(), self:GetVelocity(), self:GetSkin(), self:GetEffects()

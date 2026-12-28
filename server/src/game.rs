@@ -1866,16 +1866,20 @@ fn arr_set(g: &mut Game, idx: usize, name: &str, v: &EVal) -> bool {
         return false;
     }
     let max = prop.elements as usize;
-    let float = prop.array_elem.as_ref().map(|el| el.kind == sendtable::PropType::Float).unwrap_or(false);
+    let kind = prop.array_elem.as_ref().map(|el| el.kind);
     let text = match v {
         EVal::Str(s) => s.clone(),
         _ => String::new(),
     };
     let items: Vec<Value> = text
         .split(',')
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| kind == Some(sendtable::PropType::String) || !s.trim().is_empty())
         .take(max)
-        .map(|s| if float { Value::Float(s.trim().parse().unwrap_or(0.0)) } else { Value::Int(s.trim().parse().unwrap_or(0)) })
+        .map(|s| match kind {
+            Some(sendtable::PropType::String) => Value::String(Box::new(s.as_bytes().to_vec())),
+            Some(sendtable::PropType::Float) => Value::Float(s.trim().parse().unwrap_or(0.0)),
+            _ => Value::Int(s.trim().parse().unwrap_or(0)),
+        })
         .collect();
     g.world.set(idx, name, Value::Array(std::sync::Arc::new(items)))
 }
@@ -2375,7 +2379,7 @@ pub fn player_move_prop(g: &mut Game, idx: usize, key: &str, v: Option<EVal>) ->
         "speed_crouch" => (&["m_fCrouchedWalkSpeed"], p.speeds.crouched_mul),
         "jumppower" => (&["m_JumpPower"], p.speeds.jump_power),
         "gravityscale" => (&["m_flGravity"], p.mv.gravity_scale),
-        "laggedmove" => (&["m_flLaggedMovementValue"], 1.0),
+        "laggedmove" => (&["m_flLaggedMovementValue"], p.mv.lagged),
         _ => return None,
     };
     let Some(v) = v else { return Some(EVal::Float(cur as f64)) };
@@ -2390,6 +2394,7 @@ pub fn player_move_prop(g: &mut Game, idx: usize, key: &str, v: Option<EVal>) ->
         "speed_crouch" => p.speeds.crouched_mul = x.clamp(0.0, 1.0),
         "jumppower" => p.speeds.jump_power = x.max(0.0),
         "gravityscale" => p.mv.gravity_scale = x,
+        "laggedmove" => p.mv.lagged = x.max(0.0),
         _ => {}
     }
     for name in prop {

@@ -379,8 +379,9 @@ pub fn spawn_with_template(game: &mut Game, class_name: &str, min_index: usize) 
 pub fn engine_class(classname: &str) -> Option<&'static str> {
     Some(match classname {
         "func_brush" | "func_wall" | "func_illusionary" | "func_breakable" | "func_wall_toggle" | "func_clip_vphysics" | "func_brush_ladder" | "func_pushable"
-        | "func_vehicleclip" | "func_areaportal" | "point_spotlight" | "env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable" => "CBaseEntity",
-        "func_button" | "func_rot_button" | "momentary_rot_button" | "func_movelinear" | "func_water_analog" | "func_guntarget" | "func_platrot" | "func_plat" | "func_train" => "CBaseToggle",
+        | "func_vehicleclip" | "func_areaportal" | "point_spotlight" | "env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable"
+        | "point_viewcontrol" => "CBaseEntity",
+        "func_button" | "func_rot_button" | "momentary_rot_button" | "func_movelinear" | "func_water_analog" | "func_guntarget" | "func_platrot" | "func_plat" | "func_train" | "momentary_door" => "CBaseToggle",
         "func_breakable_surf" => "CBreakableSurface",
         "spotlight_end" => "CSpotlightEnd",
         "beam" => "CBeam",
@@ -397,7 +398,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "func_useableladder" => "CFuncLadder",
         "func_physbox" => "CPhysBox",
         "func_physbox_multiplayer" => "CPhysBoxMultiplayer",
-        "func_tracktrain" => "CFuncTrackTrain",
+        "func_tracktrain" | "func_tanktrain" => "CFuncTrackTrain",
         "func_reflective_glass" => "CFuncReflectiveGlass",
         "func_areaportalwindow" => "CFuncAreaPortalWindow",
         "func_lod" => "CFunc_LOD",
@@ -409,7 +410,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "func_precipitation" => "CPrecipitation",
         "func_precipitation_blocker" => "CPrecipitationBlocker",
         "prop_dynamic" | "prop_dynamic_override" | "prop_dynamic_ornament" | "prop_detail" => "CDynamicProp",
-        "prop_physics" | "prop_physics_override" | "prop_physics_respawnable" | "prop_sphere" | "weapon_striderbuster" => "CPhysicsProp",
+        "prop_physics" | "prop_physics_override" | "prop_physics_respawnable" | "prop_sphere" | "weapon_striderbuster" | "item_item_crate" => "CPhysicsProp",
         "prop_physics_multiplayer" => "CPhysicsPropMultiplayer",
         "phys_magnet" => "CPhysMagnet",
         "prop_door_rotating" => "CPropDoorRotating",
@@ -466,6 +467,16 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "rpg_missile" => "CRpgRocket",
         "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" => "CBaseGrenade",
         "env_laserdot" => "CLaserDot",
+        "env_flare" => "CFlare",
+        "env_smoketrail" => "SmokeTrail",
+        "env_rockettrail" => "RocketTrail",
+        "env_sporetrail" => "SporeTrail",
+        "env_dusttrail" => "DustTrail",
+        "env_fire_trail" => "CFireTrail",
+        "env_ar2explosion" => "AR2Explosion",
+        "env_quadraticbeam" => "CEnvQuadraticBeam",
+        "env_rotorwash_emitter" => "CRotorWashEmitter",
+        "point_tesla" => "CTesla",
         "weapon_357" => "CWeapon357",
         "weapon_ar2" => "CWeaponAR2",
         "weapon_bugbait" => "CWeaponBugBait",
@@ -498,7 +509,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "npc_rocket_turret" => "CNPC_RocketTurret",
         "gib" | "helicopter_chunk" | "prop_thumper" | "combine_mine" | "grenade_helicopter" => "CBaseAnimating",
         _ if classname.starts_with("npc_") && !classname.starts_with("npc_maker") && classname != "npc_template_maker" && classname != "npc_bullseye" => "CAI_BaseNPC",
-        _ if classname.starts_with("item_") => "CBaseAnimating",
+        _ if classname.starts_with("item_") && classname != "item_dynamic_resupply" => "CBaseAnimating",
         _ => return None,
     })
 }
@@ -717,8 +728,10 @@ pub fn apply_common(game: &mut Game, idx: usize, e: &Entity, models: &[bsp::Mode
             | "func_door_rotating"
             | "func_rotating"
             | "func_movelinear"
+            | "momentary_door"
             | "func_water_analog"
             | "func_tracktrain"
+            | "func_tanktrain"
             | "func_train"
             | "func_plat"
             | "func_platrot"
@@ -728,12 +741,15 @@ pub fn apply_common(game: &mut Game, idx: usize, e: &Entity, models: &[bsp::Mode
             | "prop_door_rotating"
             | "func_brush"
             | "func_reflective_glass"
+            | "func_monitor"
             | "func_wall"
             | "func_wall_toggle"
             | "func_vehicleclip"
             | "func_breakable"
             | "func_breakable_surf"
             | "func_guntarget"
+            | "func_conveyor"
+            | "func_clip_vphysics"
     ) || (cls.starts_with("prop_dynamic") && cls != "prop_dynamic_ornament")
     {
         7
@@ -797,7 +813,7 @@ pub fn apply_common(game: &mut Game, idx: usize, e: &Entity, models: &[bsp::Mode
     if e.get("disablereceiveshadows").map(|x| x != "0").unwrap_or(false) {
         effects |= EF_NORECEIVESHADOW;
     }
-    if (cls.starts_with("prop_dynamic") || cls == "func_brush" || cls == "func_reflective_glass") && e.get("StartDisabled").map(|x| x != "0").unwrap_or(false) {
+    if (cls.starts_with("prop_dynamic") || cls == "func_brush" || cls == "func_reflective_glass" || cls == "func_monitor") && e.get("StartDisabled").map(|x| x != "0").unwrap_or(false) {
         effects |= EF_NODRAW;
     }
     if effects != 0 {
@@ -837,12 +853,12 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
     let spawnflags = e.get("spawnflags").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
     let kvi = |k: &str| e.get(k).and_then(|x| x.trim().parse::<f64>().ok()).map(|f| f as i32).unwrap_or(0);
     match cls {
-        "func_brush" | "func_reflective_glass" => {
+        "func_brush" | "func_reflective_glass" | "func_monitor" => {
             set(game, idx, "m_nSolidType", Value::Int(if kvi("solidbsp") != 0 { SOLID_BSP } else { SOLID_VPHYSICS }));
             if kvi("Solidity") == 1 {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
-            if cls == "func_brush" {
+            if cls != "func_reflective_glass" {
                 game.brush_solidity.insert(idx, kvi("Solidity"));
             }
             set_eflags(game, idx, FL_WORLDBRUSH);
@@ -890,13 +906,13 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
         }
-        "func_tracktrain" => {
+        "func_tracktrain" | "func_tanktrain" => {
             set(game, idx, "m_nSolidType", Value::Int(if spawnflags & 128 != 0 { SOLID_BSP } else { SOLID_VPHYSICS }));
             if spawnflags & 8 != 0 {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
         }
-        "func_movelinear" => {
+        "func_movelinear" | "momentary_door" => {
             set(game, idx, "m_nSolidType", Value::Int(SOLID_VPHYSICS));
             if spawnflags & 8 != 0 {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
@@ -1191,3 +1207,19 @@ pub fn init_lightstyles(game: &mut Game, st: &mut MapState) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    /// `ents.Create` returns NULL for a class that the network tables do not have.
+    #[test]
+    fn every_engine_class_exists() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let world = world::World::new(std::sync::Arc::new(reg));
+        let src = include_str!("mapents.rs");
+        let body = &src[src.find("pub fn engine_class").unwrap()..src.find("pub fn spawn_server_only(").unwrap()];
+        let classes: Vec<&str> = body.split('"').filter(|s| s.starts_with('C') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).collect();
+        assert!(classes.len() > 100);
+        for class in classes {
+            assert!(world.class_index(class).is_some(), "{class}");
+        }
+    }
+}

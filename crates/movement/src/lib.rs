@@ -217,6 +217,8 @@ pub struct MoveState {
     pub old_buttons: i32,
     pub surface_friction: f32,
     pub gravity_scale: f32,
+    /// Speed of time for this player, as `SetLaggedMovementValue` sets it.
+    pub lagged: f32,
     pub dead: bool,
     pub game_moved: bool,
     pub fall_velocity: f32,
@@ -250,6 +252,7 @@ impl Default for MoveState {
             old_buttons: 0,
             surface_friction: 1.0,
             gravity_scale: 1.0,
+            lagged: 1.0,
             dead: false,
             game_moved: false,
             fall_velocity: 0.0,
@@ -773,6 +776,7 @@ impl<'a> Mover<'a> {
     }
 
     pub fn run_with(&self, st: &mut MoveState, cmd: &UserCmd, speeds: &PlayerSpeeds, frametime: f32, maxspeed_override: Option<f32>) {
+        let frametime = frametime * st.lagged;
         if self.hulls != st.hulls {
             let m = self.with_hulls(st.hulls);
             return m.run_hulls(st, cmd, speeds, frametime, maxspeed_override);
@@ -1535,6 +1539,22 @@ mod tests {
             m.run(&mut st, &cmd, &sp, 0.015);
         }
         assert!(st.on_ground());
+    }
+
+    #[test]
+    fn a_slowed_player_lives_in_slower_time() {
+        let Some(cm) = cm() else { return };
+        let m = Mover::new(&cm, Settings::default());
+        let sp = PlayerSpeeds::default();
+        let cmd = UserCmd::default();
+        let drop = |lagged: f32, ticks: usize| {
+            let mut st = MoveState { origin: [-512.0, 0.0, -11000.0], lagged, ..Default::default() };
+            for _ in 0..ticks {
+                m.run(&mut st, &cmd, &sp, 0.015);
+            }
+            -11000.0 - st.origin[2]
+        };
+        assert!((drop(0.5, 40) - drop(1.0, 20)).abs() < 2.0, "{} {}", drop(0.5, 40), drop(1.0, 20));
     }
 
     #[test]

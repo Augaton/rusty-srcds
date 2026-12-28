@@ -562,7 +562,7 @@ end
 local function ml_done(e, s)
 	estop(e, s.snd_start)
 	esound(e, s.snd_stop)
-	if (lpos(e) - s.pos2):Length() < 0.1 then fire(e, "OnFullyOpen", s.activator) elseif (lpos(e) - s.pos1):Length() < 0.1 then fire(e, "OnFullyClosed", s.activator) end
+	if (lpos(e) - s.pos2):Length() < 0.1 then fire(e, "OnFullyOpen", e) elseif (lpos(e) - s.pos1):Length() < 0.1 then fire(e, "OnFullyClosed", e) end
 end
 local function ml_go(e, s, dest, act)
 	s.activator = act
