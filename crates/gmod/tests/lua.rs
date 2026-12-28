@@ -468,3 +468,30 @@ fn outputs_of_map_entities_are_told_from_their_keys() {
     assert!(!is_output("origin", "0 0 0"));
     assert!(!is_output("message", "one, two, three"));
 }
+
+#[test]
+fn a_line_always_asks_for_the_hitboxes_and_a_hull_keeps_its_mask() {
+    let _alone = alone();
+    let e = env("lines", cvar::Registry::new());
+    let int: mlua::Table = gmod::ienv(&e.rt.lua).get("__lemni_int").unwrap();
+    e.rt.lua.globals().set("I", int).unwrap();
+    let masks: Vec<i64> = e.run(
+        r#"
+        local E, asked = I.E, {}
+        E.trace_fill = nil
+        E.slow_fill = function(...)
+            asked[#asked + 1] = (select(13, ...))
+            for k = 16, 32 do E.SLOWT[k] = 0 end
+            return 1, -1
+        end
+        local a, b = Vector(0, 0, 0), Vector(100, 0, 0)
+        util.TraceLine({ start = a, endpos = b })
+        util.TraceLine({ start = a, endpos = b, mask = MASK_SHOT })
+        util.TraceHull({ start = a, endpos = b, mins = a, maxs = a, mask = MASK_SOLID })
+        util.TraceHull({ start = a, endpos = b, mins = a, maxs = a, mask = MASK_SHOT })
+        return asked
+        "#,
+    );
+    let (solid, shot, hitbox) = (0x200_400B, 0x4600_4003, 0x4000_0000);
+    assert_eq!(masks, [solid | hitbox, shot, solid, shot]);
+}

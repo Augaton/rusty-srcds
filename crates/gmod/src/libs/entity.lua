@@ -2613,6 +2613,8 @@ local function do_trace(t, hull)
 		ax, ay, az, bx, by, bz = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
 	end
 	local mask = t.mask or MASK_SOLID or 33570827 if mask > 2147483647 then mask = mask - 4294967296 end
+	-- A line stops at the hitboxes of a character whatever its mask, and a hull stops at its collision box.
+	if not hull then mask = bit.bor(mask, 1073741824) end
 	local flags = 0
 	if t.ignoreworld then flags = flags + 1 end
 	local cg = t.collisiongroup

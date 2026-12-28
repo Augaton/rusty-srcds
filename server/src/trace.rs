@@ -7,6 +7,10 @@ pub const CONTENTS_MONSTER: i32 = 0x2000000;
 pub const CONTENTS_DEBRIS: i32 = 0x4000000;
 pub const CONTENTS_MOVEABLE: i32 = 0x4000;
 pub const CONTENTS_HITBOX: i32 = 0x40000000;
+
+/// How far the hitboxes of a character can reach out of its collision box: an arm, a weapon, the head of a crouched
+/// player.
+const HITBOX_REACH: f32 = 48.0;
 pub const SURF_SKY: i32 = 0x4;
 pub const SURF_HITBOX: i32 = 0x8000;
 pub const FSOLID_NOT_SOLID: i32 = 0x4;
@@ -259,15 +263,12 @@ fn hitbox_studio(g: &Game, idx: usize) -> Option<(std::sync::Arc<mdl::studio::St
     Some((st, set))
 }
 
+/// A line against the hitboxes. A hull stops at the collision box instead.
 fn test_hitboxes(g: &Game, idx: usize, st: &mdl::studio::Studio, set: usize, q: &TraceQuery) -> Option<mdl::studio::StudioTrace> {
     let bones = g.setup_bones(idx)?;
-    let ext = [(q.maxs[0] - q.mins[0]) * 0.5, (q.maxs[1] - q.mins[1]) * 0.5, (q.maxs[2] - q.mins[2]) * 0.5];
-    let off = [(q.mins[0] + q.maxs[0]) * 0.5, (q.mins[1] + q.maxs[1]) * 0.5, (q.mins[2] + q.maxs[2]) * 0.5];
-    let start = [q.start[0] + off[0], q.start[1] + off[1], q.start[2] + off[2]];
     let delta = [q.end[0] - q.start[0], q.end[1] - q.start[1], q.end[2] - q.start[2]];
-    let is_ray = ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2] < 1e-6;
     let (origin, _) = g.anim_origin_angles(idx);
-    mdl::studio::trace_to_studio(st, set, &bones, start, delta, ext, is_ray, q.mask, origin, g.anim_model_scale(idx))
+    mdl::studio::trace_to_studio(st, set, &bones, q.start, delta, [0.0; 3], true, q.mask, origin, g.anim_model_scale(idx))
 }
 
 /// What traces have to look at, by entity number. It follows the entities that change instead of being built again.
@@ -871,7 +872,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             let hb_mode = npc && line && q.mask & CONTENTS_HITBOX != 0 && brush.is_none();
             let hit = if hb_mode {
                 let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
-                let pad = 48.0;
+                let pad = HITBOX_REACH;
                 let bmin = [a[0] + origin[0] - pad, a[1] + origin[1] - pad, a[2] + origin[2] - pad];
                 let bmax = [b[0] + origin[0] + pad, b[1] + origin[1] + pad, b[2] + origin[2] + pad];
                 if ray_box(q.start, q.end, bmin, bmax).is_none() {
@@ -997,8 +998,14 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     mins[k] += origin[k] - q.maxs[k];
                     maxs[k] += origin[k] - q.mins[k];
                 }
+                let hitboxes = (line && q.mask & CONTENTS_HITBOX != 0).then(|| hitbox_studio(g, idx)).flatten();
+                // The hitboxes of a player count outside of the collision box too. Those of a scripted entity do not.
+                if is_player && hitboxes.is_some() {
+                    mins = mins.map(|v| v - HITBOX_REACH);
+                    maxs = maxs.map(|v| v + HITBOX_REACH);
+                }
                 let broad = ray_box(q.start, q.end, mins, maxs);
-                match (q.mask & CONTENTS_HITBOX != 0).then(|| hitbox_studio(g, idx)).flatten() {
+                match hitboxes {
                     Some((st, set)) => {
                         if broad.is_none() {
                             continue;
@@ -1482,5 +1489,65 @@ mod tests {
             }
         }
         assert!(unknown_moves > 2 && found > 1000 && brushes > 1000, "{unknown_moves} rounds with unknown moves, {found} found, {brushes} brushes");
+    }
+
+    /// The rule of the stock server: a line looks at the hitboxes, a hull at the collision box.
+    #[test]
+    fn a_line_stops_at_the_hitboxes_and_a_hull_at_the_box() {
+        use mdl::studio::{Bone, Hdr, HdrSource, HitBox, HitboxSet, Studio};
+        struct NoFiles;
+        impl HdrSource for NoFiles {
+            fn hdr(&mut self, _: &str) -> Option<std::sync::Arc<Hdr>> {
+                None
+            }
+        }
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        for id in 0..=TABLE_MODELPRECACHE {
+            g.tables.create("", 16, None);
+            for model in ["", "a.mdl"] {
+                g.tables.tables[id].add(model, None, 0).unwrap();
+            }
+        }
+        // Crouched: the head is over the collision box, which is 36 high, and an arm is in front of it.
+        let hitbox = |group, bbmin, bbmax| HitBox { bone: 0, group, bbmin, bbmax, ..Default::default() };
+        let boxes = vec![hitbox(1, [-4.0, -4.0, 40.0], [4.0, 4.0, 52.0]), hitbox(2, [-6.0, -6.0, 10.0], [6.0, 6.0, 34.0]), hitbox(4, [20.0, -2.0, 20.0], [28.0, 2.0, 24.0])];
+        let bones = vec![Bone { parent: -1, contents: 1, ..Default::default() }];
+        let hdr = Hdr { bones, hitbox_sets: vec![HitboxSet { boxes, ..Default::default() }], ..Default::default() };
+        g.anim.by_mi.lock().insert(1, Some(std::sync::Arc::new(Studio::build(std::sync::Arc::new(hdr), &mut NoFiles))));
+        g.players[0] = Some(crate::game::PlayerSlot::new(Default::default()));
+        // A player, and a scripted entity as large, 500 units further.
+        for (idx, class, x) in [(1, "CGMOD_Player", 0.0), (100, "CPhysicsProp", 500.0)] {
+            let class = g.world.class_index(class).unwrap();
+            g.world.spawn_at(idx, class, None);
+            for (name, v) in [("m_vecOrigin", [x, 0.0, 0.0]), ("m_vecMins", [-16.0, -16.0, 0.0]), ("m_vecMaxs", [16.0, 16.0, 36.0])] {
+                g.world.set(idx, name, Value::Vector(v));
+            }
+            g.world.set(idx, "m_nModelIndex", Value::Int(1));
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+            let serial = g.world.ents[idx].as_ref().unwrap().serial;
+            let mut bone = mdl::math::IDENTITY;
+            bone[0][3] = x;
+            g.anim.bone_cache.lock().insert(idx, (g.anim_curtime(), serial, "a.mdl".into(), std::sync::Arc::new(vec![bone])));
+        }
+        g.world.set(1, "m_fFlags", Value::Int(2));
+        // From the side, at this distance from the middle and at this height: the entity hit and its hitgroup.
+        let shoot = |x: f32, z: f32, half: f32, mask: i32| {
+            let r = trace(&g, &TraceQuery { collision_group: 0, start: [x, -100.0, z], end: [x, 100.0, z], mins: [-half; 3], maxs: [half; 3], mask, filter: Vec::new(), ignore_world: true, world_only: false });
+            (r.entity, r.hitgroup)
+        };
+        const NOTHING: (i32, i32) = (-1, 0);
+        let (shot, solid) = (0x4600_4003, 0x200_400B);
+        for (at, x) in [(1, 0.0), (100, 500.0)] {
+            assert_eq!(shoot(x, 20.0, 0.0, shot), (at, 2), "the chest");
+            assert_eq!(shoot(x + 12.0, 20.0, 0.0, shot), NOTHING, "the empty corner of the box");
+            assert_eq!(shoot(x + 12.0, 20.0, 0.0, solid), (at, 0), "the box, when hitboxes are not asked for");
+            for mask in [shot, solid] {
+                assert_eq!(shoot(x + 12.0, 20.0, 2.0, mask), (at, 0), "a hull and the corner of the box");
+                assert_eq!(shoot(x, 46.0, 2.0, mask), NOTHING, "a hull over the box");
+            }
+        }
+        assert_eq!((shoot(0.0, 46.0, 0.0, shot), shoot(24.0, 22.0, 0.0, shot)), ((1, 1), (1, 4)), "the head and the arm of the player");
+        assert_eq!((shoot(500.0, 46.0, 0.0, shot), shoot(524.0, 22.0, 0.0, shot)), (NOTHING, NOTHING), "those of the entity");
     }
 }
