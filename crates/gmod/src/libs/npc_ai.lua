@@ -755,7 +755,10 @@ function AI.select_combine(st)
 		end
 		if (has(st, "COND_NO_PRIMARY_AMMO") or has(st, "COND_LOW_PRIMARY_AMMO")) and not has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_HIDE_AND_RELOAD" end
 		if has(st, "COND_LIGHT_DAMAGE") then
-			if not st.crouching and random(0, 100) < 50 and has(st, "COND_SEE_ENEMY") then st.crouching = true else return "SCHED_TAKE_COVER_FROM_ENEMY" end
+			-- Standing, it crouches or runs to cover. Crouching, it stays there.
+			if not st.crouching then
+				if random(0, 100) < 50 and has(st, "COND_SEE_ENEMY") then st.crouching = true else return "SCHED_TAKE_COVER_FROM_ENEMY" end
+			end
 		end
 		if I.disp(st, en) == D_FR then return AI.select_base(st) end
 		if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
@@ -783,6 +786,11 @@ function AI.select_combine(st)
 	return b
 end
 
+-- Has it a weapon that shoots? The teeth of a zombie and the flechettes of a hunter are not weapons.
+local function armed(e)
+	local st = NPCS[AIX(e)]
+	return st ~= nil and (IsValid(st.weapon) and has_gun(st) or bit.band(st.caps or 0, 8192) ~= 0) -- CAP_WEAPON_RANGE_ATTACK1
+end
 function AI.translate_combine(st, name)
 	if name == "SCHED_TAKE_COVER_FROM_ENEMY" then
 		if st.squad and has_gun(st) then
@@ -790,8 +798,14 @@ function AI.translate_combine(st, name)
 		end
 		return "SCHED_COMBINE_TAKE_COVER1"
 	elseif name == "SCHED_ESTABLISH_LINE_OF_FIRE" then
-		if IsValid(st.enemy) and has(st, "COND_SEE_ENEMY") and st.squad and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_COMBINE_PRESS_ATTACK" end
 		return "SCHED_COMBINE_ESTABLISH_LINE_OF_FIRE"
+	elseif name == "SCHED_COMBINE_ASSAULT" then
+		-- It only charges those that can shoot at it. From the others it moves to where its weapon reaches them.
+		if IsValid(st.enemy) and st.enemy:IsNPC() and not armed(st.enemy) or (st.hintgroup or "") ~= "" then return "SCHED_COMBINE_ESTABLISH_LINE_OF_FIRE" end
+	elseif name == "SCHED_COMBINE_TAKECOVER_FAILED" then
+		if has(st, "COND_CAN_RANGE_ATTACK1") and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return AI.translate_combine(st, "SCHED_RANGE_ATTACK1") end
+		return AI.translate_combine(st, "SCHED_FAIL")
+	elseif name == "SCHED_FAIL" then return IsValid(st.enemy) and "SCHED_COMBINE_COMBAT_FAIL" or name
 	elseif name == "SCHED_HIDE_AND_RELOAD" then return "SCHED_COMBINE_HIDE_AND_RELOAD"
 	elseif name == "SCHED_RANGE_ATTACK1" then
 		if has(st, "COND_NO_PRIMARY_AMMO") or has(st, "COND_LOW_PRIMARY_AMMO") then return "SCHED_HIDE_AND_RELOAD" end
@@ -800,7 +814,10 @@ function AI.translate_combine(st, name)
 	elseif name == "SCHED_VICTORY_DANCE" then return "SCHED_COMBINE_VICTORY_DANCE"
 	elseif name == "SCHED_IDLE_STAND" or name == "SCHED_ALERT_STAND" then
 		if st.npcstate == ST_ALERT then return "SCHED_COMBINE_PATROL" end
-	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_COMBINE_WAIT_IN_COVER"
+	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then
+		if not has(st, "COND_SEE_ENEMY") then return IsValid(st.enemy) and I.alive(st.enemy) and "SCHED_COMBINE_PATROL_ENEMY" or "SCHED_COMBINE_PATROL" end
+		if not st.crouching then st.crouching = true return "SCHED_COMBAT_FACE" end
+		return "SCHED_COMBINE_TAKE_COVER1"
 	end
 	return name
 end
@@ -900,8 +917,10 @@ function AI.move_shoot(st, now)
 	end
 	if not aim then st.aimmove = nil return end
 	if not st.aimmove then st.aimmove = true st.next_fire = max(st.next_fire or 0, now + 0.3) end
-	if not st.firing and C.COND_CAN_RANGE_ATTACK1 and not C.COND_NO_PRIMARY_AMMO and now >= (st.next_fire or 0) and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then
+	if not st.firing and C.COND_CAN_RANGE_ATTACK1 and not C.COND_NO_PRIMARY_AMMO and now >= (st.next_fire or 0) and now >= (st.next_run_rocket or 0) and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then
 		I.start_burst(st, st.enemy, now, true)
+		-- The rest of the launcher only counts between two rockets fired on the run.
+		if st.wdef.rocket then st.next_run_rocket = now + 4 end
 	end
 end
 
@@ -1018,9 +1037,12 @@ local function los_task(flank)
 		if d and (d >= maxd or d <= mind) then pos = nil end
 		if not pos then pos = AI.find_los_node(st, threat, eye, mind, maxd, 1.0, flank, flank and st.e:GetPos() or nil, tonumber(a) or 0) end
 		if not pos then return false end
-		return set_path(st, pos)
+		-- To the exact point: 48 units before it, the enemy may be too close or hidden.
+		st.exact = set_path(st, pos)
+		return st.exact
 	end
 end
+T.TASK_COMBINE_SET_STANDING = function(st, a) st.crouching = tonumber(a) ~= 1 return true end
 T.TASK_GET_PATH_TO_ENEMY_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_ENEMY_LKP_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS = los_task(nil)
@@ -1074,7 +1096,7 @@ T.TASK_STORE_BESTSOUND_IN_SAVEPOSITION = function() return true end
 T.TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION = function() return true end
 T.TASK_GET_PATH_TO_BESTSOUND = function() return false end
 T.TASK_GET_PATH_TO_BESTSCENT = function() return false end
-local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.run = run if st.def.norun then st.run = false end return true end end
+local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.crouching = false st.run = run if st.def.norun then st.run = false end return true end end
 T.TASK_RUN_PATH = run_task(true)
 T.TASK_WALK_PATH = run_task(false)
 T.TASK_RUN_PATH_FLEE = function(st) st.run = true st.flee = true return true end
@@ -1138,7 +1160,8 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	if now < (st.next_fire or 0) then st.ts = { until_t = st.next_fire, face_enemy = true } return nil end
 	I.start_burst(st, en, now)
 	st.face_target = true
-	st.ts = { burst = true, t0 = now }
+	-- A soldier stays in place for the time of its launcher (one shot per second), even once the rocket is gone.
+	st.ts = { burst = true, t0 = now, stay = st.wdef.rocket and st.class == "npc_combine_s" and now + 0.9 or now }
 	return nil
 end
 T.TASK_RANGE_ATTACK2 = function() return true end
@@ -1226,7 +1249,7 @@ function AI.run_task(st, name, a, now)
 	if ts.forever then return nil end
 	if ts.units then if st.e:GetPos():Distance(ts.from) >= ts.units or not st.moving then I.stop_move(st) return true end return nil end
 	if ts.within then if st.goal and st.goal:Distance(st.e:GetPos()) <= ts.within or not st.moving then return true end return nil end
-	if ts.burst then if not st.firing then return true end if now - ts.t0 > 5 then st.firing = false return true end return nil end
+	if ts.burst then if not st.firing then return now >= ts.stay or nil end if now - ts.t0 > 5 then st.firing = false return true end return nil end
 	if ts.melee then
 		local at = st.attack
 		if at and not at.didhit and now >= at.hit then at.didhit = true I.do_melee_hit(st, at) end
@@ -1318,9 +1341,7 @@ function AI.maintain(st, now)
 			else
 				r = true
 			end
-			if r == "switched" then r = nil else
-				if r == nil then r = AI.run_task(st, task.name, task.arg, now) end
-			end
+			if r == nil then r = AI.run_task(st, task.name, task.arg, now) end
 		else
 			r = AI.run_task(st, task.name, task.arg, now)
 		end
@@ -1328,7 +1349,7 @@ function AI.maintain(st, now)
 			AI.complete(st)
 		elseif r == false then
 			AI.fail(st, task.name)
-		else
+		elseif r ~= "switched" then -- a new schedule starts in the same think
 			break
 		end
 	end
@@ -1355,7 +1376,7 @@ BRAINS.sched = function(st, now)
 	AI.maintain(st, now)
 	if script then return end
 	AI.move_shoot(st, now)
-	if not st.moving and not st.attack and not st.firing and not (st.ts and (st.ts.anim or st.ts.reload)) then
+	if not st.moving and not st.attack and not st.firing and not (st.ts and (st.ts.anim or st.ts.reload or st.ts.burst)) then
 		play(st, (IsValid(st.enemy) or (st.alert_until and now < st.alert_until)) and "angry" or "idle")
 	end
 end

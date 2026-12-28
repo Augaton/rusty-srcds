@@ -548,6 +548,62 @@ fn a_wound_sets_the_damage_conditions() {
     }
 }
 
+/// A soldier only charges an enemy that can shoot. It keeps its distance from the others, and stays in place for the
+/// time of its launcher after a rocket.
+#[test]
+fn soldiers_keep_their_distance() {
+    let _alone = alone();
+    let e = env("npc_retreat", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("ZOMBIE", wrap.call::<mlua::Value>((5, 1, "npc_zombie")).unwrap()).unwrap();
+    g.set("CITIZEN", wrap.call::<mlua::Value>((6, 1, "npc_citizen")).unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        N.NPCS[ZOMBIE:EntIndex()] = { e = ZOMBIE, class = "npc_zombie", melee = {}, conds = {} }
+        N.NPCS[CITIZEN:EntIndex()] = { e = CITIZEN, class = "npc_citizen", weapon = CITIZEN, wdef = { t = "ar2" }, conds = {} }
+        function PICK(name, enemy, conds) return AI.translate_combine({ class = "npc_combine_s", enemy = enemy, conds = conds or {}, npcstate = 3 }, name) end
+        "#,
+    );
+    for (name, enemy, want) in [
+        ("SCHED_COMBINE_ASSAULT", "ZOMBIE", "SCHED_COMBINE_ESTABLISH_LINE_OF_FIRE"),
+        ("SCHED_COMBINE_ASSAULT", "CITIZEN", "SCHED_COMBINE_ASSAULT"),
+        ("SCHED_FAIL", "ZOMBIE", "SCHED_COMBINE_COMBAT_FAIL"),
+        ("SCHED_FAIL", "NULL", "SCHED_FAIL"),
+        ("SCHED_FAIL_ESTABLISH_LINE_OF_FIRE", "ZOMBIE", "SCHED_COMBINE_PATROL"),
+    ] {
+        let alive = "function N.alive() return false end ";
+        assert_eq!(e.run::<String>(&format!("{alive} return PICK('{name}', {enemy})")), want, "{name} against {enemy}");
+    }
+    // Without a place to shoot from, it crouches first, then takes cover.
+    assert_eq!(
+        e.run::<(String, String)>(
+            "local st = { class = 'npc_combine_s', enemy = ZOMBIE, conds = { COND_SEE_ENEMY = true }, npcstate = 3 }
+            return AI.translate_combine(st, 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE'), AI.translate_combine(st, 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE')"
+        ),
+        ("SCHED_COMBAT_FACE".into(), "SCHED_COMBINE_TAKE_COVER1".into())
+    );
+    // The rocket leaves at once. The shot of a soldier lasts 0.9 seconds, the one of a citizen ends with it.
+    e.run::<()>(
+        r#"
+        function N.face() end
+        function N.start_burst(st) st.firing = true end
+        function ZOMBIE:GetPos() return Vector(600, 0, 0) end
+        function SHOT(class, after)
+            local st = { class = class, enemy = ZOMBIE, weapon = CITIZEN, wdef = { t = "rpg", rocket = true }, def = {}, conds = {} }
+            AI.T.TASK_RANGE_ATTACK1(st, 0, 10)
+            st.firing = false
+            return AI.run_task(st, "TASK_RANGE_ATTACK1", 0, 10 + after) == true
+        end
+        "#,
+    );
+    assert_eq!(e.run::<(bool, bool, bool)>("return SHOT('npc_combine_s', 0.8), SHOT('npc_combine_s', 0.9), SHOT('npc_citizen', 0.1)"), (false, true, true));
+}
+
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
 #[test]
 fn fast_zombies_chase_below_their_shortest_leap() {
