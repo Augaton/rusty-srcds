@@ -89,13 +89,6 @@ fn flood_msg(kind: &str, i: usize) -> Msg {
         "unknown" => Msg::StringCmd("x".into()),
         k if k.starts_with("cmd=") => Msg::StringCmd(k[4..].into()),
         "kill" => Msg::StringCmd("kill".into()),
-        // An empty net message. The number of the network string follows the name: net9.
-        k if k.starts_with("net") => Msg::GModClientToServer(Bits::from_bytes(vec![0, k[3..].parse().unwrap_or(1), 0])),
-        "move" => Msg::Move { new_commands: 15, backup_commands: 7, data: Bits { data: vec![0; 64], bits: 512 } },
-        // Forged log lines and terminal escapes.
-        "inject" => Msg::StringCmd("say hi\nL 01/01/2026 - 00:00:00: forged line\u{1b}[31mred".into()),
-        // Well-formed messages of every type with hostile values.
-        "fuzz" => fuzz_msg(),
         // Net messages for every network string, with random contents.
         "nets" => {
             let mut b = vec![0u8];
@@ -103,6 +96,13 @@ fn flood_msg(kind: &str, i: usize) -> Msg {
             b.extend(fuzz_bytes(300));
             Msg::GModClientToServer(Bits::from_bytes(b))
         }
+        // An empty net message. The number of the network string follows the name: net9.
+        k if k.starts_with("net") => Msg::GModClientToServer(Bits::from_bytes(vec![0, k[3..].parse().unwrap_or(1), 0])),
+        "move" => Msg::Move { new_commands: 15, backup_commands: 7, data: Bits { data: vec![0; 64], bits: 512 } },
+        // Forged log lines and terminal escapes.
+        "inject" => Msg::StringCmd("say hi\nL 01/01/2026 - 00:00:00: forged line\u{1b}[31mred".into()),
+        // Well-formed messages of every type with hostile values.
+        "fuzz" => fuzz_msg(),
         // The commands of the file BOT_CMDS, one per line, with hostile arguments.
         "cmds" => {
             static L: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
