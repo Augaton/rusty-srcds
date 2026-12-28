@@ -609,7 +609,7 @@ fn soldiers_keep_their_distance() {
 }
 
 /// Beyond the range of its weapon, an NPC knows it, with one condition below 1024 units and another above. The spawn flag
-/// SF_NPC_LONG_RANGE takes the limit away, but not from the weapon of another NPC.
+/// SF_NPC_LONG_RANGE takes the limit away, that of the police sets it to 3500, but not for the weapon of another NPC.
 #[test]
 fn weapons_have_a_maximum_range() {
     let _alone = alone();
@@ -635,9 +635,9 @@ fn weapons_have_a_maximum_range() {
         function GUN:RemoveEffects() end
         function GUN:Clip1() return 6 end
         SHOTGUN = { t = "shotgun", range = 500 }
-        function CONDS(dist, long)
+        function CONDS(dist, maxrange)
             local en = body(dist)
-            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, long = long, prof_forced = true }
+            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, maxrange = maxrange, prof_forced = true }
             E.npc_hold(st, GUN, SHOTGUN)
             AI.gather(st, 0)
             for _, c in ipairs({ "CAN_RANGE_ATTACK1", "TOO_FAR_TO_ATTACK", "ENEMY_TOO_FAR" }) do if st.conds["COND_" .. c] then return c end end
@@ -649,8 +649,16 @@ fn weapons_have_a_maximum_range() {
         end
         "#,
     );
-    for (dist, long, want) in [(400, "nil", "CAN_RANGE_ATTACK1"), (600, "nil", "TOO_FAR_TO_ATTACK"), (1100, "nil", "ENEMY_TOO_FAR"), (5000, "true", "CAN_RANGE_ATTACK1"), (600, "nil", "TOO_FAR_TO_ATTACK")] {
-        assert_eq!(e.run::<String>(&format!("return CONDS({dist}, {long})")), want, "{dist} units, long range: {long}");
+    for (dist, maxrange, want) in [
+        (400, "nil", "CAN_RANGE_ATTACK1"),
+        (600, "nil", "TOO_FAR_TO_ATTACK"),
+        (1100, "nil", "ENEMY_TOO_FAR"),
+        (5000, "1e9", "CAN_RANGE_ATTACK1"),
+        (3400, "3500", "CAN_RANGE_ATTACK1"),
+        (3600, "3500", "ENEMY_TOO_FAR"),
+        (600, "nil", "TOO_FAR_TO_ATTACK"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return CONDS({dist}, {maxrange})")), want, "{dist} units, range of the flag: {maxrange}");
     }
     // A citizen that finds no way there shoots from where it is, sometimes.
     assert_eq!(e.run::<String>("return FAIL('SCHED_MOVE_TO_WEAPON_RANGE', { COND_SEE_ENEMY = true })"), "SCHED_RANGE_ATTACK1 SCHED_STANDOFF");

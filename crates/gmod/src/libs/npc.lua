@@ -2198,7 +2198,7 @@ function E.npc_weps_sent(st)
 	st.weps_sent = #l
 end
 function E.npc_gun(st, wd)
-	if st.long then wd = setmetatable({ range = 1e9 }, { __index = wd }) end
+	if st.maxrange then wd = setmetatable({ range = st.maxrange }, { __index = wd }) end
 	st.wdef, st.wtype, st.melee = wd, wd.t, wd.melee or st.def.melee
 	-- The model of a soldier has no animation for a rocket launcher: it carries one like an AR2.
 	if wd.rocket and st.class == "npc_combine_s" then st.wtype = "ar2" end
@@ -2524,7 +2524,9 @@ local function npc_init(e, class, def)
 	local sf = tonumber(kvget(kv, "spawnflags") or "") or e:GetSpawnFlags()
 	if sf ~= 0 then E.setint(i, "prop:m_spawnflags", sf) end
 	-- SF_NPC_LONG_RANGE: it sees further, and its weapons have no maximum range.
-	if bit.band(sf, 256) ~= 0 then st.long, st.lookdist = true, max(st.lookdist, 6000) end
+	if bit.band(sf, 256) ~= 0 then st.maxrange, st.lookdist = 1e9, max(st.lookdist, 6000) end
+	-- SF_METROPOLICE_MID_RANGE_ATTACK, which wins over the other one.
+	if class == "npc_metropolice" and bit.band(sf, 33554432) ~= 0 then st.maxrange, st.lookdist = 3500, 3500 end
 	if class == "npc_breen" and bit.band(sf, 131072) ~= 0 then st.cls = 9 end
 	if class == "npc_ichthyosaur" then st.cls = 4 end
 	if def.idlestart then st.npcstate = 1 end

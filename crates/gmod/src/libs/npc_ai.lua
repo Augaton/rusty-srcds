@@ -1035,7 +1035,7 @@ local function los_task(flank)
 		local threat = enemy_lkp(st)
 		local eye = threat + (st.enemy:EyePos() - st.enemy:GetPos())
 		-- It looks for a place within 1024 units of the enemy, even with a weapon that reaches further.
-		local maxd = min((st.wdef and st.wdef.range) or 2000, st.long and 1e9 or 1024)
+		local maxd = min((st.wdef and st.wdef.range) or 2000, st.maxrange or 1024)
 		local mind = (st.wdef and st.wdef.minrange) or 0
 		local pos = AI.find_lateral_los(st, eye)
 		-- Seeing the enemy from there is not enough, the weapon has to reach it.
