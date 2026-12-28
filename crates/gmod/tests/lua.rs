@@ -265,10 +265,11 @@ fn a_silent_host_does_not_block_the_others() {
     let _alone = alone();
     let e = env("http", cvar::Registry::new());
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let answers = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // Another address rather than "localhost": Windows tries that name on IPv6 first, and takes 2 s to give up.
+    let answers = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
     let globals = e.rt.lua.globals();
     globals.set("SILENT", format!("http://127.0.0.1:{}/", silent.local_addr().unwrap().port())).unwrap();
-    globals.set("ANSWERS", format!("http://localhost:{}/", answers.local_addr().unwrap().port())).unwrap();
+    globals.set("ANSWERS", format!("http://127.0.0.2:{}/", answers.local_addr().unwrap().port())).unwrap();
     std::thread::spawn(move || {
         for s in answers.incoming() {
             let mut s = s.unwrap();
