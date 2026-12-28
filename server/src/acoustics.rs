@@ -286,6 +286,7 @@ impl Server {
         if !on {
             if self.ac.enabled {
                 self.ac.enabled = false;
+                *crate::napi_host::VOICE_LEVELS.lock() = None;
                 let pairs: Vec<((usize, usize), u8)> = self.ac.sent.drain().filter(|(_, v)| *v != 0).collect();
                 self.ac.indoor.clear();
                 let mut per: HashMap<usize, Vec<(usize, u8)>> = HashMap::new();
