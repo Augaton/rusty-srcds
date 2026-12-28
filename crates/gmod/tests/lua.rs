@@ -360,8 +360,8 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
     e.run::<()>(
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
-        local function body(x)
-            return { GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
+        local function body(x, z)
+            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
         end
         function N.alive() return true end
         function N.disp() return D_HT end
@@ -380,8 +380,25 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
             local C = AI.gather(st, 100.2)
             return flying, C.COND_CAN_RANGE_ATTACK1 == true, st.next_fire - 100, st.need_reload == true or C.COND_NO_PRIMARY_AMMO == true or C.COND_LOW_PRIMARY_AMMO == true
         end
+        function REACH(x, z)
+            local foe = body(x, z)
+            local C = AI.gather({ e = body(0), class = "npc_citizen", enemy = foe, mem = { [foe] = { last = 100 } }, def = {}, wdef = N.NW.weapon_rpg }, 100)
+            return C.COND_TOO_CLOSE_TO_ATTACK == true, C.COND_CAN_RANGE_ATTACK1 == true
+        end
+        function CLOSE(class)
+            local foe = body(300)
+            local st = { e = body(0), class = class, enemy = foe, prev_enemy = foe, npcstate = 3, mem = { [foe] = { last = 100, first = 0 } }, memory = {}, def = {}, wdef = N.NW.weapon_rpg }
+            AI.gather(st, 100)
+            return AI.CLASS[class].select(st)
+        end
         "#,
     );
+    // The distance on the ground and the height of the enemy, and whether it is too close.
+    for (x, z, close) in [(476, 0, true), (484, 0, false), (300, 500, true), (500, 300, false)] {
+        assert_eq!(e.run::<(bool, bool)>(&format!("return REACH({x}, {z})")), (close, !close), "an enemy at {x} units, {z} higher");
+    }
+    assert_eq!(e.run::<String>("return CLOSE('npc_metropolice')"), "SCHED_BACK_AWAY_FROM_ENEMY");
+    assert_eq!(e.run::<String>("return CLOSE('npc_combine_s')"), "SCHED_COMBINE_ASSAULT");
     let (flying, after, rest, reload): (bool, bool, f64, bool) = e.run("return FIRE('npc_combine_s')");
     assert_eq!((flying, after, rest, reload), (false, true, 0.0, false), "a soldier waits for the end of its rocket only");
     let (_, after, rest, reload): (bool, bool, f64, bool) = e.run("return FIRE('npc_metropolice')");

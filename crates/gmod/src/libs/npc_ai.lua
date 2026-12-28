@@ -566,8 +566,10 @@ function AI.gather(st, now)
 		if seen then
 			if has_gun(st) then
 				local wd = st.wdef
-				if dist < (wd.minrange or 0) then C.COND_TOO_CLOSE_TO_ATTACK = true
-				elseif dist > (wd.range or 1024) then C.COND_TOO_FAR_TO_ATTACK = true
+				-- A rocket launcher measures on the ground: `to` has no height.
+				local away = wd.rocket and to:Length() or dist
+				if away < (wd.minrange or 0) then C.COND_TOO_CLOSE_TO_ATTACK = true
+				elseif away > (wd.range or 1024) then C.COND_TOO_FAR_TO_ATTACK = true
 				elseif dot < 0.5 then C.COND_NOT_FACING_ATTACK = true
 				elseif st.class ~= "npc_combine_s" or not IsValid(st.missile) then -- a soldier cannot fire while its last rocket flies
 					if AI.test_shoot(st, pos, I.target_pos(en)) then C.COND_CAN_RANGE_ATTACK1 = true C.COND_WEAPON_HAS_LOS = true else C.COND_WEAPON_SIGHT_OCCLUDED = true end
@@ -796,7 +798,8 @@ end
 AI.CLASS = {}
 for c in pairs(COMPANION) do AI.CLASS[c] = { select = AI.select_companion } end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
-AI.CLASS.npc_metropolice = { select = AI.select_combine, translate = AI.translate_combine }
+-- With a rocket launcher the police keeps its distance, as other NPCs do; it does not charge like a soldier.
+AI.CLASS.npc_metropolice = { select = function(st) return (st.wdef and st.wdef.rocket and AI.select_base or AI.select_combine)(st) end, translate = AI.translate_combine }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_zombie } end
 for _, c in ipairs({ "npc_antlion", "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
