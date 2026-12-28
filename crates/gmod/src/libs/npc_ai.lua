@@ -860,7 +860,10 @@ end
 local function set_path(st, pos, target)
 	if not pos then return false end
 	st.run = false
-	local ok = I.move_to(st, pos, false, st.tol or ((st.maxs.x - st.mins.x) * 2), target)
+	local gap = (st.maxs.x - st.mins.x) * 2
+	-- A wide NPC with a short reach has to come closer than that to hit.
+	if st.melee and target and target == st.enemy then gap = min(gap, 0.8 * ((st.melee.range or 50) + (st.radius or 16) + 16)) end
+	local ok = I.move_to(st, pos, false, st.tol or gap, target)
 	if not ok and IsValid(st.enemy) and target == st.enemy then st.enemy_unreachable_t = CurTime() end
 	return ok
 end
@@ -928,6 +931,9 @@ local function los_task(flank)
 		local maxd = (st.wdef and st.wdef.range) or 1024
 		local mind = (st.wdef and st.wdef.minrange) or 0
 		local pos = AI.find_lateral_los(st, eye)
+		-- Seeing the enemy from there is not enough, the weapon has to reach it.
+		local d = pos and pos:Distance(eye)
+		if d and (d >= maxd or d <= mind) then pos = nil end
 		if not pos then pos = AI.find_los_node(st, threat, eye, mind, maxd, 1.0, flank, flank and st.e:GetPos() or nil, tonumber(a) or 0) end
 		if not pos then return false end
 		return set_path(st, pos)

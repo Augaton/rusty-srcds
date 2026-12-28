@@ -295,6 +295,35 @@ fn heavy_units_resist_like_stock() {
     assert_eq!(taken("npc_turret_ceiling", "active", "DMG_BULLET", 10), 10.0);
 }
 
+/// An NPC that sees its enemy from too far goes where its weapon reaches it, and a wide one comes close enough to strike.
+#[test]
+fn npcs_come_within_range() {
+    let _alone = alone();
+    let e = env("npc_range", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
+        local function body(x)
+            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end }
+        end
+        local here = body(0)
+        function AI.find_lateral_los() return here:GetPos() end
+        function AI.find_los_node() return Vector(500, 0, 0) end
+        function N.move_to(st, pos, run, gap) GOAL, GAP = pos, gap return true end
+        function SHOOTER(dist) AI.T.TASK_GET_PATH_TO_ENEMY_LOS({ e = here, enemy = body(dist), mem = {}, wdef = { range = 1000 }, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72) }) return GOAL.x end
+        function STRIKER(half, range) AI.T.TASK_GET_PATH_TO_ENEMY({ e = here, enemy = body(900), mem = {}, melee = { range = range }, radius = half, mins = Vector(-half, -half, 0), maxs = Vector(half, half, 72) }) return GAP end
+        "#,
+    );
+    assert_eq!(e.run::<f64>("return SHOOTER(900)"), 0.0, "in range, it shoots from where it is");
+    assert_eq!(e.run::<f64>("return SHOOTER(1700)"), 500.0, "out of range, it moves");
+    assert_eq!(e.run::<f64>("return STRIKER(13, 50)"), 52.0, "a human keeps the usual distance");
+    assert!(e.run::<bool>("return STRIKER(40, 40) < 40 + 40 + 16"), "a wide one comes within reach");
+}
+
 /// A host that accepts connections and never answers holds back its own requests only.
 #[test]
 fn a_silent_host_does_not_block_the_others() {
