@@ -530,12 +530,19 @@ function EntityMeta:GetBoneMatrix(b)
 	local i = pidx(self)
 	b = floor(tonumber(b) or -1)
 	if not i or b < 0 then return nil end
-	local x, y, z = E.get(i, "bone:pos:" .. b)
-	if not x then return nil end
-	local ap, ay, ar = E.get(i, "bone:ang:" .. b)
+	local cb, o = E.c_bonexform, E.cfbuf
+	local pos, ang
+	if cb then
+		if cb(i, b, o) == 0 then return nil end
+		pos, ang = Vector(o[0], o[1], o[2]), Angle(o[3], o[4], o[5])
+	else
+		local x, y, z = E.get(i, "bone:pos:" .. b)
+		if not x then return nil end
+		pos, ang = Vector(x, y, z), Angle(E.get(i, "bone:ang:" .. b))
+	end
 	local m = Matrix()
-	m:SetTranslation(Vector(x, y, z))
-	m:SetAngles(Angle(ap, ay, ar))
+	m:SetTranslation(pos)
+	m:SetAngles(ang)
 	return m
 end
 function EntityMeta:SetupBones() end

@@ -572,7 +572,7 @@ end)
 
 ### Base de PNJ
 
-`lemni_npc` est une base pour les PNJ de vos addons, à la place de VJ Base ou de `base_ai`. L'addon décrit le PNJ et le serveur fait le reste, avec le code des PNJ de Half-Life 2 : il voit, se déplace, attaque et joue les animations. Le code Lua de l'addon ne tourne que sur des événements, donc le PNJ coûte beaucoup moins cher : 120 créatures qui se battent prennent 14 % d'un cœur, et 47 % avec VJ Base sur le même serveur ([mesure](../benchmark/linux.md#npc-base-134)).
+`lemni_npc` est une base pour les PNJ de vos addons, à la place de VJ Base ou de `base_ai`. L'addon décrit le PNJ et le serveur fait le reste, avec le code des PNJ de Half-Life 2 : il voit, se déplace, attaque et joue les animations. Le code Lua de l'addon ne tourne que sur des événements, donc le PNJ coûte beaucoup moins cher : 120 créatures qui se battent prennent 9 % d'un cœur, et 32 % avec VJ Base sur le même serveur ([mesure](../benchmark/linux.md#npc-base-134)).
 
 ```lua
 -- lua/entities/npc_my_zombie.lua

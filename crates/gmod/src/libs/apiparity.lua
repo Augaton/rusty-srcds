@@ -445,11 +445,14 @@ do
 	for _, k in ipairs({ "SetIdealYawAndUpdate", "StartEngineTask" }) do npc(k, { { 2, "n" }, { 3, "n?" } }) end
 	for _, k in ipairs({ "ClearEnemyMemory", "DropWeapon", "GetEnemyFirstTimeSeen", "GetEnemyLastKnownPos", "GetEnemyLastSeenPos", "GetEnemyLastTimeSeen", "GetLastTimeTookDamageFromEnemy", "GetTimeEnemyLastReacquired", "HasEnemyEluded", "HasEnemyMemory", "MarkEnemyAsEluded", "SetEnemy" }) do npc(k, { { 2, "E?" } }) end
 	for _, k in ipairs({ "AddRelationship", "ConditionID", "GetWeapon", "Give", "SetExpression", "TaskFail" }) do npc(k, { { 2, "s" } }) end
-	for _, k in ipairs({ "Disposition", "IsUnforgettable", "IsUnreachable", "SetTarget", "SetUnforgettable", "TargetOrder" }) do npc(k, { { 2, "E" } }) end
+	for _, k in ipairs({ "Disposition", "ForgetUnreachable", "IsUnforgettable", "IsUnreachable", "SetTarget", "SetUnforgettable", "TargetOrder" }) do npc(k, { { 2, "E" } }) end
 	for _, k in ipairs({ "GetBestSoundHint", "GetMinMoveStopDist", "UpdateYaw" }) do npc(k, { { 2, "n?" } }) end
 	for _, k in ipairs({ "MoveOrder", "SetArrivalDirection", "SetLastPosition", "SetMoveVelocity", "SetViewOffset" }) do npc(k, { { 2, "V" } }) end
 	for _, k in ipairs({ "AddEntityRelationship", "IgnoreEnemyUntil" }) do npc(k, { { 3, "n" }, { 2, "E" } }) end
 	npc("AutoMovement", { { 2, "n" }, { 3, "E?" } })
+	npc("SetGoalTolerance", { { 2, "n" } })
+	wrapl(FindMetaTable("Entity"), "SelectWeightedSequenceFromModifiers", isEnt, "Entity", { { 2, "n" }, { 3, "t" } })
+	npc("CanBuildRoute", { { 2, "V" }, { 3, "V?" }, { 4, "n?" }, { 5, "E?" } })
 	npc("BecomeRagdoll", { { 2, "D" } })
 	npc("MoveClimbExec", { { 6, "n" } })
 	npc("SetForceCrouch", { { 2, "b" } })

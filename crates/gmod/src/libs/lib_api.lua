@@ -450,13 +450,12 @@ function ents.FindAlongRay(s, e, mins, maxs)
 	local d = e - s
 	mins = mins or V(0, 0, 0)
 	maxs = maxs or V(0, 0, 0)
-	for _, ent in ipairs(ents.GetAll()) do
-		if ent:EntIndex() > 0 then
-			local mn, mx = ent:WorldSpaceAABB()
-			mn = mn + mins
-			mx = mx + maxs
-			if util.IntersectRayWithOBB(s, d, V(0, 0, 0), A(0, 0, 0), mn, mx) then out[#out + 1] = ent end
-		end
+	local min, max = math.min, math.max
+	-- The native search keeps what is near the ray, the exact test is only done on that.
+	local near = ents.FindInBox(V(min(s.x, e.x) + mins.x, min(s.y, e.y) + mins.y, min(s.z, e.z) + mins.z), V(max(s.x, e.x) + maxs.x, max(s.y, e.y) + maxs.y, max(s.z, e.z) + maxs.z))
+	for i = 1, #near do
+		local mn, mx = near[i]:WorldSpaceAABB()
+		if util.IntersectRayWithOBB(s, d, V(0, 0, 0), A(0, 0, 0), mn - maxs, mx - mins) then out[#out + 1] = near[i] end
 	end
 	return out
 end

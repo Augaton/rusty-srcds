@@ -100,8 +100,8 @@ if __lemni_cfunc and E.ffifn then
 		local rtype = type
 		if tb and fb and fstr and sp then
 			local RAWTEX = ""
-			local function rawfill(...)
-				local a, b, c, d, e2, f, g, h, i2, j2, k, l, m, n, o, q, fl = raw_tn(...)
+			local function rawrun(mask, list, flags)
+				local a, b, c, d, e2, f, g, h, i2, j2, k, l, m, n, o, q, fl = raw_tn(tb[0], tb[1], tb[2], tb[3], tb[4], tb[5], tb[6], tb[7], tb[8], tb[9], tb[10], tb[11], mask, list, flags)
 				tb[16], tb[17], tb[18], tb[19], tb[20], tb[21], tb[22], tb[23] = a, b, c, d, e2, f, g, h
 				tb[24], tb[25], tb[26], tb[27], tb[28], tb[29], tb[30], tb[31], tb[32] = i2, j2, k, -1, m, n, o, q, fl
 				RAWTEX = l
@@ -119,7 +119,8 @@ if __lemni_cfunc and E.ffifn then
 				end
 				return tex
 			end
-			E.trace_fill = function(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags)
+			-- Traces what tb[0] to tb[11] hold: the start, the end, and the two corners of the hull.
+			local function run(mask, list, flags)
 				local nf = 0
 				local lt = rtype(list)
 				if lt == "number" then
@@ -129,19 +130,19 @@ if __lemni_cfunc and E.ffifn then
 					if cnt <= 4 then
 						if cnt >= 1 then
 							local v = list[1]
-							if rtype(v) ~= "number" then return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
+							if rtype(v) ~= "number" then return rawrun(mask, list, flags) end
 							if v >= 0 then fb[nf] = v nf = nf + 1 end
 							if cnt >= 2 then
 								v = list[2]
-								if rtype(v) ~= "number" then return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
+								if rtype(v) ~= "number" then return rawrun(mask, list, flags) end
 								if v >= 0 then fb[nf] = v nf = nf + 1 end
 								if cnt >= 3 then
 									v = list[3]
-									if rtype(v) ~= "number" then return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
+									if rtype(v) ~= "number" then return rawrun(mask, list, flags) end
 									if v >= 0 then fb[nf] = v nf = nf + 1 end
 									if cnt >= 4 then
 										v = list[4]
-										if rtype(v) ~= "number" then return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
+										if rtype(v) ~= "number" then return rawrun(mask, list, flags) end
 										if v >= 0 then fb[nf] = v nf = nf + 1 end
 									end
 								end
@@ -150,18 +151,22 @@ if __lemni_cfunc and E.ffifn then
 					else
 						for k = 1, cnt do
 							local v = list[k]
-							if rtype(v) ~= "number" then return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
+							if rtype(v) ~= "number" then return rawrun(mask, list, flags) end
 							if v >= 0 then fb[nf] = v nf = nf + 1 end
 							if nf >= 4096 then break end
 						end
 					end
 				elseif list ~= nil then
-					return rawfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags)
+					return rawrun(mask, list, flags)
 				end
-				tb[0], tb[1], tb[2], tb[3], tb[4], tb[5] = sx, sy, sz, ex, ey, ez
-				tb[6], tb[7], tb[8], tb[9], tb[10], tb[11] = ax, ay, az, bx, by, bz
 				ctr(tb, fb, nf, mask, flags or 0)
 				return tb[16], tb[23]
+			end
+			E.trace_run = run
+			E.trace_fill = function(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags)
+				tb[0], tb[1], tb[2], tb[3], tb[4], tb[5] = sx, sy, sz, ex, ey, ez
+				tb[6], tb[7], tb[8], tb[9], tb[10], tb[11] = ax, ay, az, bx, by, bz
+				return run(mask, list, flags)
 			end
 			local tfill, ttex = E.trace_fill, E.trace_tex
 			E.trace_n = function(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags)
@@ -531,6 +536,7 @@ function EntityMeta:Health()
 	end
 	return num(self, "health")
 end
+function EntityMeta:GetLifeState() return num(self, "prop:m_lifeState") end
 function EntityMeta:SetHealth(h)
 	local i = IDX[self]
 	if not i or i < 0 then return end
@@ -2424,6 +2430,20 @@ end
 function EntityMeta:SelectWeightedSequence(act)
 	return E.select_weighted_sequence(self, act)
 end
+-- Among the sequences of the activity, one of those that have the most of these modifiers. The weights do not count.
+function EntityMeta:SelectWeightedSequenceFromModifiers(act, mods)
+	local m, an = emdl(self), act_name(act)
+	local best, top = {}, -1
+	for _, idx in ipairs(m and an and m.seqbyact[an] or {}) do
+		local n = 0
+		for _, have in ipairs(m.sequences[idx + 1].modifiers or {}) do
+			for _, want in ipairs(mods) do if string.lower(tostring(want)) == string.lower(have) then n = n + 1 break end end
+		end
+		if n > top then best, top = {}, n end
+		if n == top then best[#best + 1] = idx end
+	end
+	return best[math.random(1, math.max(#best, 1))] or -1
+end
 function EntityMeta:SelectWeightedSequenceSeeded(act, seed)
 	return E.select_weighted_sequence(self, act, tonumber(seed) or 0)
 end
@@ -2611,20 +2631,79 @@ end
 E.SLOWT = {}
 E.slow_fill = function(...)
 	local r = { E.trace_n(...) }
+	for k = 1, 6 do E.SLOWT[k - 1] = (select(k, ...)) end
 	for k = 1, 17 do E.SLOWT[15 + k] = r[k] end
 	E.SLOWTEX = r[12]
 	return r[1], r[8]
 end
+E.slow_run = function(mask, list, flags)
+	local T = E.SLOWT
+	return E.slow_fill(T[0], T[1], T[2], T[3], T[4], T[5], T[6], T[7], T[8], T[9], T[10], T[11], mask, list, flags)
+end
 E.slow_tex = function() return E.SLOWTEX end
-local function do_trace(t, hull)
+-- The table of a trace, from the buffer T that E.trace_fill or E.slow_fill has filled.
+-- Every test comes first and the numbers after them, in a function of its own: the JIT compiler carries each value alive at a
+-- branch over to the code of the other side, parameters included, and gives that side up when they are too many.
+function E.trace_result(out, frac, ent, T, ttex)
+	local bits, sflags = T[24], T[26]
+	local ss, inside, hbt = bit.band(bits, 1) ~= 0, bit.band(bits, 2) ~= 0, bit.band(bits, 4) ~= 0
+	local sky, nodraw = bit.band(sflags, 4) ~= 0, bit.band(sflags, 128) ~= 0
+	local hit = ss or frac < 1
+	local onworld, onent = ent == 0, ent > 0
+	local entv = onworld and game.GetWorld() or onent and wrap(ent) or NULL
+	local tex = ttex()
+	if tex == "" then tex = "**empty**" end
+	local sx, sy, sz = T[0], T[1], T[2]
+	local dx, dy, dz = T[3] - sx, T[4] - sy, T[5] - sz
+	local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+	local still = len == 0
+	if still then len = 1 end
+	if out == nil then
+		out = { Fraction = 0, HitPos = false, HitNormal = false, StartPos = false, Normal = false, Hit = false, StartSolid = false, AllSolid = false, FractionLeftSolid = 0, Contents = 0, Entity = false, HitWorld = false, HitNonWorld = false, HitSky = false, HitNoDraw = false, HitTexture = false, HitGroup = 0, HitBox = 0, PhysicsBone = 0, SurfaceProps = 0, SurfaceFlags = 0, DispFlags = 0, MatType = 0 }
+	end
+	if hbt then __lemni_hbtested[out] = true end
+	out.Hit = hit
+	out.StartSolid = ss
+	out.AllSolid = inside
+	out.Entity = entv
+	out.HitWorld = onworld
+	out.HitNonWorld = onent
+	out.HitSky = sky
+	out.HitNoDraw = nodraw
+	out.HitTexture = tex
+	out.MatType = hit and T[30] or nil
+	out.HitNormal = (still and not ss) and Vector(0, 0, -1) or Vector(T[20], T[21], T[22])
+	out.Fraction = frac
+	out.HitPos = Vector(T[17], T[18], T[19])
+	out.StartPos = Vector(sx, sy, sz)
+	out.Normal = Vector(dx / len, dy / len, dz / len)
+	out.FractionLeftSolid = T[32] or 0
+	out.Contents = T[25]
+	out.HitGroup = T[28]
+	local pbhb = T[31]
+	local hb = pbhb % 65536
+	out.HitBox = hb
+	out.PhysicsBone = (pbhb - hb) / 65536
+	out.SurfaceProps = T[29]
+	out.SurfaceFlags = sflags
+	out.DispFlags = 0
+	return out
+end
+
+-- The start, the end and the hull of a trace, into its buffer.
+function E.trace_ends(T, t, hull)
 	local s = t.start or vector_origin
 	local e = t.endpos or s
-	local sx, sy, sz, ex, ey, ez = s.x, s.y, s.z, e.x, e.y, e.z
-	local ax, ay, az, bx, by, bz = 0, 0, 0, 0, 0, 0
+	T[0], T[1], T[2], T[3], T[4], T[5] = s.x, s.y, s.z, e.x, e.y, e.z
 	if hull then
 		local mn, mx = t.mins or vector_origin, t.maxs or vector_origin
-		ax, ay, az, bx, by, bz = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
+		T[6], T[7], T[8], T[9], T[10], T[11] = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
+	else
+		T[6], T[7], T[8], T[9], T[10], T[11] = 0, 0, 0, 0, 0, 0
 	end
+end
+
+local function do_trace(t, hull)
 	local mask = t.mask or MASK_SOLID or 33570827 if mask > 2147483647 then mask = mask - 4294967296 end
 	-- A line stops at the hitboxes of a character whatever its mask, and a hull stops at its collision box.
 	if not hull then mask = bit.bor(mask, 1073741824) end
@@ -2634,9 +2713,9 @@ local function do_trace(t, hull)
 	if type(cg) == "number" and cg > 0 and cg < 256 then flags = flags + math.floor(cg) * 256 end
 	local filt = t.filter
 	local fn = type(filt) == "function" and filt or nil
+	local whitelist = t.whitelist and not fn
 	local list
 	local fi = filt ~= nil and not fn and IDX[filt]
-	local whitelist = t.whitelist and not fn
 	local allow
 	if whitelist then
 		list = {}
@@ -2650,66 +2729,30 @@ local function do_trace(t, hull)
 		list = {}
 		if not fn then filter_list(filt, list) end
 	end
-	local tfill, T, ttex = E.trace_fill, E.TRB, E.trace_tex
-	if not tfill or not T then tfill, T, ttex = E.slow_fill, E.SLOWT, E.slow_tex end
-	local frac, ent
-	local called = false
-	for _ = 1, 32 do
-		frac, ent = tfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags)
-		if ent > 0 and (fn or whitelist) then
-			local ee = wrap(ent)
+	local run, T, ttex = E.trace_run, E.TRB, E.trace_tex
+	if not run or not T then run, T, ttex = E.slow_run, E.SLOWT, E.slow_tex end
+	E.trace_ends(T, t, hull)
+	local frac, ent = run(mask, list, flags)
+	if fn or whitelist then
+		local called = fn ~= nil and ent > 0
+		for _ = 1, 32 do
+			if ent <= 0 then break end
 			local keep
-			if fn then keep = fn(ee) ~= false called = true else keep = allow[ent] == true end
-			if keep == false or keep == nil then
-				if type(list) == "number" then list = { list } end
-				list[#list + 1] = ent
-			else
-				break
-			end
-		else
-			break
+			if fn then keep = fn(wrap(ent)) else keep = allow[ent] end
+			if fn and keep == nil then keep = true end
+			if keep then break end
+			if type(list) == "number" then list = { list } end
+			list[#list + 1] = ent
+			E.trace_ends(T, t, hull)
+			frac, ent = run(mask, list, flags)
+		end
+		-- The filter may have traced as well, over the same buffer.
+		if called then
+			E.trace_ends(T, t, hull)
+			frac, ent = run(mask, list, flags)
 		end
 	end
-	if called then frac, ent = tfill(sx, sy, sz, ex, ey, ez, ax, ay, az, bx, by, bz, mask, list, flags) end
-	local dx, dy, dz = ex - sx, ey - sy, ez - sz
-	local len = math.sqrt(dx * dx + dy * dy + dz * dz)
-	local bits = T[24]
-	local ss = bit.band(bits, 1) ~= 0
-	local hit = frac < 1 or ss
-	local entv = ent >= 0 and (ent == 0 and game.GetWorld() or wrap(ent)) or NULL
-	local out = t.output
-	if out == nil then
-		out = { Fraction = 0, HitPos = false, HitNormal = false, StartPos = false, Normal = false, Hit = false, StartSolid = false, AllSolid = false, FractionLeftSolid = 0, Contents = 0, Entity = false, HitWorld = false, HitNonWorld = false, HitSky = false, HitNoDraw = false, HitTexture = false, HitGroup = 0, HitBox = 0, PhysicsBone = 0, SurfaceProps = 0, SurfaceFlags = 0, DispFlags = 0, MatType = 0 }
-	end
-	out.Fraction = frac
-	out.HitPos = Vector(T[17], T[18], T[19])
-	out.HitNormal = (len == 0 and not ss) and Vector(0, 0, -1) or Vector(T[20], T[21], T[22])
-	out.StartPos = Vector(sx, sy, sz)
-	out.Normal = len > 0 and Vector(dx / len, dy / len, dz / len) or Vector(0, 0, 0)
-	out.Hit = hit
-	out.StartSolid = ss
-	out.AllSolid = bit.band(bits, 2) ~= 0
-	out.FractionLeftSolid = T[32] or 0
-	out.Contents = T[25]
-	out.Entity = entv
-	out.HitWorld = ent == 0
-	out.HitNonWorld = ent > 0
-	local sflags = T[26]
-	out.HitSky = bit.band(sflags, 4) ~= 0
-	out.HitNoDraw = bit.band(sflags, 128) ~= 0
-	local tex = ttex()
-	out.HitTexture = tex ~= "" and tex or "**empty**"
-	out.HitGroup = T[28]
-	local pbhb = T[31]
-	local hb = pbhb % 65536
-	out.HitBox = hb
-	if bit.band(bits, 4) ~= 0 then __lemni_hbtested[out] = true end
-	out.PhysicsBone = (pbhb - hb) / 65536
-	out.SurfaceProps = T[29]
-	out.SurfaceFlags = sflags
-	out.DispFlags = 0
-	out.MatType = hit and T[30] or nil
-	return out
+	return E.trace_result(t.output, frac, ent, T, ttex)
 end
 
 __lemni_hbtested = setmetatable({}, { __mode = "k" })
@@ -3373,13 +3416,13 @@ function EntityMeta:TakePhysicsDamage(d)
 	ph:ApplyForceOffset(f, d:GetDamagePosition())
 end
 -- What a bullet, a blow or an explosion does to the entity that its trace hit. The hooks come in the order of the
--- stock server, also for a damage of 0, and only those of players can stop the damage.
-E.trace_attack = function(ent, dmg, dir, tr)
+-- stock server, also for a damage of 0, and only those of players can stop the damage: then it returns false.
+E.trace_hooks = function(ent, dmg, dir, tr)
 	local group = tr.HitGroup or 0
 	if ent:IsPlayer() then
-		if __lemni_prun("PlayerTraceAttack", ent, dmg, dir, tr) == true then return end
+		if __lemni_prun("PlayerTraceAttack", ent, dmg, dir, tr) == true then return false end
 		if ent.SetLastHitGroup then ent:SetLastHitGroup(group) end
-		if __lemni_prun("ScalePlayerDamage", ent, group, dmg) == true then return end
+		if __lemni_prun("ScalePlayerDamage", ent, group, dmg) == true then return false end
 	elseif ent:IsNPC() then
 		if not E.npc_traced(ent, dmg, group) then return end
 		E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
@@ -3388,7 +3431,10 @@ E.trace_attack = function(ent, dmg, dir, tr)
 		call_ent(ent, "OnTraceAttack", dmg, dir, tr)
 	end
 	dmg:SetMaxDamage(math.max(dmg:GetDamage(), 0))
-	ent:TakeDamageInfo(dmg)
+	return true
+end
+E.trace_attack = function(ent, dmg, dir, tr)
+	if E.trace_hooks(ent, dmg, dir, tr) then ent:TakeDamageInfo(dmg) end
 end
 function EntityMeta:DispatchTraceAttack(d, tr, dir)
 	if IsValid(self) and d and tr then E.trace_attack(self, copy_dmg(d), dir or tr.Normal, tr) end
@@ -3589,6 +3635,8 @@ fire_bullets_body = function(self, bullet, suppress)
 	-- The type is the one of the ammo. A damage that the script chose adds DMG_ALWAYSGIB or DMG_NEVERGIB.
 	local dmgtype = bit.bor(game.GetAmmoDamageType(ammoid), gib)
 	local push = math.max(force, 0) * game.GetAmmoForce(ammoid) * GetConVarNumber("phys_pushscale")
+	-- As on stock (AddMultiDamage), the pellets of a shot that hit the same entity one after the other do one damage, their sum.
+	local hurt, sum
 	for shot = 1, n do
 		local d = spread_dir(dir, bullet.Spread, self, shot)
 		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
@@ -3608,11 +3656,21 @@ fire_bullets_body = function(self, bullet, suppress)
 			if not ok then ErrorNoHalt(tostring(r) .. "\n") else cbres = r end
 		end
 		local ent = tr.Entity
-		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) then
-			E.trace_attack(ent, dmg, tr.Normal, tr)
+		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) and E.trace_hooks(ent, dmg, tr.Normal, tr) then
+			if ent == hurt then
+				sum:AddDamage(dmg:GetDamage())
+				sum:SetMaxDamage(math.max(sum:GetMaxDamage(), dmg:GetDamage()))
+				sum:SetDamageType(bit.bor(sum:GetDamageType(), dmg:GetDamageType()))
+				sum:SetDamageForce(sum:GetDamageForce() + dmg:GetDamageForce())
+				sum:SetDamagePosition(dmg:GetDamagePosition())
+			else
+				if IsValid(hurt) then hurt:TakeDamageInfo(sum) end
+				hurt, sum = ent, dmg
+			end
 		end
 		__lemni_prun("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, Inflictor = bullet.Inflictor or NULL, TracerName = bullet.TracerName })
 	end
+	if IsValid(hurt) then hurt:TakeDamageInfo(sum) end
 end
 
 util = util or {}
@@ -4215,9 +4273,12 @@ function util.Decal(name, start, finish, filter)
 		local fi = filter ~= nil and IDX[filter]
 		if fi and fi >= 0 then list = fi else list = filter_list(filter, {}) end
 		local sx, sy, sz = start.x, start.y, start.z
-		local frac, px, py, pz, _, _, _, ent, bits, _, sflags = E.trace_n(sx, sy, sz, finish.x, finish.y, finish.z, 0, 0, 0, 0, 0, 0, MASK_SOLID_BRUSHONLY or 16395, list, 0)
-		if not (frac < 1 or bit.band(bits, 1) ~= 0) or bit.band(sflags, 4) ~= 0 then return end
+		local fill, T = E.trace_fill, E.TRB
+		if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+		local frac, ent = fill(sx, sy, sz, finish.x, finish.y, finish.z, 0, 0, 0, 0, 0, 0, MASK_SOLID_BRUSHONLY or 16395, list, 0)
+		if not (frac < 1 or bit.band(T[24], 1) ~= 0) or bit.band(T[26], 4) ~= 0 then return end
 		local nm = type(name) == "string" and name or tostring(name or "")
+		local px, py, pz = T[17], T[18], T[19]
 		local cd = E.c_decal
 		if cd then cd(nm, #nm, px, py, pz, sx, sy, sz, ent > 0 and ent or 0) else E.decal({ name = nm, origin = { px, py, pz }, start = { sx, sy, sz }, entity = ent > 0 and ent or 0 }) end
 		return
@@ -4535,6 +4596,8 @@ function EntityMeta:PhysicsInitConvex(pts) base_convex(self, pts) return physini
 local base_mconvex = EntityMeta.PhysicsInitMultiConvex
 function EntityMeta:PhysicsInitMultiConvex(l) base_mconvex(self, l) return physinit(self, "physinit_box") end
 function EntityMeta:PhysicsInitShadow()
+	-- With a bounding box, the shadow is a box of that size, and the entity keeps its solid type and its movement (CBaseEntity::VPhysicsInitShadow).
+	if self:GetSolid() == 2 then return physinit(self, "physinit_shadow") end
 	base_init(self, SOLID_VPHYSICS or 6)
 	return physinit(self, "physinit_mshadow")
 end

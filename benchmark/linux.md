@@ -78,37 +78,45 @@ A regular server gives 15.2 ms.
 | 3000 frozen props, one player | 228 to 230 MB | 255 to 257 MB | 200 to 203 MB | 201 MB |
 | Idle with one bot | 189 to 191 MB | 211 MB | 163 to 168 MB | 164 MB |
 
-## NPCs that fight, 1.3.3
+## NPCs that fight, 1.3.4
 
-Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. Two camps fight in front of 8 players, and nobody dies. Each server had 2 threads (1 core), both ran at the same time on different cores. One run of 10 seconds each. Stock 32-bit was not measured.
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. Two camps fight in front of 8 players, and nobody dies. Each server had 2 threads (1 core), both on the same computer. Each number is the middle one of three runs of 10 seconds. Other programs ran on that computer, so differences of a few percent mean nothing. Stock 32-bit was not measured.
 
-- **VJ Base** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=131759821)) and **DrGBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=1560118657)) are the versions of December 2026 from their GitHub repositories. Their AI is written in Lua, and runs for each NPC.
-- VJ humans carry weapons and look for cover, VJ creatures only bite. DrGBase uses NextBots, with its own zombies, antlions and headcrabs.
+- **VJ Base** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=131759821)), **ZBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3146473253)) and **DrGBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=1560118657)) are the versions of December 2026 from their GitHub repositories.
+- VJ Base and ZBase humans carry weapons and look for cover, creatures only bite. The AI of VJ Base is written in Lua. ZBase adds Lua code to the NPCs of the engine. DrGBase uses NextBots, with its own zombies, antlions and headcrabs.
 
 | | Stock 64-bit CPU | Rusty CPU | Stock 64-bit, 99% of ticks under | Rusty, 99% of ticks under | Stock 64-bit, longest tick | Rusty, longest tick |
 |---|---:|---:|---:|---:|---:|---:|
-| 40 HL2 soldiers and citizens | 44% | 20% | 15.2 ms | 16.3 ms | 16 ms | 25 ms |
-| 120 HL2 soldiers and citizens | 118% | 36% | 25.1 ms | 15.7 ms | 27 ms | 27 ms |
-| 40 VJ Base humans | 70% | 16% | 22.4 ms | 16.2 ms | 26 ms | 55 ms |
-| 120 VJ Base humans | 107% | 28% | 61.8 ms | 15.7 ms | 70 ms | 46 ms |
-| 40 VJ Base creatures | 36% | 20% | 15.2 ms | 16.3 ms | 17 ms | 22 ms |
-| 120 VJ Base creatures | 93% | 66% | 28.9 ms | 20.0 ms | 35 ms | 31 ms |
-| 40 DrGBase NextBots | 33% | 22% | 33.8 ms | 35.4 ms | 55 ms | 146 ms |
-| 120 DrGBase NextBots | 80% | 54% | 151.8 ms | 120.7 ms | 210 ms | 146 ms |
+| 40 HL2 soldiers and citizens | 53% | 18% | 15.2 ms | 15.9 ms | 17 ms | 22 ms |
+| 120 HL2 soldiers and citizens | 116% | 35% | 24.4 ms | 15.5 ms | 26 ms | 21 ms |
+| 40 VJ Base humans | 71% | 33% | 23.5 ms | 16.6 ms | 26 ms | 23 ms |
+| 120 VJ Base humans | 106% | 71% | 66.3 ms | 18.2 ms | 74 ms | 20 ms |
+| 40 VJ Base creatures | 39% | 19% | 15.3 ms | 16.1 ms | 17 ms | 18 ms |
+| 120 VJ Base creatures | 98% | 39% | 31.4 ms | 15.7 ms | 37 ms | 17 ms |
+| 40 ZBase humans | 69% | 25% | 19.3 ms | 20.5 ms | 26 ms | 22 ms |
+| 120 ZBase humans | 107% | 52% | 62.6 ms | 20.4 ms | 78 ms | 38 ms |
+| 40 ZBase creatures | 37% | 15% | 16.5 ms | 17.9 ms | 19 ms | 19 ms |
+| 120 ZBase creatures | 95% | 23% | 18.7 ms | 16.9 ms | 21 ms | 18 ms |
+| 40 DrGBase NextBots | 34% | 21% | 35.2 ms | 16.1 ms | 43 ms | 17 ms |
+| 120 DrGBase NextBots | 89% | 46% | 152.9 ms | 15.6 ms | 220 ms | 18 ms |
 
-DrGBase updates the AI of all its NextBots in the same tick, once per second, on both servers: these are the long ticks. On Rusty the first two or three are the longest, about 130, 65 and 45 ms with 40 NextBots, because the Lua code is not compiled yet. With 120 of them neither server keeps a regular pace.
+The two servers do not do exactly the same work. With 40 and 120 NPCs, the HL2 soldiers and citizens fired 5% and 12% fewer shots on Rusty, the VJ Base humans 13% and 26% fewer, and the ZBase humans 9% more and 15% fewer. The ZBase creatures struck a third less often, and the DrGBase NextBots about 15% less. The VJ Base creatures struck about as often as on stock.
+
+DrGBase updates the AI of all its NextBots in the same tick, once per second, on the stock server: these are its long ticks. Rusty spreads this work over the second.
+
+**Correction.** This section gave 16% and 28% for the VJ Base humans on Rusty 1.3.3. These numbers were wrong: on that version they stood still instead of fighting, so they cost almost nothing. Version 1.3.4 makes them fight.
 
 ## NPC base, 1.3.4
 
-Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../README.md#npc-base) and on `npc_vj_creature_base`. Two camps fight, nobody dies, and no player is connected, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../README.md#npc-base) and on `npc_vj_creature_base`. Nobody dies. The 8 players are bots made with `player.CreateNextBot`, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
 
 | | VJ Base CPU | `lemni_npc` CPU | VJ Base, blows | `lemni_npc`, blows |
 |---|---:|---:|---:|---:|
-| 1 creature | 5% | 5% | 6 | 12 |
-| 40 creatures | 21% | 8% | 57 | 213 |
-| 120 creatures | 47% | 14% | 171 | 636 |
+| 1 creature | 4% | 3% | 6 | 6 |
+| 40 creatures | 14% | 6% | 99 | 200 |
+| 120 creatures | 32% | 9% | 183 | 643 |
 
-The creatures of `lemni_npc` struck almost four times as often, so they do more work in this test, not less. The line with 1 creature was measured once.
+The work is not the same: the VJ Base creatures only strike the players, on the stock server too, while those of `lemni_npc` also fight each other. So the cheaper base is the one that strikes more often.
 
 ## Lua timings
 
@@ -305,6 +313,7 @@ Other checks on 1.3.3:
 - The process ended by a signal (6, 4, 7, 8, 11) or by a module that calls `exit`: it came back by itself each time. A server that had run for more than 30 seconds was without a tick for 2.0 seconds.
 - 25 starts with damaged files (`sv.db`, `lemni.ini`, `server.cfg`, map, navigation mesh, addons, models, binary module) or without disk space, file descriptors or memory: the server started and ran each time.
 - Four hostile players at once, 4 to 8 seconds for each kind of message (random messages, net messages, real console commands of the server, file requests, names, chat, voice): 67 ticks per second each time, no packet lost, longest tick 47 ms.
+- **Correction.** The net messages of that test were all empty, because of a mistake in the test client. Done again on 1.3.4 with random contents: 4 hostile players sent 2.6 million net messages in 40 seconds, under 400 names, to the 27 receivers of the sandbox gamemode, VJ Base, ZBase and DrGBase. The server kept 66 to 67 ticks per second, with a longest tick of 48 ms, and did not crash.
 - 24 clients that stop reading while they join, during a script that sends 1.3 MB per second to everybody: 67 ticks per second, longest tick 124 ms. The memory went up to 657 MB, the clients were dropped, and it came back to 176 MB.
 - 1.6 million calls to 2097 native Lua functions with absurd arguments: no crash and no freeze.
 

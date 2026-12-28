@@ -572,7 +572,7 @@ end)
 
 ### NPC base
 
-`lemni_npc` is a base for the NPCs of your addons, in place of VJ Base or `base_ai`. The addon describes the NPC and the server does the rest, with the code of the Half-Life 2 NPCs: it sees, moves, attacks and plays the animations. The Lua code of the addon only runs on events, so the NPC costs much less: 120 creatures that fight take 14% of a CPU core, and 47% with VJ Base on the same server ([measurement](benchmark/linux.md#npc-base-134)).
+`lemni_npc` is a base for the NPCs of your addons, in place of VJ Base or `base_ai`. The addon describes the NPC and the server does the rest, with the code of the Half-Life 2 NPCs: it sees, moves, attacks and plays the animations. The Lua code of the addon only runs on events, so the NPC costs much less: 120 creatures that fight take 9% of a CPU core, and 32% with VJ Base on the same server ([measurement](benchmark/linux.md#npc-base-134)).
 
 ```lua
 -- lua/entities/npc_my_zombie.lua

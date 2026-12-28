@@ -2489,7 +2489,7 @@ impl PhysWorld {
         let now = self.sim_time;
         let min_speed = self.min_event_speed;
         let max_events = self.max_events;
-        let Self { world, extra, pairs, contacts, bodies: states, .. } = self;
+        let Self { world, extra, pairs, contacts, bodies: states, players, .. } = self;
         let PhysicsWorld { islands, bodies, colliders, narrow_phase, .. } = world;
         let pre = |hh: RigidBodyHandle, body: &RigidBody| -> (Vector, Vector) {
             match extra.get(hidx(hh)) {
@@ -2530,6 +2530,10 @@ impl PhysWorld {
                     let other = if h1 == h { h2 } else { h1 };
                     let Some(ob) = bodies.get(other) else { continue };
                     if ob.is_dynamic() && !ob.is_sleeping() && BodyId(other).to_bits() < hb {
+                        continue;
+                    }
+                    // Two shadows, such as a player and an NPC, do not report their contact (CCollisionEvent::PostCollision).
+                    if ob.is_kinematic() && players.contains_key(&h) {
                         continue;
                     }
                     if *speed_bound.get_or_insert_with(|| bound(h, b)) + bound(other, ob) < min_speed {

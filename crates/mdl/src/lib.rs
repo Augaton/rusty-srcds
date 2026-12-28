@@ -23,6 +23,7 @@ pub struct Sequence {
     pub exit_node: i32,
     pub node_flags: i32,
     pub keyvalues: String,
+    pub activity_modifiers: Vec<String>,
     pub group_size: [i32; 2],
     pub param_index: [i32; 2],
     pub param_start: [f32; 2],
@@ -316,6 +317,12 @@ pub fn parse(data: &[u8]) -> Option<Model> {
             if let Some(b) = data.get(s + kvi as usize..s + kvi as usize + kvs as usize) {
                 seq.keyvalues = String::from_utf8_lossy(b).trim_end_matches('\0').to_string();
             }
+        }
+        let modifiers = s as i64 + r.i32(s + 184).unwrap_or(0) as i64;
+        for k in 0..count(r.i32(s + 188).unwrap_or(0), 64) {
+            let at = modifiers as usize + k * 4;
+            let Some(name_rel) = r.i32(at) else { break };
+            seq.activity_modifiers.push(r.rel_str(at, name_rel));
         }
         let numevents = count(r.i32(s + 24).unwrap_or(0), 256);
         let eventindex = r.i32(s + 28).unwrap_or(0) as i64;

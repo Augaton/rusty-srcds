@@ -44,6 +44,10 @@ pub struct PoseFile {
     pub ani_loader: crate::studio::AniSrc,
     pub ani_blocks: Vec<std::sync::OnceLock<Option<Box<[u8]>>>>,
     pub bone_map: Vec<i32>,
+    /// The other way round: for each bone of the model, the first bone of the file that stands for it.
+    file_bone: Vec<Option<usize>>,
+    /// For each sequence of the file, its number in the model.
+    model_seq: Vec<Option<usize>>,
     pub bones: Vec<BoneDefault>,
     pub pose_map: Vec<i32>,
 }
@@ -55,6 +59,7 @@ pub struct PoseModel {
     pub bone_names: Vec<String>,
     pub pose_params: Vec<PoseParamDef>,
     pub hitboxes: Vec<RawHitbox>,
+    autoplay: Vec<usize>,
 }
 
 fn cstr(d: &[u8], o: usize) -> String {
@@ -186,6 +191,7 @@ impl PoseModel {
         for d in order {
             let fb = bone_names(&d);
             let bone_map: Vec<i32> = fb.iter().map(|n| names.iter().position(|m| m.eq_ignore_ascii_case(n)).map(|x| x as i32).unwrap_or(-1)).collect();
+            let file_bone = (0..bones.len()).map(|b| bone_map.iter().position(|&x| x == b as i32)).collect();
             let fp = pose_defs(&d);
             let mut pose_map = Vec::with_capacity(fp.len());
             for p in fp {
@@ -217,9 +223,18 @@ impl PoseModel {
                 }
             }
             let fbones = bone_defaults(&d);
-            files.push(PoseFile { data: d, ani, ani_loader: crate::studio::AniSrc(loader), ani_blocks, bone_map, bones: fbones, pose_map });
+            files.push(PoseFile { data: d, ani, ani_loader: crate::studio::AniSrc(loader), ani_blocks, bone_map, file_bone, model_seq: Vec::new(), bones: fbones, pose_map });
         }
-        Some(PoseModel { files, seqs, bones, bone_names: names, pose_params, hitboxes: hb })
+        for (k, &(fi, si)) in seqs.iter().enumerate() {
+            let of = &mut files[fi].model_seq;
+            if of.len() <= si {
+                of.resize(si + 1, None);
+            }
+            of[si] = Some(k);
+        }
+        let mut model = PoseModel { files, seqs, bones, bone_names: names, pose_params, hitboxes: hb, autoplay: Vec::new() };
+        model.autoplay = (0..model.seqs.len()).filter(|&s| model.seq_flags(s) & STUDIO_AUTOPLAY != 0).collect();
+        Some(model)
     }
 
     pub fn default_pose(&self) -> Vec<Bone> {
@@ -412,8 +427,7 @@ impl PoseModel {
                 if wl == 0 {
                     return 1.0;
                 }
-                let fbone = f.bone_map.iter().position(|&x| x == mb as i32);
-                match fbone {
+                match f.file_bone.get(mb).copied().flatten() {
                     Some(b) if b < fb_count => r.f32((s as i64 + wl as i64) as usize + b * 4).unwrap_or(1.0),
                     _ => 0.0,
                 }
@@ -505,7 +519,7 @@ impl PoseModel {
             if (flags & STUDIO_AL_POST != 0) != post || flags & STUDIO_AL_LOCAL != 0 || lseq < 0 {
                 continue;
             }
-            let Some(target) = self.seqs.iter().position(|&(fi, si)| std::ptr::eq(&self.files[fi], f) && si == lseq as usize) else { continue };
+            let Some(target) = f.model_seq.get(lseq as usize).copied().flatten() else { continue };
             let index = if flags & STUDIO_AL_POSE != 0 {
                 let mi = f.pose_map.get(ipose.max(0) as usize).copied().unwrap_or(-1);
                 match self.pose_params.get(mi.max(0) as usize) {
@@ -580,8 +594,8 @@ impl PoseModel {
         for l in ordered {
             self.accumulate(&mut pose, l.0 as usize, l.1, l.2, poses, 0, left);
         }
-        for s in 0..self.seqs.len() {
-            if s as i32 != seq && self.seq_flags(s) & STUDIO_AUTOPLAY != 0 {
+        for &s in &self.autoplay {
+            if s as i32 != seq {
                 self.accumulate(&mut pose, s, 0.0, 1.0, poses, 0, left);
             }
         }

@@ -26,6 +26,9 @@ fn seq_table(lua: &Lua, s: &mdl::Sequence) -> mlua::Result<Table> {
     if !s.keyvalues.is_empty() {
         st.set("keyvalues", s.keyvalues.as_str())?;
     }
+    if !s.activity_modifiers.is_empty() {
+        st.set("modifiers", lua.create_sequence_from(s.activity_modifiers.iter().map(String::as_str))?)?;
+    }
     st.set("animflags", s.anim_flags)?;
     st.set("anims", lua.create_sequence_from(s.anims.iter().copied())?)?;
     let mv = lua.create_table_with_capacity(s.movements.len(), 0)?;
@@ -409,10 +412,10 @@ fn hash_sequence(s: &mdl::Sequence, h: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     let mdl::Sequence {
         label, activity_name, activity_weight, flags, duration, fps, frames, activity, bbmin, bbmax, num_blends, anim_flags, anims,
-        movements, ground_speed, movement, fade_in, fade_out, events, entry_node, exit_node, node_flags, keyvalues, group_size,
+        movements, ground_speed, movement, fade_in, fade_out, events, entry_node, exit_node, node_flags, keyvalues, activity_modifiers, group_size,
         param_index, param_start, param_end,
     } = s;
-    (label, activity_name, keyvalues, anims).hash(h);
+    (label, activity_name, keyvalues, activity_modifiers, anims).hash(h);
     (activity_weight, flags, frames, activity, num_blends, anim_flags, entry_node, exit_node, node_flags, group_size, param_index).hash(h);
     for v in [duration, fps, ground_speed, fade_in, fade_out].into_iter().chain(bbmin).chain(bbmax).chain(movement).chain(param_start).chain(param_end) {
         v.to_bits().hash(h);

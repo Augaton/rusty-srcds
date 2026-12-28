@@ -33,11 +33,8 @@ local function cvnum(name, def)
 end
 local function skill(name, def) local cv = GetConVar and GetConVar(name) if not cv then return def end return cv:GetFloat() end
 
-local function normyaw(a)
-	a = a % 360
-	if a > 180 then a = a - 360 end
-	return a
-end
+-- Into ]-180, 180], without a branch: half of the angles would take each side, and the compiler makes a trace for both.
+local function normyaw(a) return a + 360 * floor((180 - a) / 360) end
 local function yawto(a, b) return deg(atan2(b.y - a.y, b.x - a.x)) end
 local function dist2d(a, b) local dx, dy = a.x - b.x, a.y - b.y return sqrt(dx * dx + dy * dy) end
 local function fwd_of(yaw) local r = rad(yaw) return V(cos(r), sin(r), 0) end
@@ -85,10 +82,10 @@ local BASEACT = {
 	zap = { "ACT_RANGE_ATTACK1" }, flee = { "ACT_RUN_PROTECTED", "ACT_RUN_PANICKED", "ACT_RUN", "ACT_WALK" },
 }
 local WACT = {
-	pistol = { idle = { "ACT_IDLE_PISTOL" }, angry = { "ACT_IDLE_ANGRY_PISTOL", "ACT_RANGE_ATTACK_PISTOL" }, walk = { "ACT_WALK_PISTOL" }, run = { "ACT_RUN_PISTOL" }, attack = { "ACT_RANGE_ATTACK_PISTOL" }, reload = { "ACT_RELOAD_PISTOL" } },
-	smg = { idle = { "ACT_IDLE_SMG1", "ACT_IDLE_SMG1_RELAXED" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
-	ar2 = { idle = { "ACT_IDLE_AR2", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_AR2", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_AR2", "ACT_WALK_RIFLE" }, run = { "ACT_RUN_AR2", "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_AR2", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_AR2", "ACT_RELOAD_SMG1" } },
-	shotgun = { idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SHOTGUN", "ACT_IDLE_SHOTGUN_AGITATED", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SHOTGUN", "ACT_RELOAD_SMG1" } },
+	pistol = { walk_aim = { "ACT_WALK_AIM_PISTOL" }, run_aim = { "ACT_RUN_AIM_PISTOL" }, idle = { "ACT_IDLE_PISTOL" }, angry = { "ACT_IDLE_ANGRY_PISTOL", "ACT_RANGE_ATTACK_PISTOL" }, walk = { "ACT_WALK_PISTOL" }, run = { "ACT_RUN_PISTOL" }, attack = { "ACT_RANGE_ATTACK_PISTOL" }, reload = { "ACT_RELOAD_PISTOL" } },
+	smg = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1", "ACT_IDLE_SMG1_RELAXED" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
+	ar2 = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_AR2", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_AR2", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_AR2", "ACT_WALK_RIFLE" }, run = { "ACT_RUN_AR2", "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_AR2", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_AR2", "ACT_RELOAD_SMG1" } },
+	shotgun = { walk_aim = { "ACT_WALK_AIM_SHOTGUN", "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_SHOTGUN", "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SHOTGUN", "ACT_IDLE_SHOTGUN_AGITATED", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SHOTGUN", "ACT_RELOAD_SMG1" } },
 	rpg = { idle = { "ACT_IDLE_RPG" }, angry = { "ACT_IDLE_ANGRY_RPG" }, walk = { "ACT_WALK_RPG" }, run = { "ACT_RUN_RPG" }, attack = { "ACT_RANGE_ATTACK_RPG" } },
 	melee = { angry = { "ACT_IDLE_ANGRY_MELEE" }, melee = { "ACT_MELEE_ATTACK_SWING", "ACT_MELEE_ATTACK1" } },
 }
@@ -394,8 +391,7 @@ local function posecalc(p, v)
 	end
 	local span = posef32(e - s)
 	local n = 0
-	if span ~= 0 then n = posef32(posef32(v - s) / span) end
-	if n < 0 then n = 0 elseif n > 1 then n = 1 end
+	if span ~= 0 then n = max(min(posef32(posef32(v - s) / span), 1), 0) end
 	return n, posef32(posef32(n * span) + s)
 end
 E.posecalc = posecalc
@@ -417,18 +413,46 @@ local function set_pose(st, name, val)
 	end
 end
 
+-- Like E.trace_result in entity.lua.
+function E.hull_result(frac, ent, T)
+	local bits = T[24]
+	local ss, inside = bit.band(bits, 1) ~= 0, bit.band(bits, 2) ~= 0
+	local on = ent > 0 and wrap(ent) or ent == 0 and game.GetWorld() or NULL
+	return { StartSolid = ss, AllSolid = inside, Entity = on, Fraction = frac, HitPos = V(T[17], T[18], T[19]), HitNormal = V(T[20], T[21], T[22]) }
+end
+
+-- The traces of the NPCs themselves: util.TraceLine and util.TraceHull fill a table of 23 fields, of which these need few.
 local function trace_hull(st, a, b, mn, mx)
-	return util.TraceHull({ start = a, endpos = b, mins = mn or st.mins, maxs = mx or st.maxs, filter = st.e, mask = MASK_NPCSOLID })
+	local run, T = E.trace_run, E.TRB
+	if not run or not T then run, T = E.slow_run, E.SLOWT end
+	T[0], T[1], T[2], T[3], T[4], T[5] = a.x, a.y, a.z, b.x, b.y, b.z
+	mn, mx = mn or st.mins or vector_origin, mx or st.maxs or vector_origin
+	T[6], T[7], T[8], T[9], T[10], T[11] = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
+	local frac, ent = run(MASK_NPCSOLID, st.idx, 0)
+	return E.hull_result(frac, ent, T)
+end
+E.LINE_FILTER = { 0, 0 }
+-- Whether nothing stops this line, the NPC and the entity of index `other` aside.
+function E.npc_line(st, a, b, mask, other)
+	local fill, T = E.trace_fill, E.TRB
+	if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+	local f = E.LINE_FILTER
+	f[1], f[2] = st.idx, other or -1
+	return fill(a.x, a.y, a.z, b.x, b.y, b.z, 0, 0, 0, 0, 0, 0, mask, f, 0) >= 1 and bit.band(T[24], 1) == 0
 end
 
 local function set_pos(st, p)
 	E.setvec(st.idx, "origin", p.x, p.y, p.z)
 end
 
+-- Vectors put in this table are pointers for the JIT compiler. Those that only live in variables are three numbers each, which
+-- it carries over at every branch (see E.trace_result): the walk of an NPC has more of them than there are registers.
+E.HELD = {}
 local function step_move(st, pos, dir, dist)
 	local sh = st.step or 18
 	local up = V(0, 0, sh)
 	local start = pos + up
+	E.HELD[5] = start
 	local tr = trace_hull(st, start, start + dir * dist)
 	if tr.StartSolid then
 		start = pos + V(0, 0, 1)
@@ -521,7 +545,19 @@ local function disp(st, c)
 		if type(d) == "number" then return d, 0 end
 	end
 	if st.hostile and c:IsPlayer() then return D_HT, 0 end
-	return default_disp(st.cls, class_of(c), st.class, cls), 0
+	return E.class_disp(st, class_of(c), cls), 0
+end
+-- default_disp only depends on the two classes and the two class names, so its results are kept.
+E.DISPS = {}
+function E.class_disp(st, them, theircls)
+	local mine = E.DISPS[st.class or ""]
+	if not mine then mine = {} E.DISPS[st.class or ""] = mine end
+	local by = mine[theircls]
+	if not by then by = {} mine[theircls] = by end
+	local k = st.cls * 256 + them
+	local d = by[k]
+	if d == nil then d = default_disp(st.cls, them, st.class, theircls) by[k] = d end
+	return d
 end
 
 local function emit(st, snd, lvl, ch)
@@ -552,31 +588,38 @@ local function target_pos(c)
 	return center_of(c)
 end
 local function visible_from(st, eye, c)
-	local tp = c:IsPlayer() and c:EyePos() or center_of(c)
-	local tr = util.TraceLine({ start = eye, endpos = tp, filter = { st.e, c }, mask = MASK_BLOCKLOS })
-	if not tr.Hit then return true end
-	tp = target_pos(c)
-	tr = util.TraceLine({ start = eye, endpos = tp, filter = { st.e, c }, mask = MASK_BLOCKLOS })
-	return not tr.Hit
+	local ply = c:IsPlayer()
+	if E.npc_line(st, eye, ply and c:EyePos() or center_of(c), MASK_BLOCKLOS, IDX[c]) then return true end
+	return ply and E.npc_line(st, eye, target_pos(c), MASK_BLOCKLOS, IDX[c])
 end
 
-local CANDS, CANDS_T = {}, -1
+-- What an NPC can see, with the position, class and class name of each: read once per tick for all the NPCs.
+local CANDS, CANDS_T = { n = 0, x = {}, y = {}, z = {}, cls = {}, name = {}, idx = {} }, -1
+function E.cand_add(c)
+	local C = CANDS
+	local n, p = C.n + 1, c:GetPos()
+	C.n, C[n], C.idx[n] = n, c, IDX[c]
+	C.x[n], C.y[n], C.z[n] = p.x, p.y, p.z
+	C.cls[n], C.name[n] = class_of(c), c:GetClass()
+end
 local function candidates(now)
 	if CANDS_T == now then return CANDS end
 	CANDS_T = now
-	CANDS = {}
+	local last = CANDS.n
+	CANDS.n = 0
 	local ignore_players = cvnum("ai_ignoreplayers", 0) ~= 0
 	if not ignore_players then
 		for _, p in ipairs(player.GetAll()) do
-			if p:Alive() and not p:IsFlagSet(65536) then CANDS[#CANDS + 1] = p end
+			if p:Alive() and not p:IsFlagSet(65536) then E.cand_add(p) end
 		end
 	end
 	for _, st in pairs(NPCS) do
-		if not st.dead and not st.def.hidden and valid(st.e) then CANDS[#CANDS + 1] = st.e end
+		if not st.dead and not st.def.hidden and valid(st.e) then E.cand_add(st.e) end
 	end
 	for i, e in pairs(SCRIPTED) do
-		if e:IsNextBot() and not NPCS[i] and e:Health() > 0 then CANDS[#CANDS + 1] = e end
+		if e:IsNextBot() and not NPCS[i] and e:Health() > 0 then E.cand_add(e) end
 	end
+	for k = CANDS.n + 1, last do CANDS[k] = nil end
 	return CANDS
 end
 
@@ -597,7 +640,7 @@ local function set_enemy(st, c, now, nosquad)
 	local had = IsValid(st.enemy)
 	st.enemy = c
 	if IsValid(c) then
-		st.npcstate = 3
+		if st.npcstate ~= 4 then st.npcstate = 3 end
 		if not had and st.class ~= "npc_combine_s" then st.react_until = now + 0.05 end
 		remember(st, c, now).valid = now
 		if not had and (now - (st.last_alert or -100)) > 6 then
@@ -626,51 +669,69 @@ remember = function(st, c, now)
 	return m
 end
 
+E.SEEN, E.SCORES = {}, {}
 local function sense(st, now)
 	if (st.thinkn or 99) < (st.sense_n or 0) then return end
 	if now < (st.next_sense or 0) then return end
 	st.next_sense = now + 0.2 + random() * 0.15
-	local e = st.e
-	local pos = e:GetPos()
-	local eye = eye_of(st)
-	local fwd = fwd_of(st.yaw)
-	local best, bestscore
-	local list = {}
-	for _, c in ipairs(candidates(now)) do
-		if c ~= e and not st.ignore[c] then
-			local d, pri = disp(st, c)
-			if d == D_HT or d == D_FR then
-				local cp = c:GetPos()
-				local dist = cp:Distance(pos)
-				if dist <= st.lookdist then
-					local m = st.mem[c]
-					local fovok = dist < 160 or (m and now - m.last < 4)
-					if not fovok then
-						local to = cp - pos
-						to.z = 0
-						local l = to:Length()
-						fovok = l < 1 or (to / l):Dot(fwd) >= st.fovdot
+	local pos = st.e:GetPos()
+	local px, py, pz = pos.x, pos.y, pos.z
+	local fx, fy = cos(rad(st.yaw)), sin(rad(st.yaw))
+	local look2, fovdot, scripted, hostile = st.lookdist * st.lookdist, st.fovdot, st.scripted, st.hostile
+	local me, enemy = st.idx, IDX[st.enemy] or -1
+	local mem, ignore, entrel, classrel = st.mem, st.ignore, st.entrel, st.classrel
+	local C = candidates(now)
+	local X, Y, Z, CI, NAME, CLS = C.x, C.y, C.z, C.idx, C.name, C.cls
+	local L, S, n = E.SEEN, E.SCORES, 0
+	for k = 1, C.n do
+		local dx, dy, dz = X[k] - px, Y[k] - py, Z[k] - pz
+		local flat = dx * dx + dy * dy
+		local d2 = flat + dz * dz
+		if d2 <= look2 and CI[k] ~= me then
+			local c = C[k]
+			local ok = d2 < 160 * 160 or flat < 1 or dx * fx + dy * fy >= fovdot * sqrt(flat)
+			if not ok then
+				local m = mem[c]
+				ok = m ~= nil and now - m.last < 4
+			end
+			if ok and not ignore[c] then
+				local r = entrel[c] or classrel[NAME[k]]
+				local d, pri
+				if r then
+					d, pri = r[1], r[2]
+				else
+					if scripted then
+						d = call_ent(st.e, "GetRelationship", c)
+						if type(d) ~= "number" then d = nil end
 					end
-					if fovok then
-						local score = dist - (pri or 0) * 100
-						if c == st.enemy then score = score * 0.7 end
-						list[#list + 1] = { c, score }
-					end
+					if not d then d = hostile and CLS[k] == 1 and c:IsPlayer() and D_HT or E.class_disp(st, CLS[k], NAME[k]) end
+				end
+				if d == D_HT or d == D_FR then
+					local score = sqrt(d2) - (pri or 0) * 100
+					if CI[k] == enemy then score = score * 0.7 end
+					n = n + 1
+					L[n], S[n] = k, score
 				end
 			end
 		end
 	end
-	if #list > 1 then table.sort(list, function(a, b) return a[2] < b[2] end) end
-	local traced = 0
-	for _, x in ipairs(list) do
-		local c = x[1]
-		if best and c ~= st.enemy then
-		elseif traced < 4 or c == st.enemy then
-			traced = traced + 1
-			if visible_from(st, eye, c) then
-				remember(st, c, now)
-				if not best then best, bestscore = c, x[2] end
-			end
+	-- At most four lines, from the best score on, until one is free. The current enemy always gets its own.
+	local best
+	if n > 0 then
+		local eye = eye_of(st)
+		local pending
+		for k = 1, n do if CI[L[k]] == enemy then pending = k end end
+		for _ = 1, min(n, 4) do
+			local bk, bs = 1, S[1]
+			for k = 2, n do if S[k] < bs then bk, bs = k, S[k] end end
+			S[bk] = 1e300
+			if bk == pending then pending = nil end
+			local c = C[L[bk]]
+			if valid(c) and visible_from(st, eye, c) then remember(st, c, now) best = c break end
+		end
+		if pending then
+			local c = C[L[pending]]
+			if valid(c) and visible_from(st, eye, c) then remember(st, c, now) best = best or c end
 		end
 	end
 	if best and best ~= st.enemy then set_enemy(st, best, now) end
@@ -681,7 +742,7 @@ local function sense(st, now)
 		if not alive(en) or (d ~= D_HT and d ~= D_FR) or not m or now - m.last > 15 then
 			st.enemy = NULL
 			st.mem[en] = nil
-			st.npcstate = 2
+			if st.npcstate ~= 4 then st.npcstate = 2 end
 			st.alert_until = now + 5
 		end
 	elseif st.enemy ~= NULL then
@@ -863,9 +924,7 @@ local function face_tick(st, dt)
 	local ys = st.yawspeed or 180
 	if st.scripted then ys = ys * 10 end
 	local mx = ys * min(dt, 0.2)
-	local y
-	if abs(d) <= mx then y = st.ideal_yaw else y = st.yaw + (d > 0 and mx or -mx) end
-	st.yaw = normyaw(y)
+	st.yaw = normyaw(st.yaw + max(min(d, mx), -mx))
 	E.setvec(st.idx, "angles", st.pitch or 0, st.yaw, st.roll or 0)
 end
 
@@ -1061,7 +1120,10 @@ local function ground_tick(st, now, dt)
 		end
 		if gd < (st.prog_d or 1e9) - 24 then st.prog_d = gd st.prog_t = now end
 		local dir = to / dist
-		if not st.attack and not st.firing and st.brain ~= "lua" and not (st.land_until and now < st.land_until) then play(st, st.flee and "flee" or (st.run and "run" or "walk"), false, st.moverate) end
+		local held = E.HELD
+		held[1], held[2], held[3], held[4] = pos, wpos, to, dir
+		local aim = st.aimmove and IsValid(st.enemy)
+		if not st.attack and (aim or not st.firing) and st.brain ~= "lua" and st.npcstate ~= 4 and not (st.land_until and now < st.land_until) then play(st, st.flee and "flee" or aim and (st.run and "run_aim" or "walk_aim") or (st.run and "run" or "walk"), false, st.moverate) end
 		local step = move_speed(st) * dt
 		local adv = min(step, dist)
 		local np, ground, moved = step_move(st, pos, dir, adv)
@@ -1071,7 +1133,13 @@ local function ground_tick(st, now, dt)
 			if ground then st.onground = true end
 			st.blocked = 0
 			st.npc_wait = nil
-			if not st.face_target then st.ideal_yaw = deg(atan2(dir.y, dir.x)) end
+			local yaw = deg(atan2(dir.y, dir.x))
+			if aim then
+				-- The body faces the enemy, and the legs follow the path.
+				local m = st.mem[st.enemy]
+				st.ideal_yaw = yawto(pos, m and m.pos or st.enemy:GetPos())
+				st.moveyaw = normyaw(yaw - st.yaw)
+			elseif not st.face_target then st.ideal_yaw = yaw end
 			st.vel = dir * (adv / dt)
 			E.setint(st.idx, "prop:m_bIsMoving", 1)
 			if adv >= dist - 0.01 then
@@ -1586,17 +1654,33 @@ local function shoot_once(st, target, now)
 	if IsValid(w) then w:MuzzleFlash() else st.e:MuzzleFlash() end
 end
 
+PROF.GESTURE = { pistol = "ACT_GESTURE_RANGE_ATTACK_PISTOL", smg = "ACT_GESTURE_RANGE_ATTACK_SMG1", ar2 = "ACT_GESTURE_RANGE_ATTACK_AR2", shotgun = "ACT_GESTURE_RANGE_ATTACK_SHOTGUN" }
+-- A scripted weapon with a clip counts its own ammunition: its code takes the cartridges, and may fill it.
+function E.sync_clip(st)
+	local w = st.weapon
+	if not IsValid(w) or not SCRIPTED[IDX[w]] then return false end
+	local size = w:GetMaxClip1()
+	if size <= 0 then return false end
+	st.wdef.clip, st.clip = size, w:Clip1()
+	return true
+end
 local function fire_tick(st, now)
 	local t = st.firetarget
 	if not IsValid(t) or not alive(t) or st.dead then st.firing = false return end
 	-- A rocket launcher waits for the end of its last rocket.
 	if now < (st.next_shot or 0) or IsValid(st.missile) then return end
-	if st.brain ~= "turret" and not facing(st, t:GetPos(), 25) then return end
+	if st.brain ~= "turret" and not facing(st, t:GetPos(), st.movefire and 60 or 25) then return end
 	local wd = st.wdef
 	if not wd then st.firing = false return end
 	shoot_once(st, t, now)
-	st.clip = (st.clip or wd.clip or 30) - 1
-	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+	if st.movefire then
+		local g = _G[PROF.GESTURE[wd.t] or ""]
+		if g then st.e:RestartGesture(g) end
+	end
+	if not E.sync_clip(st) then
+		st.clip = (st.clip or wd.clip or 30) - 1
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+	end
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
 	st.next_shot = now + (cshot and 0.8 or (wd.rate or 0.1))
@@ -1609,14 +1693,15 @@ local function fire_tick(st, now)
 	end
 end
 
-local function start_burst(st, target, now)
+local function start_burst(st, target, now, walking)
 	local wd = st.wdef
 	local b = wd.burst or { 1, 3 }
 	st.burst_left = random(b[1], b[2])
 	st.firing = true
 	st.firetarget = target
 	st.next_shot = max(st.next_shot or 0, now)
-	play(st, (wd.act or "attack"))
+	st.movefire = walking
+	if not walking and st.npcstate ~= 4 then play(st, (wd.act or "attack")) end
 end
 
 local function pick_flee_point(st, from)
@@ -1644,39 +1729,56 @@ local function random_point(st, rmin, rmax)
 	return nil
 end
 
+E.LOOKV = { 0, 0, 0 }
 local function look_poses(st, target)
 	local m = st.m
 	if not m then return end
-	if m.__haslook == nil then m.__haslook = (pose_index(m, "aim_yaw") or pose_index(m, "head_yaw")) ~= nil end
-	if not m.__haslook then return end
+	local look = m.__look
+	if look == nil then
+		look = false
+		if pose_index(m, "aim_yaw") or pose_index(m, "head_yaw") then
+			look = {}
+			for k, name in ipairs({ "aim_yaw", "head_yaw", "aim_pitch", "head_pitch", "move_yaw" }) do
+				local pi = pose_index(m, name)
+				if pi then look[#look + 1] = { pi, k < 3 and 1 or k < 5 and 2 or 3 } end
+			end
+		end
+		m.__look = look
+	end
+	if not look then return end
 	local pos = st.e:GetPos()
-	local eye = eye_of(st)
+	local val = E.LOOKV
+	val[1], val[2], val[3] = 0, 0, st.aimmove and st.moveyaw or 0
 	if IsValid(target) then
 		local tp = target:IsPlayer() and target:EyePos() or center_of(target)
-		local dy = normyaw(yawto(pos, tp) - st.yaw)
-		local dz = tp.z - eye.z
-		local d = dist2d(tp, pos)
-		local pitch = -deg(atan2(dz, max(d, 1)))
-		set_pose(st, "aim_yaw", dy)
-		set_pose(st, "aim_pitch", pitch)
-		set_pose(st, "head_yaw", dy)
-		set_pose(st, "head_pitch", pitch)
-	else
-		set_pose(st, "aim_yaw", 0)
-		set_pose(st, "aim_pitch", 0)
-		set_pose(st, "head_yaw", 0)
-		set_pose(st, "head_pitch", 0)
+		val[1] = normyaw(yawto(pos, tp) - st.yaw)
+		val[2] = -deg(atan2(tp.z - eye_of(st).z, max(dist2d(tp, pos), 1)))
 	end
-	set_pose(st, "move_yaw", 0)
+	for k = 1, #look do
+		local p = look[k]
+		set_pose(st, p[1], val[p[2]])
+	end
 end
 
+-- The living players and where they are, read once per tick.
+E.PLAYERS = { t = -1, n = 0, x = {}, y = {}, z = {} }
 local function nearest_player(pos, maxd)
 	local best, bd
-	for _, p in ipairs(player.GetAll()) do
-		if p:Alive() then
-			local d = p:GetPos():Distance(pos)
-			if d <= maxd and (not bd or d < bd) then best, bd = p, d end
+	local P, now = E.PLAYERS, CurTime()
+	if P.t ~= now then
+		P.t, P.n = now, 0
+		for _, p in ipairs(player.GetAll()) do
+			if p:Alive() then
+				local n, o = P.n + 1, p:GetPos()
+				P.n, P[n], P.x[n], P.y[n], P.z[n] = n, p, o.x, o.y, o.z
+			end
 		end
+	end
+	local px, py, pz = pos.x, pos.y, pos.z
+	for k = 1, P.n do
+		local dx, dy, dz = P.x[k] - px, P.y[k] - py, P.z[k] - pz
+		local d = sqrt(dx * dx + dy * dy + dz * dz)
+		if d <= maxd and (not bd or d < bd) and valid(P[k]) then best, bd = P[k], d end
 	end
 	return best, bd
 end
@@ -2070,6 +2172,38 @@ BRAINS.turret = function(st, now)
 	end
 end
 
+-- The weapons of an NPC (CBaseCombatCharacter::m_hMyWeapons): the active one is in its hands, the others are hidden.
+function E.npc_weps(st)
+	local l, n = st.weps or {}, 0
+	st.weps = l
+	for k = 1, #l do
+		local w = l[k]
+		l[k] = nil
+		if IsValid(w) and w:GetOwner() == st.e then n = n + 1 l[n] = w end
+	end
+	return l
+end
+function E.npc_weps_sent(st)
+	local l = E.npc_weps(st)
+	for k = 1, max(#l, st.weps_sent or 0) do E.setint(st.idx, string.format("handle:m_hMyWeapons.%03d", k - 1), l[k] and IDX[l[k]] or -1) end
+	st.weps_sent = #l
+end
+function E.npc_hold(st, w, wd)
+	local old, wi = st.weapon, IDX[w]
+	if IsValid(old) and old ~= w then
+		setpropi(IDX[old], "m_iState", 1)
+		old:AddEffects(32)
+	end
+	setpropi(wi, "m_iState", 2)
+	w:RemoveEffects(32)
+	E.setint(st.idx, "handle:m_hActiveWeapon", wi)
+	st.weapon, st.wdef, st.wtype, st.melee = w, wd, wd.t, wd.melee or st.def.melee
+	if not st.prof_forced then st.prof = PROF.calc(st, w:GetClass()) end
+	st.clip = w:Clip1()
+	st.actkey = nil
+	st.next_fire = CurTime() + 0.5
+end
+
 local function drop_weapon(st, w, vel)
 	w = w or st.weapon
 	if not IsValid(w) then return end
@@ -2091,9 +2225,9 @@ local function drop_weapon(st, w, vel)
 	if __lemni_phys_reset then __lemni_phys_reset(w) end
 	local ph = w:GetPhysicsObject()
 	if IsValid(ph) and vel then ph:SetVelocity(vel) end
-	E.setint(st.idx, "handle:m_hActiveWeapon", -1)
-	E.setint(st.idx, "handle:m_hMyWeapons.000", -1)
+	E.npc_weps_sent(st)
 	if w == st.weapon then
+		E.setint(st.idx, "handle:m_hActiveWeapon", -1)
 		st.weapon = nil
 		st.wdef = st.def.gun
 		st.wtype = nil
@@ -2108,7 +2242,7 @@ local function weapon_def_for(w, class)
 	local nw = NW[class]
 	if nw then return nw end
 	local t = TABLES[w]
-	local hold = t and (t.HoldType or (t.GetHoldType and "")) or "smg"
+	local hold = t and w:GetHoldType() or "smg"
 	local ty = HOLD_TO_T[tostring(hold):lower()] or "smg"
 	local d = { t = ty, dmg = (t and t.Primary and t.Primary.Damage) or 5, rate = (t and t.Primary and t.Primary.Delay) or 0.15, burst = { 1, 4 }, rest = { 0.4, 1.0 }, spread = 0.04, clip = (t and t.Primary and t.Primary.ClipSize and t.Primary.ClipSize > 0 and t.Primary.ClipSize) or 30, range = 1500, model = t and t.WorldModel }
 	if t and t.GetNPCRestTimes then local ok, a, b = pcall(t.GetNPCRestTimes, w) if ok and a then d.rest = { a, b or a } end end
@@ -2122,7 +2256,7 @@ local function npc_give(st, class)
 	local w = ents.Create(class)
 	if not IsValid(w) then return NULL end
 	if not w:IsWeapon() then w:Remove() return NULL end
-	if IsValid(st.weapon) then st.weapon:Remove() end
+	for _, o in ipairs(E.npc_weps(st)) do if o:GetClass() == class then o:Remove() end end
 	local wi = IDX[w]
 	local ei = st.idx
 	w:SetOwner(e)
@@ -2136,7 +2270,6 @@ local function npc_give(st, class)
 	end
 	E.setint(wi, "physdestroy", 1)
 	E.setint(wi, "handle:m_hOwner", ei)
-	setpropi(wi, "m_iState", 2)
 	E.setint(wi, "effects", EF_BONEMERGE + EF_BONEMERGE_FASTCULL)
 	w:SetMoveType(0)
 	w:SetSolid(0)
@@ -2144,18 +2277,20 @@ local function npc_give(st, class)
 	w:SetCollisionGroup(11)
 	E.setint(wi, "parent", ei)
 	setpropi(wi, "m_iParentAttachment", 0)
-	E.setint(ei, "handle:m_hActiveWeapon", wi)
-	E.setint(ei, "handle:m_hMyWeapons.000", wi)
-	st.weapon = w
-	st.wdef = wd
-	st.wtype = wd.t
-	if not st.prof_forced then st.prof = PROF.calc(st, class) end
-	st.clip = wd.clip
-	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
-	st.melee = wd.melee or st.def.melee
-	st.actkey = nil
-	st.next_fire = CurTime() + 0.5
+	w:SetClip1(wd.clip or -1)
+	table.insert(E.npc_weps(st), w)
+	E.npc_weps_sent(st)
+	E.npc_hold(st, w, wd)
 	call_ent(w, "Equip", e)
+	if SCRIPTED[wi] then
+		-- The weapon learns its owner, and may then change its hold type, its clip or its bursts.
+		call_ent(w, "OwnerChanged")
+		if not IsValid(w) or st.weapon ~= w then return IsValid(w) and w or NULL end
+		wd = weapon_def_for(w, class)
+		st.wdef, st.wtype, st.melee = wd, wd.t, wd.melee or st.def.melee
+		w:SetClip1(w:GetMaxClip1() > 0 and w:GetMaxClip1() or wd.clip)
+		st.clip = w:Clip1()
+	end
 	call_ent(w, "OnNPCEquip")
 	hook.Run("WeaponEquip", w, e)
 	if st.scripted then call_ent(e, "OnActiveWeaponChanged", NULL, w) end
@@ -2196,6 +2331,7 @@ local function npc_die(st, dmg)
 	if IsValid(st.weapon) then
 		if e:HasSpawnFlags(8192) then st.weapon:Remove() else drop_weapon(st, st.weapon, st.vel) end
 	end
+	for _, w in ipairs(E.npc_weps(st)) do w:Remove() end
 	if e:HasSpawnFlags(8) then
 		local hk = ents.Create(st.def.ally and "item_healthvial" or "item_healthvial")
 		if IsValid(hk) then hk:SetPos(e:GetPos() + V(0, 0, 20)) hk:Spawn() end
@@ -2258,12 +2394,12 @@ local function npc_damage(st, dmg)
 	if whole <= 0 then return false end
 	local hp = e:Health() - whole
 	E.setint(st.idx, "health", hp)
-	st.last_dmg = CurTime()
+	if IsValid(attacker) and (attacker:IsNPC() or attacker:IsPlayer()) then st.last_dmg = CurTime() end
 	if IsValid(attacker) and attacker ~= e then
 		st.last_attacker = attacker
 		local d = disp(st, attacker)
 		if d == D_HT or d == D_FR then
-			remember(st, attacker, CurTime())
+			remember(st, attacker, CurTime()).dmg = CurTime()
 			if not IsValid(st.enemy) then set_enemy(st, attacker, CurTime()) end
 		end
 		if st.brain == "bird" then st.scared_until = CurTime() + 1 end
@@ -2532,17 +2668,49 @@ local function task_fail(st, why)
 	end
 end
 
-local function scripted_play_act(st, act)
+-- CAI_BaseNPC::TranslateActivity: a model that cannot run walks, and the other way round.
+function E.resolve_act(st, act)
 	local name = act_name(act)
-	if not name then return false end
+	if not name then return nil end
 	local tr = call_ent(st.e, "TranslateActivity", act)
-	if type(tr) == "number" and tr > 0 then name = act_name(tr) or name act = tr end
-	if st.act_num ~= act then
-		st.act_num = act
-		call_ent(st.e, "OnChangeActivity", act)
-	end
-	return play(st, name)
+	local n = type(tr) == "number" and tr > 0 and act_name(tr) or name
+	if has_act(st, n) then return n end
+	if n ~= name and has_act(st, name) then return name end
+	return name == "ACT_RUN" and "ACT_WALK" or name == "ACT_WALK" and "ACT_RUN" or n
 end
+function E.set_act_num(st, act)
+	if st.act_num == act then return end
+	st.act_num = act
+	call_ent(st.e, "OnChangeActivity", act)
+end
+local function scripted_play_act(st, act)
+	-- An activity that already plays is not translated again (CAI_BaseNPC::SetActivity).
+	if st.act_num == act and st.act_seq == st.seq and (st.loops or not st.seqdone) then return true end
+	local name = E.resolve_act(st, act)
+	if not name then return false end
+	E.set_act_num(st, act)
+	local ok = play(st, name)
+	st.act_seq = st.seq
+	return ok
+end
+-- CAI_BaseNPC::SetIdealActivity: it always translates, and may change of sequence within the same activity.
+function E.ideal_act(st, act)
+	st.ideal_act = act
+	local name = act_name(act)
+	if name == "ACT_DO_NOT_DISTURB" then return end
+	name = E.resolve_act(st, act)
+	local en = name and act_entry(st, name)
+	if not en then return end
+	E.set_act_num(st, act)
+	local q = pick(st.m, en.list)
+	if q ~= st.seq or (st.seqdone and not st.loops) then
+		st.actkey, st.actname = name, en.name
+		set_seq(st, q, true)
+		set_rate(st, 1)
+	end
+	st.act_seq = st.seq
+end
+function E.move_act(st) return st.move_act or act_num(st.run and "ACT_RUN" or "ACT_WALK") end
 
 local function goal_pos(st, kind)
 	local e = st.e
@@ -2666,6 +2834,7 @@ local function task_start(st, id, data, now)
 		st.navgoal = random_point(st, 64, max(128, n > 0 and n or 300))
 		if st.navgoal then task_complete(st) else task_fail(st, "no wander") end
 	elseif name:find("^TASK_RUN_PATH") or name:find("^TASK_WALK_PATH") or name == "TASK_STRAFE_PATH" then
+		st.move_act, st.move_seq = nil, nil
 		if st.navgoal then
 			local ge = st.navgoal_ent
 			if IsValid(ge) then
@@ -2772,11 +2941,16 @@ local function lua_npc_think(st, now)
 	end
 	if st.task then task_tick(st, now) end
 	if st.moving and not st.attack and not st.firing then
-		local act = act_num(st.run and "ACT_RUN" or "ACT_WALK")
+		local act = E.move_act(st)
 		st.ideal_act = act
 		scripted_play_act(st, act)
-	elseif not st.moving and (st.actkey == "walk" or st.actkey == "run" or st.actkey == "ACT_WALK" or st.actkey == "ACT_RUN") and not st.sched_lock then
-		play(st, "idle")
+		st.move_played = act
+	elseif not st.moving and st.move_played then
+		if st.act_num == st.move_played and st.act_seq == st.seq and not st.sched_lock then
+			st.ideal_act = act_num("ACT_IDLE")
+			if not scripted_play_act(st, st.ideal_act) then play(st, "idle") end
+		end
+		st.move_played = nil
 	end
 end
 
@@ -3016,7 +3190,7 @@ function EntityMeta:Remove()
 	if st and st.e == self then
 		if st.npc then
 			npc_cleanup(st)
-			if IsValid(st.weapon) and st.weapon:GetOwner() == self then st.weapon:Remove() end
+			for _, w in ipairs(E.npc_weps(st)) do w:Remove() end
 		end
 		ANIM[i] = nil
 		NPCS[i] = nil
@@ -3147,8 +3321,10 @@ function NPCMeta:GetKnownEnemyCount() return #self:GetKnownEnemies() end
 function NPCMeta:IgnoreEnemyUntil(e, t) local st = npc_st(self) if st and IsValid(e) then st.ignore[e] = true timer.Simple(math.max(0, (t or CurTime()) - CurTime()), function() if st.ignore then st.ignore[e] = nil end end) end end
 function NPCMeta:IsUnforgettable(e) return false end
 function NPCMeta:SetUnforgettable(e, b) end
-function NPCMeta:MarkTookDamageFromEnemy(e) local st = npc_st(self) if st then st.last_dmg = CurTime() end end
-function NPCMeta:GetLastTimeTookDamageFromEnemy(e) local st = npc_st(self) return st and st.last_dmg or 0 end
+function NPCMeta:MarkTookDamageFromEnemy(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] if m then m.dmg = CurTime() end end
+function NPCMeta:GetLastTimeTookDamageFromEnemy(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and m.dmg or 0 end
+-- Only the damage of an NPC or a player counts (CAI_BaseNPC::OnTakeDamage_Alive).
+function NPCMeta:GetLastDamageTime() local st = npc_st(self) return st and st.last_dmg or 0 end
 
 local function parse_disp(s)
 	s = tostring(s or ""):upper()
@@ -3187,8 +3363,8 @@ function NPCMeta:Disposition(e)
 end
 
 function NPCMeta:GetActiveWeapon() local st = npc_st(self) return st and IsValid(st.weapon) and st.weapon or NULL end
-function NPCMeta:GetWeapons() local w = self:GetActiveWeapon() return IsValid(w) and { w } or {} end
-function NPCMeta:GetWeapon(class) local w = self:GetActiveWeapon() if IsValid(w) and w:GetClass() == class then return w end return NULL end
+function NPCMeta:GetWeapons() local st = npc_st(self) return st and { unpack(E.npc_weps(st)) } or {} end
+function NPCMeta:GetWeapon(class) for _, w in ipairs(self:GetWeapons()) do if w:GetClass() == class then return w end end return NULL end
 function NPCMeta:Give(class) local st = npc_st(self) if not st then return NULL end return npc_give(st, tostring(class or "")) end
 function NPCMeta:DropWeapon(w, target, vel) local st = npc_st(self) if st then drop_weapon(st, w, vel) end end
 function NPCMeta:PickupWeapon(w)
@@ -3198,7 +3374,20 @@ function NPCMeta:PickupWeapon(w)
 	w:Remove()
 	return IsValid(npc_give(st, c))
 end
-function NPCMeta:SelectWeapon(class) local st = npc_st(self) if st and (not IsValid(st.weapon) or st.weapon:GetClass() ~= class) then npc_give(st, class) end end
+function NPCMeta:SelectWeapon(class)
+	local st = npc_st(self)
+	if not st then return end
+	for _, w in ipairs(E.npc_weps(st)) do
+		if w == class or w:GetClass() == class then
+			local old = st.weapon
+			if w == old then return end
+			E.npc_hold(st, w, weapon_def_for(w, w:GetClass()))
+			if st.scripted then call_ent(self, "OnActiveWeaponChanged", IsValid(old) and old or NULL, w) end
+			return
+		end
+	end
+	if type(class) == "string" then npc_give(st, class) end
+end
 function NPCMeta:GetCurrentWeaponProficiency() local st = npc_st(self) return st and st.prof or 1 end
 function NPCMeta:SetCurrentWeaponProficiency(p) local st = npc_st(self) if st then st.prof = math.Clamp(floor(tonumber(p) or 1), 0, 4) st.prof_forced = true end end
 function NPCMeta:GetShootPos() local st = npc_st(self) if st then return muzzle_pos(st) end return self:EyePos() end
@@ -3247,14 +3436,14 @@ function NPCMeta:SetTaskStatus(s) end
 function NPCMeta:IsRunningBehavior() return false end
 function NPCMeta:GetNPCState() local st = npc_st(self) return st and (st.dead and 7 or st.npcstate) or 0 end
 function NPCMeta:SetNPCState(s) local st = npc_st(self) if st then st.npcstate = tonumber(s) or 1 end end
-function NPCMeta:GetActivity() local st = npc_st(self) or anim_of(self) if not st then return -1 end return st.act_num or act_num(st.actname) end
+function NPCMeta:GetActivity() local st = npc_st(self) or anim_of(self) if not st then return -1 end return st.act_num and (st.brain == "lua" or st.act_seq == st.seq) and st.act_num or act_num(st.actname) end
 function NPCMeta:SetActivity(act)
 	local st = npc_st(self)
 	if not st then return end
 	scripted_play_act(st, act)
 end
 function NPCMeta:GetIdealActivity() local st = npc_st(self) return st and (st.ideal_act or st.act_num) or -1 end
-function NPCMeta:SetIdealActivity(act) local st = npc_st(self) if st then st.ideal_act = act scripted_play_act(st, act) end end
+function NPCMeta:SetIdealActivity(act) local st = npc_st(self) if st then E.ideal_act(st, act) end end
 function NPCMeta:ResetIdealActivity(act) self:SetIdealActivity(act) end
 function NPCMeta:MaintainActivity()
 	local st = npc_st(self)
@@ -3266,12 +3455,26 @@ function NPCMeta:MaintainActivity()
 		play(st, "idle", true)
 	end
 end
-function NPCMeta:GetMovementActivity() local st = npc_st(self) return st and act_num(st.run and "ACT_RUN" or "ACT_WALK") or -1 end
-function NPCMeta:SetMovementActivity(act) local st = npc_st(self) if st then st.run = act == act_num("ACT_RUN") end end
+function NPCMeta:GetMovementActivity() local st = npc_st(self) return st and E.move_act(st) or -1 end
+function NPCMeta:SetMovementActivity(act)
+	local st = npc_st(self)
+	if not st then return end
+	st.move_act, st.move_seq = act, nil
+	st.run = string.sub(act_name(act) or "", 1, 7) == "ACT_RUN"
+end
 function NPCMeta:GetIdealSequence() return self:GetSequence() end
 function NPCMeta:SetIdealSequence(s) local st = npc_st(self) if st and s ~= st.seq then set_seq(st, s, true) end end
-function NPCMeta:GetMovementSequence() return self:GetSequence() end
-function NPCMeta:SetMovementSequence(s) end
+function NPCMeta:GetMovementSequence()
+	local st = npc_st(self)
+	if not st then return self:GetSequence() end
+	if not st.move_seq then
+		local name = E.resolve_act(st, E.move_act(st))
+		local en = name and act_entry(st, name)
+		st.move_seq = en and pick(st.m, en.list) or st.seq
+	end
+	return st.move_seq
+end
+function NPCMeta:SetMovementSequence(s) local st = npc_st(self) if st then st.move_seq = s end end
 function NPCMeta:SetArrivalActivity() end
 function NPCMeta:GetArrivalActivity() return -1 end
 function NPCMeta:SetArrivalSequence() end
@@ -3316,6 +3519,19 @@ function NPCMeta:GetBlockingEntity() local st = npc_st(self) local b = st and st
 function NPCMeta:ClearBlockingEntity() local st = npc_st(self) if st then st.blocker = nil end end
 function NPCMeta:IsUnreachable(e) local st = npc_st(self) local u = st and st.unreachable and st.unreachable[e] return u ~= nil and CurTime() < u.t and (not IsValid(e) or e:GetPos():DistToSqr(u.pos) < 120 * 120) end
 function NPCMeta:RememberUnreachable(e, t) local st = npc_st(self) if st and IsValid(e) then st.unreachable = st.unreachable or setmetatable({}, { __mode = "k" }) st.unreachable[e] = { t = CurTime() + (t or 3), pos = e:GetPos() } end end
+function NPCMeta:ForgetUnreachable(e) local st = npc_st(self) if st and st.unreachable then st.unreachable[e] = nil end end
+function NPCMeta:GetGoalTolerance() local st = npc_st(self) return st and st.goal_tol or 0 end
+function NPCMeta:SetGoalTolerance(tol) local st = npc_st(self) if st then st.goal_tol = tol end end
+function NPCMeta:CanBuildRoute(pos, from, tol, target, near)
+	local st = npc_st(self)
+	if not st then return false end
+	local p = NAV.p(st, target)
+	if from then p.ox, p.oy, p.oz = from.x, from.y, from.z end
+	p.tol = tol or p.tol
+	p.closeok = near ~= false
+	local r = __lemni_ainet.route(p, pos.x, pos.y, pos.z)
+	return r ~= nil and #r > 0
+end
 function NPCMeta:MoveGroundStep(pos, ent, yaw, dist)
 	local st = npc_st(self)
 	if not st or not pos then return false end
@@ -3410,6 +3626,15 @@ function NPCMeta:SetSquad(name)
 	st.squad = tostring(name)
 	SQUADS[st.squad] = SQUADS[st.squad] or setmetatable({}, { __mode = "k" })
 	local hostile = false
+	-- Like stock, a squad holds 16 members, and a new one takes the place of the last.
+	local n, last = 0, nil
+	for m in pairs(SQUADS[st.squad]) do
+		local ms = IsValid(m) and npc_st(m)
+		if ms and m ~= self then n = n + 1 if not last or (ms.squad_n or 0) > (last.squad_n or 0) then last = ms end end
+	end
+	if n >= 16 then SQUADS[st.squad][last.e] = nil end
+	E.squad_n = (E.squad_n or 0) + 1
+	st.squad_n = E.squad_n
 	for m in pairs(SQUADS[st.squad]) do
 		local ms = IsValid(m) and npc_st(m)
 		if ms and m ~= self and (disp(st, m) == D_HT or disp(st, m) == D_FR or disp(ms, self) == D_HT or disp(ms, self) == D_FR) then hostile = true break end
@@ -3477,8 +3702,9 @@ local function vis_raw(self, other, a, b)
 	local n = 0
 	if a and a >= 0 then n = n + 1 VISF[n] = a end
 	if b and b >= 0 then n = n + 1 VISF[n] = b end
-	local frac, _, _, _, _, _, _, _, bits = E.trace_n(s.x, s.y, s.z, e.x, e.y, e.z, 0, 0, 0, 0, 0, 0, MASK_BLOCKLOS, VISF, 0)
-	return frac >= 1 and bit.band(bits, 1) == 0
+	local fill, T = E.trace_fill, E.TRB
+	if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+	return fill(s.x, s.y, s.z, e.x, e.y, e.z, 0, 0, 0, 0, 0, 0, MASK_BLOCKLOS, VISF, 0) >= 1 and bit.band(T[24], 1) == 0
 end
 local function combat_char(e)
 	return e:IsNPC() or e:IsPlayer() or e:IsNextBot()
@@ -3683,7 +3909,7 @@ function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 e
 
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
-	start_burst = start_burst, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
+	sync_clip = E.sync_clip, npc_line = E.npc_line, start_burst = start_burst, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
 	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,

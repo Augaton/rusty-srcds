@@ -31,9 +31,9 @@ __lemni_egetsp = ffi.new("const uint8_t*[1]")
 __lemni_ffistring = ffi.string
 __lemni_entbuf = ffi.new("uint32_t[32768]")
 __lemni_entbufs = { ffi.new("uint32_t[32768]"), ffi.new("uint32_t[32768]") }
+-- One test for every usual value, zero included: each branch taken here is one more trace in every caller.
 local function f32(x)
-	if x == 0 then return x end
-	if x < 1e38 and x > -1e38 and (x > 1.2e-38 or x < -1.2e-38) then
+	if x * x < 1e76 then
 		local t = x * 536870913
 		return t - (t - x)
 	end

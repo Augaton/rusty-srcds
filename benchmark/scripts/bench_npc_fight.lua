@@ -1,5 +1,5 @@
--- NPCs that fight each other: HL2, VJ Base (workshop 131759821) and DrGBase (workshop 1560118657).
--- Put this file in lua/autorun/server/, and "<kind> <count> <count>..." in data/npc_cfg.txt. Kinds: hl2, vj, vjcreature, lemni, drg.
+-- NPCs that fight each other: HL2, VJ Base (workshop 131759821), ZBase (workshop 3146473253, with its library) and DrGBase (workshop 1560118657).
+-- Put this file in lua/autorun/server/, and "<kind> <count> <count>..." in data/npc_cfg.txt. Kinds: hl2, vj, vjcreature, zbase, zbcreature, lemni, drg.
 -- Start the server, let the players join in the first 9 seconds. Results in the console and in data/npc_out.txt: 10 seconds for each count.
 -- "vjcreature" needs an entity of your own, class npc_vj_bench_zombie, based on npc_vj_creature_base with a melee attack.
 -- "lemni" is the same creature on lemni_npc, the base of Rusty SRCDS.
@@ -57,13 +57,16 @@ local make = {
 		if IsValid(e) then e:SetPos(p) end
 		return e
 	end,
+	-- ZBase places, spawns and arms its NPCs itself.
+	zbase = function(i, p) return ZBaseSpawnZBaseNPC(i % 2 == 0 and "zb_combine_soldier" or "zb_human_rebel", p, vector_up, ({ "weapon_smg1", "weapon_ar2", "weapon_shotgun" })[i % 3 + 1]), "spawned" end,
+	zbcreature = function(i, p) return ZBaseSpawnZBaseNPC(i % 2 == 0 and "zb_antlion" or i % 4 == 1 and "zb_zombie" or "zb_fastzombie", p, vector_up), "spawned" end,
 }
 local function fill(n)
 	for i = 1, n do
 		if not IsValid(npcs[i]) then
 			local e, after = make[kind](i, spots[(i * 2 - 1) % #spots + 1])
 			if IsValid(e) then
-				e:Spawn() e:Activate() if after then after() end
+				if after ~= "spawned" then e:Spawn() e:Activate() if after then after() end end
 				e:SetMaxHealth(1000000) e:SetHealth(1000000) npcs[i] = e
 			end
 		end
@@ -71,6 +74,22 @@ local function fill(n)
 end
 
 local measuring, last, times = false, nil, {}
+-- What the NPCs do: NPCs that stand still cost nothing, and prove nothing. Shots are the cartridges that leave the clips.
+local shots, walked, bites, clips, places = 0, 0, 0, {}, {}
+hook.Add("Tick", "npc_bench", function()
+	for i, e in pairs(npcs) do
+		if IsValid(e) then
+			local w = e.GetActiveWeapon and e:GetActiveWeapon()
+			local clip = IsValid(w) and w:Clip1() or 0
+			if measuring and clip < (clips[i] or 0) then shots = shots + clips[i] - clip end
+			clips[i] = clip
+			local p = e:GetPos()
+			if measuring and places[i] then walked = walked + math.min(p:Distance(places[i]), 50) end
+			places[i] = p
+		end
+	end
+end)
+hook.Add("EntityTakeDamage", "npc_bench", function(e, d) local a = d:GetAttacker() if measuring and IsValid(a) and (a:IsNPC() or a:IsNextBot()) and not d:IsBulletDamage() then bites = bites + 1 end end)
 hook.Add("Think", "npc_bench", function()
 	local now = SysTime()
 	if measuring and last then times[#times + 1] = (now - last) * 1000 end
@@ -82,7 +101,7 @@ local function step()
 	if not want then out("end") return end
 	fill(want)
 	timer.Simple(WARM, function()
-		fill(want) times, measuring, last = {}, true, nil
+		fill(want) times, measuring, last, shots, walked, bites = {}, true, nil, 0, 0, 0
 		timer.Simple(TIME, function()
 			measuring = false table.sort(times)
 			local alive, fight, sum = 0, 0, 0
@@ -91,7 +110,7 @@ local function step()
 				if IsValid(e) then alive = alive + 1 if e.GetEnemy and IsValid(e:GetEnemy()) then fight = fight + 1 end end
 			end
 			for _, t in ipairs(times) do sum = sum + t end
-			out(string.format("%s %d: %.1f ticks per second, 99%% under %.1f ms, longest %.1f ms, %d alive, %d with an enemy", kind, want, #times / sum * 1000, times[math.ceil(#times * 0.99)], times[#times], alive, fight))
+			out(string.format("%s %d: %.1f ticks per second, 99%% under %.1f ms, longest %.1f ms, %d alive, %d with an enemy, %d shots, %d other attacks, %d units walked per NPC", kind, want, #times / sum * 1000, times[math.ceil(#times * 0.99)], times[#times], alive, fight, shots, bites, walked / want))
 			step()
 		end)
 	end)

@@ -316,6 +316,39 @@ fn heavy_units_resist_like_stock() {
     assert_eq!(taken("npc_turret_ceiling", "active", "DMG_BULLET", 10), 10.0);
 }
 
+/// Two members of a squad shoot at the same enemy, and two others at another one. The names of the schedules and of
+/// the conditions exist although their constants are registered after the NPC code has run.
+#[test]
+fn squads_share_their_slots_for_each_enemy() {
+    let _alone = alone();
+    let e = env("squad", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let engine: mlua::Table = ienv.get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    engine.set("serial", e.rt.lua.create_function(|_, _: i64| Ok(1)).unwrap()).unwrap();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    for (name, idx) in [("A", 5), ("B", 6), ("C", 7), ("D", 8), ("X", 9), ("Y", 10)] {
+        e.rt.lua.globals().set(name, wrap.call::<mlua::Value>((idx, 1, "info_target")).unwrap()).unwrap();
+    }
+    e.rt.lua.globals().set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    let taken = e.run::<Vec<bool>>(
+        r#"
+        function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
+        local function npc(e, enemy) return { e = e, squad = "s", enemy = enemy } end
+        local a, b, c, d = npc(A, X), npc(B, X), npc(C, X), npc(D, Y)
+        local function take(st) return AI.occupy_range(st, 0, 1) end
+        local r = { take(a), take(b), take(c), take(d), take(a) }
+        a.enemy = Y
+        r[6] = take(c)
+        AI.vacate(b)
+        a.enemy = X
+        r[7] = take(a)
+        return r"#,
+    );
+    assert_eq!(taken, [true, true, false, true, true, true, true]);
+    let names = e.run::<(bool, bool, String)>("local n = AI.names() return n.sched_id.SCHED_COMBAT_FACE == SCHED_COMBAT_FACE, n.COND_NAMES[COND.SEE_ENEMY] == 'COND_SEE_ENEMY', n.sched_name[185]");
+    assert_eq!(names, (true, true, "SCHED_COMBINE_RANGE_ATTACK1".into()));
+}
+
 /// An NPC that sees its enemy from too far goes where its weapon reaches it, and a wide one comes close enough to strike.
 #[test]
 fn npcs_come_within_range() {
@@ -343,6 +376,39 @@ fn npcs_come_within_range() {
     assert_eq!(e.run::<f64>("return SHOOTER(1700)"), 500.0, "out of range, it moves");
     assert_eq!(e.run::<f64>("return STRIKER(13, 50)"), 52.0, "a human keeps the usual distance");
     assert!(e.run::<bool>("return STRIKER(40, 40) < 40 + 40 + 16"), "a wide one comes within reach");
+}
+
+/// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
+#[test]
+fn fast_zombies_chase_below_their_shortest_leap() {
+    let _alone = alone();
+    let e = env("npc_leap", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
+        local function body(x)
+            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end }
+        end
+        function N.alive() return true end
+        function N.disp() return 1 end
+        function N.nearest_player() end
+        function CONDS(dist)
+            local en = body(dist)
+            local st = { e = body(0), enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, onground = true, melee = { range = 50 }, radius = 16, def = { leap = { min = 200, max = 300 } } }
+            AI.gather(st, 0)
+            local why = {}
+            for c in pairs(AI.defs.SCHED_ZOMBIE_CHASE_ENEMY.ints) do if st.conds[c] then why[#why + 1] = c end end
+            return table.concat(why, " ")
+        end
+        "#,
+    );
+    assert_eq!(e.run::<String>("return CONDS(150)"), "", "too near to leap, it keeps running");
+    assert_eq!(e.run::<String>("return CONDS(250)"), "COND_CAN_RANGE_ATTACK1", "it leaps");
+    assert_eq!(e.run::<String>("return CONDS(60)"), "COND_CAN_MELEE_ATTACK1", "it strikes");
 }
 
 /// The fields of an NPC based on lemni_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
@@ -578,6 +644,7 @@ fn the_engine_does_not_call_the_entity_functions_that_an_addon_redefines() {
         E.serial, E.get, E.pos = function() return 1 end, function() end, function(i) return i, 0, 0 end
         E.setvec = function(i, k, x) if k == "origin" or k == "angles" then moved[#moved + 1] = k .. " " .. x end end
         E.c_physvalid, E.physvalid = nil, function() return true end
+        E.trace_fill, E.trace_run = nil, nil
         E.trace_n = function(x, _, _, ex) traced[#traced + 1] = x .. " " .. ex return 1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, "", 0, 0, 0, 0, 0 end
         EM.IsFlagSet, EM.GetMoveType = function() return false end, function() return MOVETYPE_VPHYSICS end
         IsValid = function(e) return e ~= nil and e ~= NULL and I.IDX[e] ~= 0 end
@@ -695,7 +762,7 @@ fn a_line_always_asks_for_the_hitboxes_and_a_hull_keeps_its_mask() {
     let masks: Vec<i64> = e.run(
         r#"
         local E, asked = I.E, {}
-        E.trace_fill = nil
+        E.trace_fill, E.trace_run = nil, nil
         E.slow_fill = function(...)
             asked[#asked + 1] = (select(13, ...))
             for k = 16, 32 do E.SLOWT[k] = 0 end
@@ -759,7 +826,7 @@ fn a_bullet_has_the_type_and_the_force_of_its_ammo() {
     e.run::<()>(
         r#"
         local E = I.E
-        E.trace_fill = nil
+        E.trace_fill, E.trace_run = nil, nil
         E.slow_fill = function() for k = 16, 32 do E.SLOWT[k] = 0 end return 1, -1 end
         IsValid = function(e) return e ~= nil and e ~= NULL end
         GetConVarNumber = function() return 1 end
@@ -804,6 +871,56 @@ fn a_bullet_has_the_type_and_the_force_of_its_ammo() {
         ("'Pistol', 1, nil, __lemni_ent(6, 1, 'other')", "668 0 0"),
     ] {
         assert_eq!(e.run::<(String, bool)>(&format!("return push({bullet})")), (force.into(), true), "{bullet}");
+    }
+}
+
+/// The pellets of a shot that hit the same entity do one damage, their sum. The hooks that scale it still run for each.
+#[test]
+fn the_pellets_of_a_shot_do_one_damage() {
+    let _alone = alone();
+    let e = env("pellets", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
+    for (name, idx) in [("shooter", 5), ("A", 6), ("B", 7)] {
+        g.set(name, wrap.call::<mlua::Value>((idx, 1, "thing")).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local E = I.E
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        GetConVarNumber = function() return 1 end
+        shooter.IsPlayer = function() return false end
+        E.serial = function() return 1 end
+        local path, shot
+        E.trace_fill, E.trace_run = nil, nil
+        E.slow_fill = function()
+            shot = shot + 1
+            for k = 16, 32 do E.SLOWT[k] = 0 end
+            E.SLOWT[17] = shot
+            return path[shot] and 0.5 or 1, path[shot] and I.IDX[path[shot]] or -1
+        end
+        E.trace_hooks = function(ent, d) scaled = scaled + 1 if d:GetDamage() == 7 then d:SetDamage(20) end return d:GetDamage() ~= 9 end
+        FindMetaTable("Entity").TakeDamageInfo = function(e, d)
+            log[#log + 1] = string.format("%s %.0f max %.0f force %.0f at %.0f", e == A and "A" or "B", d:GetDamage(), d:GetMaxDamage(), d:GetDamageForce().x, d:GetDamagePosition().x)
+        end
+        function shoot(hits, damages)
+            path, shot, scaled, log = hits, 0, 0, {}
+            local n = 0
+            shooter:FireBullets({ Num = 4, Src = Vector(0, 0, 0), Dir = Vector(1, 0, 0), Damage = 5, AmmoType = "Pistol", Callback = function(_, _, d) n = n + 1 d:SetDamage(damages[n]) d:SetMaxDamage(damages[n]) end })
+            return scaled .. ": " .. table.concat(log, ", ")
+        end
+        "#,
+    );
+    for (shot, damage) in [
+        ("{ A, A, A, A }, { 5, 5, 5, 5 }", "4: A 20 max 5 force 2672 at 4"),
+        ("{ A, A, B, A }, { 5, 6, 5, 5 }", "4: A 11 max 6 force 1336 at 2, B 5 max 5 force 668 at 3, A 5 max 5 force 668 at 4"),
+        ("{ A, nil, nil, A }, { 5, 5, 5, 5 }", "2: A 10 max 5 force 1336 at 4"),
+        ("{ A, A }, { 9, 5 }", "2: A 5 max 5 force 668 at 2"),
+        ("{}, { 5, 5, 5, 5 }", "0: "),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return shoot({shot})")), damage, "{shot}");
     }
 }
 

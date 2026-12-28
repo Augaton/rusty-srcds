@@ -232,7 +232,7 @@ local function define(class, new)
 			st.fovdot = new.fovdot
 			st.caps = new.caps or 0
 			-- Without this, npc.lua would turn aim_yaw and aim_pitch back to 0.
-			if st.m then st.m.__haslook = false end
+			if st.m then st.m.__look = false end
 			if new.start then new.start(st, now) end
 		end
 		new.think(st, now)

@@ -1071,3 +1071,23 @@ fn absurd_values_neither_freeze_nor_break_the_step() {
         }
     }
 }
+
+/// A thrown prop reports its contact with an NPC. A player who walks into the NPC does not: both are shadows.
+#[test]
+fn shadows_do_not_report_their_contacts() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let hull = CollisionShape::cuboid([-13.0, -13.0, 0.0], [13.0, 13.0, 72.0]);
+    world.add_body_with(&hull, physics::MotionType::Kinematic, &physics::BodyParams { mass: 85.0, ..Default::default() }, [0.0; 3], [0.0; 3], 1).unwrap();
+    let player = world.add_player_shadow(2, [-60.0, 0.0, 0.0], [-16.0, -16.0, 0.0], [16.0, 16.0, 72.0], 85.0).unwrap();
+    let prop = world.add_body(&CollisionShape::cuboid([-14.0; 3], [14.0; 3]), 30.0, [60.0, 0.0, 36.0], [0.0; 3], 3).unwrap();
+    world.set_velocity(prop, [-400.0, 0.0, 0.0]);
+    let mut seen = Vec::new();
+    for tick in 1..60 {
+        world.player_update(player, [-60.0 + 3.0 * tick as f32, 0.0, 0.0], [200.0, 0.0, 0.0], DT, None, true, true);
+        world.step(DT);
+        seen.extend(world.contacts_started().iter().map(|c| (c.user_a.min(c.user_b), c.user_a.max(c.user_b))));
+    }
+    assert!(seen.contains(&(1, 3)), "the prop and the NPC: {seen:?}");
+    assert!(!seen.contains(&(1, 2)), "the player and the NPC: {seen:?}");
+}

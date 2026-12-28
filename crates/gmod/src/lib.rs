@@ -692,7 +692,7 @@ impl Runtime {
             unsafe { lj_itern_nyi = 1 };
         }
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
-        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=16000\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
+        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=60000\", \"tryside=1\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
         if crate::env_flag("LEMNI_DEVPROF") {
             crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util, profile = __lemni_jitprofile_early }", "=lemni_devprof").exec()?;
         }

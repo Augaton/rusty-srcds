@@ -2048,10 +2048,11 @@ local DATADESC_SET = {
 	m_target = function(e, v) state(e).kv.target = tostring(v) end,
 	m_bClientSideAnimation = function(e, v) local i = ix(e) if i then E.setint(i, "prop:m_bClientSideAnimation", (v and v ~= 0) and 1 or 0) end end,
 }
+DATADESC.m_flLastDamageTime = function(e) if e:IsNPC() then return e:GetLastDamageTime() - CurTime() end end
 I.DATADESC, I.DATADESC_SET = DATADESC, DATADESC_SET
 local prev_giv, prev_gst = EntityMeta.GetInternalVariable, EntityMeta.GetSaveTable
 local own_giv
-local NPC_SAVE_DEFAULTS = { m_iDamageCount = 0, m_flLastDamageTime = 0, m_flLastAttackTime = 0, m_flLastEnemyTime = 0, m_flNextWeaponSearchTime = 0, m_iInteractionState = 0, m_flSumDamage = 0, m_flLastSawPlayerTime = 0 }
+local NPC_SAVE_DEFAULTS = { m_iDamageCount = 0, m_flLastAttackTime = 0, m_flLastEnemyTime = 0, m_flNextWeaponSearchTime = 0, m_iInteractionState = 0, m_flSumDamage = 0, m_flLastSawPlayerTime = 0 }
 function EntityMeta:GetInternalVariable(k)
 	k = tostring(k)
 	local r = own_giv(self, k)

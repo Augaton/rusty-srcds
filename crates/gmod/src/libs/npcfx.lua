@@ -239,6 +239,11 @@ local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot,
 end
 
 local base_collide = __lemni_phys_collide
+-- Whether phys_extra has something to do: most contacts are between a prop and the world, and cost no table.
+local function player_or_breakable(i, dt)
+	if i <= 0 then return false end
+	return i <= game.MaxPlayers() or dt > 0.05 and BREAKABLE_PROPS[CLASSES[wrap(i)] or ""] ~= nil
+end
 local function phys_extra(a, b, dt, px, py, pz, va, vb, pa, pb)
 	if a == b then return end
 	local maxp = game.MaxPlayers()
@@ -256,18 +261,18 @@ local function phys_extra(a, b, dt, px, py, pz, va, vb, pa, pb)
 	end
 end
 function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
-	phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz })
+	if player_or_breakable(a, dt) or player_or_breakable(b, dt) then phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz }) end
 	local ea = a > 0 and SHADOWED[a]
 	local eb = b > 0 and SHADOWED[b]
 	if ea and valid(ea) and IDX[ea] == a and a ~= b then
 		local o = wrap(b)
 		pcall(shadow_collision, ea, o, px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { bax, bay, baz })
-		return 1
+		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 1)
 	end
 	if eb and valid(eb) and IDX[eb] == b and a ~= b then
 		local o = wrap(a)
 		pcall(shadow_collision, eb, o, px, py, pz, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { avx, avy, avz }, { apx, apy, apz }, { aax, aay, aaz })
-		return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz) + 2
+		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 2)
 	end
 	return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
 end
@@ -275,7 +280,8 @@ end
 local function make_shadow(e)
 	local i = IDX[e]
 	if not i or i <= 0 or not valid(e) then return end
-	if E.setint(i, "physinit_shadow", 1) then SHADOWED[i] = e end
+	-- One that made its own box in Initialize keeps it.
+	if E.get(i, "phys_valid") == true or E.setint(i, "physinit_shadow", 1) then SHADOWED[i] = e end
 end
 __lemni_make_shadow = make_shadow
 
