@@ -92,20 +92,25 @@ local function collide(e, r, tr, dt)
 	end
 end
 
+local function spin(e, s, dt)
+	local a = s.angvel
+	if a and not a:IsZero() then e:SetAngles(e:GetAngles() + a * dt) end
+end
 local function step(e, r, dt)
 	local s, mt = STATE[e], e:GetMoveType()
 	if not FLIES[mt] then FLYING[e] = nil return end
 	if IsValid(e:GetParent()) then return end
+	if r.base then
+		r.vel = r.vel + r.base * (1 + dt * 0.5)
+		r.base, s.basevel, r.absvel = nil, nil, nil
+	end
 	if mt == NOCLIP then
+		spin(e, s, dt)
 		local v = r.absvel or r.vel
 		if not v:IsZero() then e:SetPos(e:GetPos() + v * dt) end
 		return
 	end
 	r.absvel = nil
-	if r.base then
-		r.vel = r.vel + r.base * (1 + dt * 0.5)
-		r.base, s.basevel = nil, nil
-	end
 	local vel, ground = r.vel, s.ground
 	if ground and (vel.z > 0 or not (is_world(ground) or IsValid(ground))) then
 		e:SetGroundEntity(NULL)
@@ -115,8 +120,7 @@ local function step(e, r, dt)
 	own_touches(e, r, true)
 	end_touch(e, r)
 	if not IsValid(e) then return end
-	local spin = s.angvel
-	if spin and not spin:IsZero() then e:SetAngles(e:GetAngles() + spin * dt) end
+	spin(e, s, dt)
 	local move = vel * dt
 	if mt == FLYGRAVITY and not ground then
 		local fall = fall_of(e, dt)
@@ -172,7 +176,8 @@ function EntityMeta:SetLocalVelocity(v)
 	local r = record(self)
 	r.vel, r.absvel = V(v.x, v.y, v.z), nil
 end
--- On the stock server the next step of a flight starts again from the local velocity: this one is only read back.
+-- On the stock server the next step of a flight starts again from the local velocity: this one is only read back,
+-- except by MOVETYPE_NOCLIP, which follows it until the next SetVelocity or SetLocalVelocity.
 local base_setabs = EntityMeta.SetAbsVelocity
 function EntityMeta:SetAbsVelocity(v)
 	if not FLYING[self] then return base_setabs(self, v) end

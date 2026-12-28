@@ -442,6 +442,7 @@ fn what_flies_falls_slides_bounces_and_rests() {
     assert_eq!(shown("local e = fly(5, Vector(100, 0, 0)) e:SetGravity(0.5) run(11) return { shown(e:GetVelocity()), shown(e:GetPos()) }"), ["100.00 0.00 -49.50", "16.50 0.00 45.92"], "half gravity");
     assert_eq!(shown("local e = fly(4, Vector(0, 0, 0)) e:SetVelocity(Vector(100, 0, 0)) run(1) return { shown(e:GetVelocity()) }"), ["100.75 0.00 0.00"], "impulse");
     assert_eq!(shown("local e = fly(4, Vector(100, 0, 0)) e:SetAbsVelocity(Vector(0, 80, 0)) run(7) return { shown(e:GetVelocity()) }"), ["100.00 0.00 0.00"], "absolute velocity");
+    assert_eq!(shown("local e = fly(8, Vector(0, 0, 0)) e:SetVelocity(Vector(500, 0, 100)) run(1) return { shown(e:GetVelocity()), shown(e:GetPos()) }"), ["503.75 0.00 100.75", "7.56 0.00 51.51"], "noclip");
     // It slides on the floor at 0.8 of its speed and touches it again at every tick.
     assert_eq!(e.run::<(String, i64, i64)>("local e, c = fly(5, Vector(150, 0, 0)) run(60) local x, n = e:GetPos().x, c.start run(10) return shown(e:GetPos() - Vector(x, 0, 0)), c.start - n, c.start - c.stop"), ("18.00 0.00 0.00".into(), 10, 1));
     // It keeps a fifth of its speed at the first bounce, then rests: one last touch, that ends when it is removed.
