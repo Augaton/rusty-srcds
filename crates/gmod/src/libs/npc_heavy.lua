@@ -13,7 +13,7 @@ local floor, abs, min, max, random = math.floor, math.abs, math.min, math.max, m
 local sin, cos, rad, deg, atan2, sqrt = math.sin, math.cos, math.rad, math.deg, math.atan2, math.sqrt
 local band, bor = bit.band, bit.bor
 
-local DMG_GENERIC, DMG_BULLET, DMG_BLAST, DMG_NEVERGIB, DMG_AIRBOAT, DMG_DISSOLVE, DMG_NOFORCE = 0, 2, 64, 4096, 33554432, 67108864, 2048
+local DMG_GENERIC, DMG_BULLET, DMG_BLAST, DMG_NEVERGIB, DMG_AIRBOAT, DMG_DISSOLVE, DMG_NOFORCE, DMG_BUCKSHOT = 0, 2, 64, 4096, 33554432, 67108864, 2048, 536870912
 local MASK_SHOT, MASK_NPCSOLID = 1174421507, 33701899
 local FL_NOTARGET = 65536
 local HARMLESS_EXPLOSION = "1065" -- the spawn flags of env_explosion: no damage, no smoke, no sparks, no light
@@ -24,6 +24,29 @@ local function norm(a) a = a % 360 return a > 180 and a - 360 or a end
 local function clamp(x, lo, hi) return x < lo and lo or x > hi and hi or x end
 local function setting(name, def) local cv = GetConVar(name) return cv and cv:GetFloat() or def end
 local function is_class(e, c) return IsValid(e) and e:GetClass() == c end
+
+-- What a unit does with an attack whose trace hit it, before any hook. False: nothing gets through, and no hook runs.
+-- `resist` comes after the hooks and also for the damage that has no trace.
+do
+	local function blast_or_airboat(dmg, t) return band(t, bor(DMG_BLAST, DMG_AIRBOAT)) ~= 0 end
+	local TRACED = {
+		npc_strider = function(dmg, t, group) if band(t, DMG_BULLET) ~= 0 and group ~= 1 then dmg:SetDamage(0.01) end end,
+		npc_helicopter = function(dmg, t) return band(t, DMG_AIRBOAT) ~= 0 or is_class(dmg:GetInflictor(), "rpg_missile") or is_class(dmg:GetAttacker(), "rpg_missile") end,
+		npc_combinegunship = blast_or_airboat,
+		npc_combinedropship = blast_or_airboat,
+		npc_hunter = function(dmg, t)
+			if band(t, DMG_BUCKSHOT) ~= 0 then dmg:ScaleDamage(setting("sk_hunter_buckshot_damage_scale", 0.5))
+			elseif band(t, bor(DMG_BULLET, DMG_NEVERGIB)) ~= 0 then dmg:ScaleDamage(game.GetAmmoName(dmg:GetAmmoType()) == "357" and 1.16 or setting("sk_hunter_bullet_damage_scale", 0.6)) end
+		end,
+		npc_antlionguard = function(dmg, t)
+			if band(t, DMG_BUCKSHOT) ~= 0 then dmg:ScaleDamage(0.5) elseif band(t, DMG_BULLET) ~= 0 then dmg:ScaleDamage(0.25) end
+		end,
+	}
+	E.npc_traced = function(ent, dmg, group)
+		local f = TRACED[ent:GetClass()]
+		return not f or f(dmg, dmg:GetDamageType(), group) ~= false
+	end
+end
 
 -- The enemy, if it was in view a moment ago: an NPC looks around only a few times per second.
 local function seen(st, now)

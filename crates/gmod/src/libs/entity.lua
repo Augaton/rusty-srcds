@@ -3381,6 +3381,7 @@ E.trace_attack = function(ent, dmg, dir, tr)
 		if ent.SetLastHitGroup then ent:SetLastHitGroup(group) end
 		if __lemni_prun("ScalePlayerDamage", ent, group, dmg) == true then return end
 	elseif ent:IsNPC() then
+		if not E.npc_traced(ent, dmg, group) then return end
 		E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
 		__lemni_prun("ScaleNPCDamage", ent, group, dmg)
 	else
@@ -3685,7 +3686,8 @@ do
 						f.force = dir * scale
 						f.pos = Vector(pos.x, pos.y, pos.z)
 					end
-					if direct then
+					-- On stock the legs and the body of a strider are entities of their own, which stop the trace.
+					if direct and e:GetClass() ~= "npc_strider" then
 						-- Only the hooks of players and of scripted entities get the trace.
 						local t, tr = TABLES[e], NO_GROUP
 						if e:IsPlayer() or t and rawget(t, "OnTraceAttack") then

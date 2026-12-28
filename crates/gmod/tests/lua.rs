@@ -848,9 +848,11 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
     g.set("I", ienv.get::<mlua::Table>("__lemni_int").unwrap()).unwrap();
     e.run::<()>(
         r#"
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        function GetConVar() end
         function attack(kind, group, answers)
             local seen, setint = {}, I.E.setint
-            local ent = { IsPlayer = function() return kind == "player" end, IsNPC = function() return kind == "npc" end }
+            local ent = { IsPlayer = function() return kind == "player" end, IsNPC = function() return kind:sub(1, 3) == "npc" end, GetClass = function() return kind end }
             ent.SetLastHitGroup = function(_, g) seen[#seen + 1] = "last " .. g end
             ent.TakeDamageInfo = function(_, d) seen[#seen + 1] = "damage " .. d:GetDamage() .. " max " .. d:GetMaxDamage() end
             if kind == "scripted" then I.TABLES[ent] = { OnTraceAttack = function(_, d) seen[#seen + 1] = "OnTraceAttack" d:ScaleDamage(0.5) return true end } end
@@ -862,6 +864,7 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
             end }
             local d = DamageInfo()
             d:SetDamage(10)
+            d:SetDamageType(answers.type or 0)
             I.E.setint = function() end
             I.E.trace_attack(ent, d, Vector(1, 0, 0), { HitGroup = group })
             I.E.setint = setint
@@ -876,6 +879,16 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
         ("attack('player', 2, { PlayerTraceAttack = true })", "PlayerTraceAttack"),
         ("attack('player', 2, { ScalePlayerDamage = true })", "PlayerTraceAttack, last 2, ScalePlayerDamage"),
         ("attack('npc', 0, { scale = 2, ScaleNPCDamage = true })", "ScaleNPCDamage, damage 20 max 20"),
+        ("attack('npc_helicopter', 0, { type = 64 })", ""),
+        ("attack('npc_helicopter', 0, { type = 33554432 })", "ScaleNPCDamage, damage 10 max 10"),
+        ("attack('npc_combinegunship', 0, { type = 2 })", ""),
+        ("attack('npc_combinegunship', 0, { type = 64 })", "ScaleNPCDamage, damage 10 max 10"),
+        ("attack('npc_strider', 2, { type = 2 })", "ScaleNPCDamage, damage 0.01 max 0.01"),
+        ("attack('npc_strider', 1, { type = 2 })", "ScaleNPCDamage, damage 10 max 10"),
+        ("attack('npc_hunter', 0, { type = 536870914 })", "ScaleNPCDamage, damage 5 max 5"),
+        ("attack('npc_hunter', 0, { type = 2 })", "ScaleNPCDamage, damage 6 max 6"),
+        ("attack('npc_antlionguard', 0, { type = 2 })", "ScaleNPCDamage, damage 2.5 max 2.5"),
+        ("attack('npc_antlionguard', 0, { type = 128 })", "ScaleNPCDamage, damage 10 max 10"),
         ("attack('scripted', 0, {})", "OnTraceAttack, damage 5 max 5"),
         ("attack('prop', 0, {})", "damage 10 max 10"),
     ] {
