@@ -69,7 +69,7 @@ local NW = {
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 700, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
 	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 1800, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
 	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 2500, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
-	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 3, burst = { 1, 1 }, rest = { 2.5, 4 }, sound = "Weapon_RPG.NPC_Single", clip = 1, range = 3000, minrange = 256, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
+	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 3000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
 }
@@ -173,7 +173,7 @@ DEFS = {
 	npc_antlionguard = { model = "models/antlion_guard.mdl", hull = 7, hp = { "sk_antlionguard_health", 500 }, cls = 4, blood = 4, brain = "human", eye = 80,
 		snd = { idle = "NPC_AntlionGuard.GrowlIdle", alert = "NPC_AntlionGuard.Roar", pain = "NPC_AntlionGuard.Pain_Roar", die = "NPC_AntlionGuard.Die" },
 		melee = { range = 90, dmg = { "sk_antlionguard_dmg_shove", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_AntlionGuard.Shove", hit = "NPC_AntlionGuard.HitHard", hitfrac = 0.4, cooldown = 1, knock = 600, knockup = 300 } },
-	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, cls = 25, blood = 1, brain = "human", eye = 80,
+	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, heavy = 44, cls = 25, blood = 1, brain = "human", eye = 80,
 		snd = { idle = "NPC_Hunter.Idle", alert = "NPC_Hunter.Alert", pain = "NPC_Hunter.Pain", die = "NPC_Hunter.Death" },
 		melee = { range = 80, dmg = { "sk_hunter_dmg_one_slash", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Hunter.MeleeAnnounce", hit = "NPC_Hunter.MeleeHit", hitfrac = 0.4, cooldown = 1, knock = 400 } },
 	npc_stalker = { model = "models/stalker.mdl", hull = 0, hp = { "sk_stalker_health", 50 }, cls = 17, blood = 0, brain = "human", eye = 60,
@@ -1678,18 +1678,24 @@ local function fire_tick(st, now)
 		if g then st.e:RestartGesture(g) end
 	end
 	if not E.sync_clip(st) then
-		st.clip = (st.clip or wd.clip or 30) - 1
-		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		-- A clip of -1 means no magazine, as for a player: nothing to count nor to reload.
+		st.clip = st.clip or wd.clip or 30
+		if st.clip > 0 then
+			st.clip = st.clip - 1
+			if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		end
 	end
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
 	st.next_shot = now + (cshot and 0.8 or (wd.rate or 0.1))
-	if st.burst_left <= 0 or st.clip <= 0 then
+	if st.burst_left <= 0 or st.clip == 0 then
 		st.firing = false
 		local rest = wd.rest or { 0.3, 0.6 }
 		if cshot then rest = { 1.2, 1.5 } end
+		-- Soldiers do not rest between two rockets: they only wait for the end of the last one, see AI.gather.
+		if wd.rocket and st.class == "npc_combine_s" then rest = { 0, 0 } end
 		st.next_fire = now + rest[1] + random() * (rest[2] - rest[1])
-		if st.clip <= 0 then st.need_reload = true end
+		if st.clip == 0 then st.need_reload = true end
 	end
 end
 
@@ -2395,6 +2401,10 @@ local function npc_damage(st, dmg)
 	local hp = e:Health() - whole
 	E.setint(st.idx, "health", hp)
 	if IsValid(attacker) and (attacker:IsNPC() or attacker:IsPlayer()) then st.last_dmg = CurTime() end
+	-- A wound shows at once, and AI.gather keeps it for the next think.
+	st.heavy = amt > (st.def.heavy or 20) or st.hurt ~= nil and st.heavy
+	st.hurt = CurTime()
+	st.conds.COND_LIGHT_DAMAGE, st.conds.COND_HEAVY_DAMAGE = true, st.heavy or nil
 	if IsValid(attacker) and attacker ~= e then
 		st.last_attacker = attacker
 		local d = disp(st, attacker)
@@ -2598,6 +2608,7 @@ local function npc_init(e, class, def)
 	if eq and eq ~= "" and eq ~= "none" and eq ~= "0" then npc_give(st, eq) end
 	init_poses(st)
 	play(st, def.brain == "turret" and "closed" or (def.fly and "fly" or "idle"), true)
+	if def.spawned then def.spawned(st) end
 	return st
 end
 
@@ -3609,11 +3620,6 @@ function NPCMeta:CapabilitiesClear() local st = npc_st(self) local s = st or sta
 function NPCMeta:CapabilitiesGet() local st = npc_st(self) local s = st or STATE[self] return s and s.caps or 0 end
 function NPCMeta:CapabilitiesHas(c) return bit.band(self:CapabilitiesGet(), tonumber(c) or 0) ~= 0 end
 
-function NPCMeta:SetCondition(c) local st = npc_st(self) if st then st.conds[c] = true end end
-function NPCMeta:ClearCondition(c) local st = npc_st(self) if st then st.conds[c] = nil end end
-function NPCMeta:HasCondition(c) local st = npc_st(self) return st ~= nil and st.conds[c] == true end
-function NPCMeta:ConditionName(c) return "COND_" .. tostring(c) end
-function NPCMeta:ConditionID(name) return tonumber(tostring(name):match("(%d+)")) or -1 end
 function NPCMeta:SetIgnoreConditions() end
 function NPCMeta:RemoveIgnoreConditions() end
 
@@ -3909,8 +3915,8 @@ function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 e
 
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
-	sync_clip = E.sync_clip, npc_line = E.npc_line, start_burst = start_burst, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
-	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from,
+	sync_clip = E.sync_clip, npc_line = E.npc_line, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
+	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from, candidates = candidates,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
 	TASKID = TASKID, TASKNAMES = TASKNAMES }

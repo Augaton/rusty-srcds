@@ -108,7 +108,7 @@ DrGBase updates the AI of all its NextBots in the same tick, once per second, on
 
 ## NPC base, 1.3.4
 
-Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../README.md#npc-base) and on `npc_vj_creature_base`. Nobody dies. The 8 players are bots made with `player.CreateNextBot`, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../docs/addons.md#npc-base) and on `npc_vj_creature_base`. Nobody dies. The 8 players are bots made with `player.CreateNextBot`, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
 
 | | VJ Base CPU | `lemni_npc` CPU | VJ Base, blows | `lemni_npc`, blows |
 |---|---:|---:|---:|---:|

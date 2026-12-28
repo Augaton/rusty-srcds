@@ -246,6 +246,8 @@ pub struct SeqDesc {
     pub activity_name: String,
     pub flags: i32,
     pub actweight: i32,
+    pub bbmin: V3,
+    pub bbmax: V3,
     pub groupsize: [i32; 2],
     pub paramindex: [i32; 2],
     pub paramstart: [f32; 2],
@@ -433,6 +435,8 @@ impl Hdr {
                 activity_name: r.relstr(s, r.i32(s + 8)),
                 flags: r.i32(s + 12),
                 actweight: r.i32(s + 20),
+                bbmin: r.v3(s + 32),
+                bbmax: r.v3(s + 44),
                 groupsize,
                 paramindex: [r.i32(s + 76), r.i32(s + 80)],
                 paramstart: [r.f32(s + 84), r.f32(s + 88)],
@@ -939,6 +943,11 @@ impl Studio {
 
     pub fn num_seq(&self) -> usize {
         self.seq.len()
+    }
+
+    /// How far from its origin the model gets, over all of its sequences.
+    pub fn reach(&self) -> f32 {
+        (0..self.num_seq() as i32).map(|i| self.seqdesc(i)).map(|s| (0..3).map(|k| s.bbmin[k].abs().max(s.bbmax[k].abs()).powi(2)).sum::<f32>()).fold(0.0, f32::max).sqrt()
     }
 
     pub fn seqdesc(&self, i: i32) -> &SeqDesc {

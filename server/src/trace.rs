@@ -1,4 +1,5 @@
 use crate::game::{Game, EHANDLE_INVALID, TABLE_MODELPRECACHE};
+use crate::ragdoll::{FSOLID_CUSTOMBOXTEST, FSOLID_CUSTOMRAYTEST};
 use gmod::engine::{TraceHit, TraceQuery};
 use sendtable::Value;
 
@@ -263,12 +264,32 @@ fn hitbox_studio(g: &Game, idx: usize) -> Option<(std::sync::Arc<mdl::studio::St
     Some((st, set))
 }
 
-/// A line against the hitboxes. A hull stops at the collision box instead.
+/// A line, or the hull of an entity whose solid flags ask for it, against the hitboxes. The other hulls stop at the
+/// collision box instead.
 fn test_hitboxes(g: &Game, idx: usize, st: &mdl::studio::Studio, set: usize, q: &TraceQuery) -> Option<mdl::studio::StudioTrace> {
     let bones = g.setup_bones(idx)?;
     let delta = [q.end[0] - q.start[0], q.end[1] - q.start[1], q.end[2] - q.start[2]];
     let (origin, _) = g.anim_origin_angles(idx);
-    mdl::studio::trace_to_studio(st, set, &bones, q.start, delta, [0.0; 3], true, q.mask, origin, g.anim_model_scale(idx))
+    let line = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
+    let start = std::array::from_fn(|k| q.start[k] + (q.mins[k] + q.maxs[k]) * 0.5);
+    let extents = std::array::from_fn(|k| (q.maxs[k] - q.mins[k]) * 0.5);
+    mdl::studio::trace_to_studio(st, set, &bones, start, delta, extents, line, q.mask, origin, g.anim_model_scale(idx))
+}
+
+/// The nearest hit on the body of a large unit: its hitboxes, and the solids that follow its bones.
+fn test_large_unit(g: &Game, idx: usize, q: &TraceQuery) -> Option<mdl::studio::StudioTrace> {
+    let (st, set) = hitbox_studio(g, idx)?;
+    let mut best = test_hitboxes(g, idx, &st, set, q);
+    let bones = g.setup_bones(idx)?;
+    for f in g.followers(idx, &st).iter() {
+        let Some(m) = bones.get(f.bone) else { continue };
+        let Some(hull) = physics::BodyHull::at(&f.shape, [m[0][3], m[1][3], m[2][3]], crate::ragdoll::matrix_quat(m)) else { continue };
+        let Some((fraction, normal, startsolid)) = hull.sweep(q.start, q.end, q.mins, q.maxs) else { continue };
+        if best.as_ref().is_none_or(|b| fraction < b.fraction || startsolid && !b.startsolid) {
+            best = Some(mdl::studio::StudioTrace { fraction, normal, startsolid, allsolid: startsolid, hitgroup: f.group, physicsbone: f.solid, bone: f.bone as i32, contents: CONTENTS_SOLID, ..Default::default() });
+        }
+    }
+    best
 }
 
 /// What traces have to look at, by entity number. It follows the entities that change instead of being built again.
@@ -386,6 +407,13 @@ fn trace_candidate(g: &Game, bidx: &[ClassIdx], idx: usize) -> Option<(Cand, boo
                             radius = r2.sqrt() + 4.0;
                         }
                     }
+                }
+            }
+            // The hitboxes of these are the target, and they go far out of the box.
+            if ci.npc && fi(e, ci.solid_flags) & (FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST) != 0 {
+                if let Some(st) = g.studio_for(idx) {
+                    radius = radius.max(st.reach() * g.anim_model_scale(idx) + HITBOX_REACH);
+                    bounded = false;
                 }
             }
         }
@@ -870,7 +898,14 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             let mut studio: Option<mdl::studio::StudioTrace> = None;
             let mut hbhit: Option<crate::hitbox::HitboxHit> = None;
             let hb_mode = npc && line && q.mask & CONTENTS_HITBOX != 0 && brush.is_none();
-            let hit = if hb_mode {
+            let custom = if line { FSOLID_CUSTOMRAYTEST } else { FSOLID_CUSTOMBOXTEST };
+            let hit = if npc && brush.is_none() && fi(e, cix.solid_flags) & custom != 0 {
+                // The box of a large unit is only a part of its body: neither lines nor hulls look at it.
+                let Some(tr) = test_large_unit(g, idx, q) else { continue };
+                let h = (tr.fraction, tr.normal, tr.startsolid);
+                studio = Some(tr);
+                Some(h)
+            } else if hb_mode {
                 let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
                 let pad = HITBOX_REACH;
                 let bmin = [a[0] + origin[0] - pad, a[1] + origin[1] - pad, a[2] + origin[2] - pad];
@@ -1047,7 +1082,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     if let Some(tr) = &studio {
                         best.allsolid = tr.allsolid;
                         best.contents = tr.contents;
-                        best.surface_flags = SURF_HITBOX;
+                        best.surface_flags = if tr.contents & CONTENTS_HITBOX != 0 { SURF_HITBOX } else { 0 };
                         best.hitgroup = tr.hitgroup;
                         best.hitbox = tr.hitbox;
                         best.physics_bone = tr.physicsbone;
@@ -1549,5 +1584,55 @@ mod tests {
         }
         assert_eq!((shoot(0.0, 46.0, 0.0, shot), shoot(24.0, 22.0, 0.0, shot)), ((1, 1), (1, 4)), "the head and the arm of the player");
         assert_eq!((shoot(500.0, 46.0, 0.0, shot), shoot(524.0, 22.0, 0.0, shot)), (NOTHING, NOTHING), "those of the entity");
+    }
+
+    #[test]
+    fn the_hitboxes_of_a_large_unit_stop_lines_and_hulls_out_of_its_box() {
+        use mdl::studio::{Bone, Hdr, HdrSource, HitBox, HitboxSet, SeqDesc, Studio};
+        struct NoFiles;
+        impl HdrSource for NoFiles {
+            fn hdr(&mut self, _: &str) -> Option<std::sync::Arc<Hdr>> {
+                None
+            }
+        }
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        for id in 0..=TABLE_MODELPRECACHE {
+            g.tables.create("", 16, None);
+            for model in ["", "large.mdl"] {
+                g.tables.tables[id].add(model, None, 0).unwrap();
+            }
+        }
+        // Nothing in the middle, and a tail 300 units away.
+        let boxes = vec![HitBox { bone: 0, group: 3, bbmin: [-10.0, 280.0, -10.0], bbmax: [10.0, 320.0, 10.0], ..Default::default() }];
+        let bones = vec![Bone { parent: -1, contents: 1, ..Default::default() }];
+        let seqs = vec![SeqDesc { bbmin: [-10.0, -10.0, -10.0], bbmax: [10.0, 320.0, 10.0], ..Default::default() }];
+        let hdr = Hdr { bones, seqs, hitbox_sets: vec![HitboxSet { boxes, ..Default::default() }], ..Default::default() };
+        g.anim.by_mi.lock().insert(1, Some(std::sync::Arc::new(Studio::build(std::sync::Arc::new(hdr), &mut NoFiles))));
+        let class = g.world.class_index("CAI_BaseNPC").unwrap();
+        g.world.spawn_at(100, class, None);
+        for (name, v) in [("m_vecOrigin", [0.0; 3]), ("m_vecMins", [-38.0; 3]), ("m_vecMaxs", [38.0; 3])] {
+            g.world.set(100, name, Value::Vector(v));
+        }
+        g.world.set(100, "m_nModelIndex", Value::Int(1));
+        g.world.set(100, "m_nSolidType", Value::Int(2));
+        let serial = g.world.ents[100].as_ref().unwrap().serial;
+        g.anim.bone_cache.lock().insert(100, (g.anim_curtime(), serial, "large.mdl".into(), std::sync::Arc::new(vec![mdl::math::IDENTITY])));
+        let shoot = |g: &Game, y: f32, half: f32| {
+            let r = trace(g, &TraceQuery { collision_group: 0, start: [-600.0, y, 0.0], end: [600.0, y, 0.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, filter: Vec::new(), ignore_world: true, world_only: false });
+            (r.entity, r.hitgroup)
+        };
+        // And a solid that follows the bone, on the other side.
+        let shape = physics::CollisionShape::cuboid([-5.0, -205.0, -5.0], [5.0, -195.0, 5.0]);
+        let follower = crate::ragdoll::Follower { solid: 4, bone: 0, group: 7, shape };
+        crate::ragdoll::FOLLOWERS.lock().insert("large.mdl".into(), std::sync::Arc::new(vec![follower]));
+        const NOTHING: (i32, i32) = (-1, 0);
+        assert_eq!((shoot(&g, 0.0, 0.0), shoot(&g, 300.0, 0.0)), ((100, 0), NOTHING), "an ordinary unit is its box");
+        g.world.set(100, "m_usSolidFlags", Value::Int(3));
+        assert_eq!((shoot(&g, 0.0, 0.0), shoot(&g, 300.0, 0.0)), (NOTHING, (100, 3)), "a line");
+        assert_eq!((shoot(&g, 0.0, 16.0), shoot(&g, 270.0, 0.0), shoot(&g, 270.0, 16.0)), (NOTHING, NOTHING, (100, 3)), "a hull");
+        assert_eq!((shoot(&g, -200.0, 0.0), shoot(&g, -215.0, 0.0), shoot(&g, -215.0, 16.0)), ((100, 7), NOTHING, (100, 7)), "the solid of a bone");
+        g.world.set(100, "m_usSolidFlags", Value::Int(1));
+        assert_eq!((shoot(&g, 0.0, 16.0), shoot(&g, 300.0, 0.0)), ((100, 0), (100, 3)), "only lines ask for the hitboxes");
     }
 }

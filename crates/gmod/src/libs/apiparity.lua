@@ -439,6 +439,7 @@ do
 	wrapl(FMT, "Read", anyself, "File", { { 2, "n?" } })
 	for _, k in ipairs({ "Seek", "Skip", "WriteByte" }) do wrapl(FMT, k, anyself, "File", { { 2, "n" } }) end
 	wrapl(FMT, "WriteUInt64", anyself, "File", { { 2, "s" } })
+	for k, v in pairs(COND) do if k ~= "LAST_SHARED_CONDITION" then __lemni_npc_ai.COND_NAMES[v] = "COND_" .. k end end
 	local NPCM = FindMetaTable("NPC")
 	local function npc(k, spec) wrapl(NPCM, k, isEnt, "Entity", spec) end
 	for _, k in ipairs({ "CapabilitiesAdd", "CapabilitiesHas", "CapabilitiesRemove", "ClearCondition", "ConditionName", "HasCondition", "IsCurrentSchedule", "SetActivity", "SetArrivalActivity", "SetArrivalDistance", "SetArrivalSequence", "SetArrivalSpeed", "SetCondition", "SetCurrentWeaponProficiency", "SetFOV", "SetHullType", "SetIdealActivity", "SetIdealSequence", "SetIdealYaw", "SetMaxLookDistance", "SetMoveDelay", "SetMoveInterval", "SetMovementActivity", "SetMovementSequence", "SetNPCState", "SetNavType", "SetSchedule", "SetTaskStatus" }) do npc(k, { { 2, "n" } }) end
