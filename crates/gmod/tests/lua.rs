@@ -771,6 +771,53 @@ fn the_police_chooses_its_own_schedules() {
     );
 }
 
+/// An NPC remembers an enemy for 60 seconds, knows where it is for a moment after it lost sight of it, and gives up once it
+/// stands where it last knew it to be.
+#[test]
+fn npcs_remember_their_enemies_like_stock() {
+    let _alone = alone();
+    let e = env("npc_memory", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("E", ienv.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Table>("E").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL and not e.gone end
+        -- The NPC stands at 0 and last saw its enemy at 500, at time 0. The enemy is now at 900. What it knows after `ago` seconds.
+        function RECALL(class, ago, more)
+            local foe = { GetPos = function() return Vector(900, 0, 0) end, IsFlagSet = function() return more and more.notarget or false end, gone = more and more.gone }
+            local m = { first = 0, last = 0, pos = Vector(500, 0, 0), unforgettable = more and more.unforgettable }
+            local st = { class = class, enemy = foe, mem = { [foe] = m }, enemy_unreachable_t = more and more.unreachable and ago, nav_target = more and more.tol and foe, goal_tol = more and more.tol }
+            st.e = { GetPos = function() return Vector(more and more.at or 0, 0, 0) end, VisibleVec = function() return more and more.sees or false end }
+            E.recall(st, ago)
+            if not st.mem[foe] then return "forgotten" end
+            return (m.eluded and "gone from " or "at ") .. m.pos.x
+        end
+        "#,
+    );
+    for (npc, want) in [
+        ("'npc_combine_s', 1.7", "at 900"),
+        ("'npc_combine_s', 1.8", "at 500"),
+        ("'npc_combine_s', 1.7, { notarget = true }", "at 500"),
+        ("'npc_combine_s', 59.9", "at 500"),
+        ("'npc_combine_s', 60.1", "forgotten"),
+        ("'npc_combine_s', 60.1, { unforgettable = true }", "at 500"),
+        ("'npc_combine_s', 1, { gone = true }", "forgotten"),
+        ("'npc_combine_s', 8.1, { at = 460 }", "gone from 500"),
+        ("'npc_combine_s', 7.9, { at = 460 }", "at 500"),
+        ("'npc_combine_s', 8.1, { at = 410 }", "at 500"),
+        ("'npc_antlion', 8.1, { at = 410, tol = 100 }", "gone from 500"),
+        ("'npc_combine_s', 8.1, { unreachable = true }", "gone from 500"),
+        ("'npc_combine_s', 8.1, { unreachable = true, sees = true }", "at 500"),
+        ("'npc_metropolice', 5.9", "at 900"),
+        ("'npc_antlionguard', 59.9", "at 900"),
+        ("'npc_antlionguard', 119.9", "at 500"),
+        ("'npc_antlionguard', 120.1", "forgotten"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return RECALL({npc})")), want, "{npc}");
+    }
+}
+
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
 #[test]
 fn fast_zombies_chase_below_their_shortest_leap() {

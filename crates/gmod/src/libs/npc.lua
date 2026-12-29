@@ -667,7 +667,27 @@ remember = function(st, c, now)
 	if now - m.last > 0.5 then m.reacquired = now end
 	m.last = now
 	m.pos = c:GetPos()
+	m.seen, m.eluded = m.pos, nil
 	return m
+end
+-- For how many seconds an NPC still knows where an enemy is once it no longer sees it (SetFreeKnowledgeDuration); 1.75 for the others.
+E.KNOWS = {
+	npc_metropolice = 6, npc_zombie = 6, npc_zombie_torso = 6, npc_fastzombie = 6, npc_fastzombie_torso = 6, npc_poisonzombie = 6, npc_zombine = 6,
+	npc_headcrab = 5, npc_headcrab_fast = 5, npc_headcrab_black = 5, npc_hunter = 10, npc_manhack = 30, npc_rollermine = 30, npc_antlionguard = 60,
+}
+-- What an NPC still knows of its enemies (CAI_Enemies::RefreshMemories), and whether its enemy got away: it is no longer
+-- where the NPC last knew it to be. An enemy that got away is only chosen again once it is seen.
+function E.recall(st, now)
+	local knows, keeps = E.KNOWS[st.class] or 1.75, st.class == "npc_antlionguard" and 120 or 60
+	for c, m in pairs(st.mem) do
+		local ago = now - m.last
+		if not IsValid(c) or ago > keeps and not m.unforgettable then st.mem[c] = nil
+		elseif ago <= knows and not c:IsFlagSet(65536) then m.pos = c:GetPos() end -- FL_NOTARGET
+	end
+	local m = IsValid(st.enemy) and st.mem[st.enemy]
+	-- A wide NPC stops further from its goal than 48 units.
+	local near = st.nav_target == st.enemy and max(48, st.goal_tol or 0) or 48
+	if m and now - m.last > 8 and (dist2d(m.pos, st.e:GetPos()) <= near or now - (st.enemy_unreachable_t or -10) < 2 and not st.e:VisibleVec(m.pos)) then m.eluded = true end
 end
 
 -- The field of view of each class, as the cosine of its half (m_flFieldOfView); 0.5 for the others.
@@ -744,21 +764,19 @@ local function sense(st, now)
 	end
 	-- An NPC keeps a living enemy as long as its schedule does not stop for a new one.
 	if best and best ~= st.enemy and not (st.cur and st.brain == "sched" and not st.cur.def.ints.COND_NEW_ENEMY and IsValid(st.enemy) and alive(st.enemy)) then set_enemy(st, best, now) end
+	E.recall(st, now)
 	local en = st.enemy
 	if IsValid(en) then
 		local d = disp(st, en)
 		local m = st.mem[en]
-		if not alive(en) or (d ~= D_HT and d ~= D_FR) or not m or now - m.last > 15 then
+		if not alive(en) or (d ~= D_HT and d ~= D_FR) or not m or m.eluded then
 			st.enemy = NULL
-			st.mem[en] = nil
+			if not alive(en) then st.mem[en] = nil end
 			if st.npcstate ~= 4 then st.npcstate = 2 end
 			st.alert_until = now + 5
 		end
 	elseif st.enemy ~= NULL then
 		st.enemy = NULL
-	end
-	for c, m in pairs(st.mem) do
-		if not IsValid(c) or now - m.last > 30 then st.mem[c] = nil end
 	end
 end
 
@@ -1097,7 +1115,9 @@ local function ground_tick(st, now, dt)
 			stop_move(st)
 		elseif now >= (st.next_track or 0) then
 			st.next_track = now + 0.2
-			local tp = nt:GetPos()
+			-- It goes to where it knows its enemy to be, not to where it is.
+			local m = nt == st.enemy and st.mem[nt]
+			local tp = m and m.pos or nt:GetPos()
 			if dist2d(tp, pos) <= (st.goal_tol or 24) and abs(tp.z - pos.z) < 72 then
 				arrive(st)
 				return
@@ -3353,15 +3373,15 @@ function NPCMeta:HasEnemyMemory(e) local st = npc_st(self) return st ~= nil and 
 function NPCMeta:HasEnemyEluded(e) local st = npc_st(self) local m = st and IsValid(e) and st.mem[e] or nil return m ~= nil and m.eluded == true end
 function NPCMeta:MarkEnemyAsEluded() local st = npc_st(self) local m = st and IsValid(st.enemy) and st.mem[st.enemy] if m then m.eluded = true end end
 function NPCMeta:GetEnemyLastKnownPos(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and V(m.pos.x, m.pos.y, m.pos.z) or V(0, 0, 0) end
-NPCMeta.GetEnemyLastSeenPos = NPCMeta.GetEnemyLastKnownPos
+function NPCMeta:GetEnemyLastSeenPos(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and V(m.seen.x, m.seen.y, m.seen.z) or V(0, 0, 0) end
 function NPCMeta:GetEnemyLastTimeSeen(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and m.last or 0 end
 function NPCMeta:GetEnemyFirstTimeSeen(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and m.first or 0 end
 function NPCMeta:GetTimeEnemyLastReacquired(e) return self:GetEnemyLastTimeSeen(e) end
 function NPCMeta:GetKnownEnemies() local st = npc_st(self) local out = {} if st then for c in pairs(st.mem) do if IsValid(c) then out[#out + 1] = c end end end return out end
 function NPCMeta:GetKnownEnemyCount() return #self:GetKnownEnemies() end
 function NPCMeta:IgnoreEnemyUntil(e, t) local st = npc_st(self) if st and IsValid(e) then st.ignore[e] = true timer.Simple(math.max(0, (t or CurTime()) - CurTime()), function() if st.ignore then st.ignore[e] = nil end end) end end
-function NPCMeta:IsUnforgettable(e) return false end
-function NPCMeta:SetUnforgettable(e, b) end
+function NPCMeta:IsUnforgettable(e) local st = npc_st(self) local m = st and IsValid(e) and st.mem[e] return m and m.unforgettable == true or false end
+function NPCMeta:SetUnforgettable(e, b) local st = npc_st(self) local m = st and IsValid(e) and st.mem[e] if m then m.unforgettable = b ~= false end end
 function NPCMeta:MarkTookDamageFromEnemy(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] if m then m.dmg = CurTime() end end
 function NPCMeta:GetLastTimeTookDamageFromEnemy(e) local st = npc_st(self) e = e or (st and st.enemy) local m = st and IsValid(e) and st.mem[e] return m and m.dmg or 0 end
 -- Only the damage of an NPC or a player counts (CAI_BaseNPC::OnTakeDamage_Alive).

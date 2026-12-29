@@ -1069,7 +1069,7 @@ local function path_task(getpos, target_fn)
 		return false
 	end
 end
-T.TASK_GET_PATH_TO_ENEMY = path_task(enemy_pos, function(st) return st.enemy end)
+T.TASK_GET_PATH_TO_ENEMY = path_task(enemy_lkp, function(st) return st.enemy end)
 T.TASK_GET_CHASE_PATH_TO_ENEMY = T.TASK_GET_PATH_TO_ENEMY
 T.TASK_GET_PATH_TO_ENEMY_LKP = path_task(enemy_lkp)
 T.TASK_GET_PATH_TO_ENEMY_CORPSE = path_task(function(st) return st.lastenemypos end)
@@ -1094,7 +1094,8 @@ end
 local function los_task(flank)
 	return function(st, a)
 		if not IsValid(st.enemy) then return false end
-		local threat = enemy_lkp(st)
+		-- From where the enemy really is, seen or not, as on stock.
+		local threat = enemy_pos(st)
 		local eye = threat + (st.enemy:EyePos() - st.enemy:GetPos())
 		-- It looks for a place within 1024 units of the enemy, even with a weapon that reaches further.
 		local maxd = min((st.wdef and st.wdef.range) or 2000, st.maxrange or 1024)
