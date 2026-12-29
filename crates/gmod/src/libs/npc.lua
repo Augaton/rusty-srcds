@@ -670,6 +670,13 @@ remember = function(st, c, now)
 	return m
 end
 
+-- The field of view of each class, as the cosine of its half (m_flFieldOfView); 0.5 for the others.
+E.FOV = {
+	npc_combine_s = -0.2, npc_metropolice = -0.2, npc_citizen = 0.02, npc_alyx = 0.02, npc_barney = 0.02, npc_vortigaunt = 0.02, npc_fisherman = 0.02, npc_monk = -0.707,
+	npc_zombie = 0.2, npc_zombie_torso = 0.2, npc_fastzombie = 0.2, npc_fastzombie_torso = 0.2, npc_poisonzombie = 0.2, npc_zombine = 0.2, npc_cscanner = 0.2, npc_clawscanner = 0.2,
+	npc_antlion = -0.7, npc_antlion_worker = -0.7, npc_antlionguard = -0.4, npc_hunter = 0, npc_stalker = 0.1, npc_turret_floor = 0.4, npc_turret_ceiling = 0,
+	npc_rollermine = -1, npc_manhack = -1, npc_crow = -1, npc_pigeon = -1, npc_seagull = -1, npc_ichthyosaur = -0.707,
+}
 E.SEEN, E.SCORES = {}, {}
 local function sense(st, now)
 	if (st.thinkn or 99) < (st.sense_n or 0) then return end
@@ -708,8 +715,8 @@ local function sense(st, now)
 					if not d then d = hostile and CLS[k] == 1 and c:IsPlayer() and D_HT or E.class_disp(st, CLS[k], NAME[k]) end
 				end
 				if d == D_HT or d == D_FR then
-					local score = sqrt(d2) - (pri or 0) * 100
-					if CI[k] == enemy then score = score * 0.7 end
+					-- The highest priority, then the nearest (BestEnemy in the code of Valve).
+					local score = sqrt(d2) - (pri or 0) * 65536
 					n = n + 1
 					L[n], S[n] = k, score
 				end
@@ -735,7 +742,8 @@ local function sense(st, now)
 			if valid(c) and visible_from(st, eye, c) then remember(st, c, now) best = best or c end
 		end
 	end
-	if best and best ~= st.enemy then set_enemy(st, best, now) end
+	-- An NPC keeps a living enemy as long as its schedule does not stop for a new one.
+	if best and best ~= st.enemy and not (st.cur and st.brain == "sched" and not st.cur.def.ints.COND_NEW_ENEMY and IsValid(st.enemy) and alive(st.enemy)) then set_enemy(st, best, now) end
 	local en = st.enemy
 	if IsValid(en) then
 		local d = disp(st, en)
@@ -2453,7 +2461,7 @@ local function base_npc_state(e, def, class)
 	st.yawspeed = def.yawspeed or (def.fly and 360 or 240)
 	st.npcstate = 0
 	st.lookdist = def.lookdist or 2048
-	st.fovdot = 0.5
+	st.fovdot = E.FOV[class] or 0.5
 	st.onground = def.fly and true or false
 	st.fly = def.fly
 	st.step = def.step or 18

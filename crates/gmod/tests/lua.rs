@@ -407,7 +407,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         function FIRE(class)
             local foe, rocket = body(900), {}
             local gun = setmetatable({ shoot = function(st) st.missile = rocket end }, { __index = N.NW.weapon_rpg })
-            local st = { e = body(0), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
+            local st = { e = body(0), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
             N.fire_tick(st, 100)
             assert(st.missile == rocket and not st.firing, "it did not fire")
             local flying = AI.gather(st, 100.1).COND_CAN_RANGE_ATTACK1 == true
@@ -417,12 +417,12 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         end
         function REACH(x, z)
             local foe = body(x, z)
-            local C = AI.gather({ e = body(0), class = "npc_citizen", enemy = foe, mem = { [foe] = { last = 100 } }, def = {}, wdef = N.NW.weapon_rpg }, 100)
+            local C = AI.gather({ e = body(0), class = "npc_citizen", enemy = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }, 100)
             return C.COND_TOO_CLOSE_TO_ATTACK == true, C.COND_CAN_RANGE_ATTACK1 == true
         end
         function CLOSE(class)
             local foe = body(300)
-            local st = { e = body(0), class = class, enemy = foe, prev_enemy = foe, npcstate = 3, mem = { [foe] = { last = 100, first = 0 } }, memory = {}, def = {}, wdef = N.NW.weapon_rpg }
+            local st = { e = body(0), class = class, enemy = foe, prev_enemy = foe, npcstate = 3, mem = { [foe] = { last = 100, first = 0 } }, memory = {}, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }
             AI.gather(st, 100)
             return AI.CLASS[class].select(st)
         end
@@ -637,7 +637,7 @@ fn weapons_have_a_maximum_range() {
         SHOTGUN = { t = "shotgun", range = 500 }
         function CONDS(dist, maxrange)
             local en = body(dist)
-            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, maxrange = maxrange, prof_forced = true }
+            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, fovdot = 0.5, maxrange = maxrange, prof_forced = true }
             E.npc_hold(st, GUN, SHOTGUN)
             AI.gather(st, 0)
             for _, c in ipairs({ "CAN_RANGE_ATTACK1", "TOO_FAR_TO_ATTACK", "ENEMY_TOO_FAR" }) do if st.conds["COND_" .. c] then return c end end
@@ -666,6 +666,53 @@ fn weapons_have_a_maximum_range() {
     assert_eq!(e.run::<String>("return FAIL('SCHED_CHASE_ENEMY', { COND_SEE_ENEMY = true })"), "none");
 }
 
+/// An NPC sees its enemy when it is inside the field of view of its class. Behind it, nothing hides the enemy either: the
+/// NPC turns around instead of shooting.
+#[test]
+fn npcs_see_in_front_of_them() {
+    let _alone = alone();
+    let e = env("npc_view", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    g.set("E", ienv.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Table>("E").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        function N.alive() return true end
+        function N.disp() return 1 end
+        function N.nearest_player() end
+        function N.sync_clip() end
+        function N.has_act() return false end
+        function N.target_pos(e) return e:GetPos() end
+        function AI.test_shoot() return true end
+        -- What an NPC knows of an enemy at this angle, last in line of sight `ago` seconds before, and what it does.
+        function LOOK(class, angle, ago)
+            local a = math.rad(angle)
+            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, GetForward = function() return Vector(1, 0, 0) end }
+            local e = { GetPos = function() return Vector(0, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end }
+            local st = { e = e, idx = 5, class = class, fovdot = E.FOV[class] or 0.5, enemy = en, prev_enemy = en, mem = { [en] = { first = 0, last = -ago } }, def = {}, wdef = { t = "rpg", range = 6000 }, npcstate = 3 }
+            local C = AI.gather(st, 0)
+            local o = {} for _, c in ipairs({ "SEE_ENEMY", "HAVE_ENEMY_LOS", "ENEMY_OCCLUDED", "CAN_RANGE_ATTACK1" }) do if C["COND_" .. c] then o[#o + 1] = c end end
+            return table.concat(o, " "), AI.select_base(st)
+        end
+        "#,
+    );
+    let front = "SEE_ENEMY HAVE_ENEMY_LOS CAN_RANGE_ATTACK1";
+    for (class, angle, ago, conds, sched) in [
+        ("npc_combine_s", 0, 0, front, "SCHED_RANGE_ATTACK1"),
+        ("npc_combine_s", 95, 0, "SEE_ENEMY HAVE_ENEMY_LOS", "SCHED_COMBAT_FACE"),
+        ("npc_combine_s", 105, 0, "HAVE_ENEMY_LOS", "SCHED_COMBAT_FACE"),
+        ("npc_zombie", 80, 0, "HAVE_ENEMY_LOS", "SCHED_COMBAT_FACE"),
+        ("npc_rollermine", 180, 0, "SEE_ENEMY HAVE_ENEMY_LOS", "SCHED_COMBAT_FACE"),
+        ("npc_combine_s", 180, 1, "ENEMY_OCCLUDED", "SCHED_ESTABLISH_LINE_OF_FIRE"),
+    ] {
+        let got = e.run::<(String, String)>(&format!("return LOOK('{class}', {angle}, {ago})"));
+        assert_eq!(got, (conds.to_string(), sched.to_string()), "{class} at {angle} degrees, {ago} s ago");
+    }
+}
+
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
 #[test]
 fn fast_zombies_chase_below_their_shortest_leap() {
@@ -686,7 +733,7 @@ fn fast_zombies_chase_below_their_shortest_leap() {
         function N.nearest_player() end
         function CONDS(dist)
             local en = body(dist)
-            local st = { e = body(0), enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, onground = true, melee = { range = 50 }, radius = 16, def = { leap = { min = 200, max = 300 } } }
+            local st = { e = body(0), enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, onground = true, fovdot = 0.2, melee = { range = 50 }, radius = 16, def = { leap = { min = 200, max = 300 } } }
             AI.gather(st, 0)
             local why = {}
             for c in pairs(AI.defs.SCHED_ZOMBIE_CHASE_ENEMY.ints) do if st.conds[c] then why[#why + 1] = c end end

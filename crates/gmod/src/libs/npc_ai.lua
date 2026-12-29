@@ -606,12 +606,14 @@ function AI.gather(st, now)
 	local e = st.e
 	if IsValid(en) then
 		local m = st.mem[en]
-		local seen = m and (now - m.last) < 0.6
-		if seen then C.COND_SEE_ENEMY = true C.COND_HAVE_ENEMY_LOS = true else C.COND_ENEMY_OCCLUDED = true end
+		local dist, dot, along, dz = geometry(e, en)
+		local los = m and (now - m.last) < 0.6
+		-- With an enemy behind it, nothing hides the enemy, but the NPC does not see it.
+		local seen = los and dot >= st.fovdot
+		if los then C.COND_HAVE_ENEMY_LOS = true C.COND_SEE_ENEMY = seen else C.COND_ENEMY_OCCLUDED = true end
 		if st.prev_enemy ~= en then C.COND_NEW_ENEMY = true end
 		if not I.alive(en) then C.COND_ENEMY_DEAD = true end
 		if seen and I.disp(st, en) == D_FR then C.COND_SEE_FEAR = true end
-		local dist, dot, along, dz = geometry(e, en)
 		if along < -0.7 * dist then C.COND_ENEMY_FACING_ME = true elseif along > 0.7 * dist then C.COND_BEHIND_ENEMY = true end
 		if seen then
 			if has_gun(st) then
