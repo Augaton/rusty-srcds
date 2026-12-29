@@ -112,7 +112,7 @@ Toutes les options et les commandes sont dans [Configuration et commandes consol
 
 ## Différences avec le serveur d'origine
 
-Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.4 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
+Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.7 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
 
 **Modules binaires**
 
@@ -121,9 +121,7 @@ Le but est de se comporter comme le serveur d'origine, pour que les addons et le
 **PNJ**
 
 - Le strider ne marche pas et n'a pas de canon, le hunter ne charge pas, et l'hélicoptère d'attaque ne lâche pas de bombes. Les grandes unités ne fument pas quand elles sont endommagées.
-- Les zombies prennent tous les dégâts de la chevrotine, contre 62,5 % sur l'original.
-- Le vortigaunt prend tous les dégâts des balles, des coups tranchants et des explosions au torse et au ventre, contre la moitié sur l'original.
-- Les dégâts d'écrasement (`DMG_CRUSH`) blessent les hunters et les gardes fourmilions. Sur l'original, ils ne leur font rien.
+- La bernacle n'attrape personne.
 
 **Armes**
 

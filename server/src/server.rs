@@ -772,7 +772,7 @@ Server Number: {}
             let mut filter: Vec<u32> = Vec::new();
             let mut hit_ent = 0usize;
             for _ in 0..32 {
-                let q = gmod::engine::TraceQuery { start, end, mins: [0.0; 3], maxs: [0.0; 3], mask: 0x200400B, filter: filter.clone(), ignore_world: false, world_only: false, collision_group: 0 };
+                let q = gmod::engine::TraceQuery { start, end, mins: [0.0; 3], maxs: [0.0; 3], mask: 0x200400B, filter: filter.clone(), ignore_world: false, world_only: false, sight: false, collision_group: 0 };
                 let tr = crate::trace::trace(&g, &q);
                 if tr.entity <= 0 || tr.fraction >= 1.0 && !tr.startsolid {
                     break;

@@ -119,6 +119,8 @@ pub struct Game {
     pub next_user_id: i32,
     pub transmit_override: rustc_hash::FxHashMap<usize, u8>,
     pub prevent_transmit: rustc_hash::FxHashMap<usize, Vec<usize>>,
+    /// The entities other than players that hide nothing from NPCs.
+    pub see_past: rustc_hash::FxHashSet<u32>,
     pub find_cache: (u64, Vec<(u32, bool, [f64; 3], [f64; 3])>),
     pub find_grid: (rustc_hash::FxHashMap<(i32, i32), Vec<u32>>, Vec<u32>),
     pub human_cache: (u32, bool),
@@ -208,6 +210,7 @@ impl Game {
             next_user_id: 2,
             transmit_override: Default::default(),
             prevent_transmit: Default::default(),
+            see_past: Default::default(),
             find_cache: (0, Vec::new()),
             find_grid: (Default::default(), Vec::new()),
             human_cache: (u32::MAX, true),
@@ -634,6 +637,10 @@ impl GameEngine {
             }
             k if k.starts_with("phys") => {
                 return crate::phys::phys_set(&mut g, idx, k, v);
+            }
+            "hides" => {
+                if matches!(v, EVal::Int(0)) { g.see_past.insert(index) } else { g.see_past.remove(&index) };
+                return true;
             }
             "animtime" => {
                 g.touch_animtime(idx);
@@ -1442,6 +1449,7 @@ impl Engine for GameEngine {
         g.classnames.remove(&idx);
         g.map_entities.remove(&idx);
         g.transmit_override.remove(&idx);
+        g.see_past.remove(&(idx as u32));
         g.prevent_transmit.remove(&idx);
         for v in g.prevent_transmit.values_mut() {
             v.retain(|&p| p != idx);

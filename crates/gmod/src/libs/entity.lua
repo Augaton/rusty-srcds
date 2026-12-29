@@ -20,13 +20,19 @@ local TABLES = setmetatable({}, { __mode = "k" })
 local CLASSES = setmetatable({}, { __mode = "k" })
 local cache = {}
 
-local function kind_for(class)
+local kind_for
+do
+-- Named like NPCs, but simple entities on stock.
+local NOT_NPC = { npc_maker = true, npc_template_maker = true, npc_antlion_template_maker = true, npc_grenade_frag = true, npc_handgrenade = true, npc_contactgrenade = true, npc_concussiongrenade = true,
+	npc_grenade_bugbait = true, npc_satchel = true, npc_tripmine = true, npc_heli_avoidsphere = true, npc_heli_avoidbox = true, npc_heli_nobomb = true }
+function kind_for(class)
 	if class == "player" then return "Player" end
 	if (class:sub(1, 7) == "weapon_" and class ~= "weapon_striderbuster") or class == "gmod_tool" or class == "gmod_camera" then return "Weapon" end
 	if weapons and weapons.GetStored and weapons.GetStored(class) then return "Weapon" end
-	if class:sub(1, 4) == "npc_" then return "NPC" end
+	if class:sub(1, 4) == "npc_" and not NOT_NPC[class] then return "NPC" end
 	if class:sub(1, 13) == "prop_vehicle_" then return "Vehicle" end
 	return "Entity"
+end
 end
 
 local function lookup(meta, self, k)
@@ -490,6 +496,8 @@ function EntityMeta:EyePos()
 	local p = self:GetPos()
 	local i = IDX[self]
 	local mv = E.MV
+	local eye = i and i > 128 and E.npc_eye and E.npc_eye(self, i)
+	if eye then return eye end
 	if i and mv and i > 128 and i < 8192 then
 		local sl = E.MSLOT["prop:m_vecViewOffset[2]"]
 		if sl == nil then sl = E.mslot("prop:m_vecViewOffset[2]") end
@@ -2383,8 +2391,8 @@ end
 function EntityMeta:SequenceDuration(i)
 	local m = emdl(self)
 	if not m then return 0 end
-	if i == nil then i = num(self, "prop:m_nSequence") end
-	local s = m.sequences[(tonumber(i) or 0) + 1]
+	if type(i) ~= "number" then i = num(self, "prop:m_nSequence") end
+	local s = m.sequences[i + 1]
 	return s and s.duration or 0.1
 end
 function EntityMeta:GetSequenceActivityName(i) local m = emdl(self) local s = m and m.sequences[(tonumber(i) or 0) + 1] return s and s.act or "" end
@@ -3423,7 +3431,9 @@ E.trace_hooks = function(ent, dmg, dir, tr)
 		if ent.SetLastHitGroup then ent:SetLastHitGroup(group) end
 		if __lemni_prun("ScalePlayerDamage", ent, group, dmg) == true then return false end
 	elseif ent:IsNPC() then
-		if not E.npc_traced(ent, dmg, group) then return end
+		local through
+		through, group = E.npc_traced(ent, dmg, group)
+		if not through then return end
 		E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
 		__lemni_prun("ScaleNPCDamage", ent, group, dmg)
 	else
@@ -5513,6 +5523,7 @@ local function throw_grenade(ply, w)
 	ply:RemoveAmmo(1, id)
 	local g = ents.Create("npc_grenade_frag")
 	if not IsValid(g) then return end
+	state(g).weapon_moves = true
 	g:SetModel("models/Items/grenadeAmmo.mdl")
 	g:SetPos(ply:GetShootPos() + ply:GetAimVector() * 18)
 	g:SetAngles(ply:EyeAngles())
@@ -5556,6 +5567,7 @@ local function fire_bolt(ply, w)
 	w:SetClip1(clip - 1)
 	local b = ents.Create("crossbow_bolt")
 	if not IsValid(b) then return end
+	state(b).weapon_moves = true
 	b:SetModel("models/crossbow_bolt.mdl")
 	local dir = ply:GetAimVector()
 	b:SetPos(ply:GetShootPos() + dir * 16)

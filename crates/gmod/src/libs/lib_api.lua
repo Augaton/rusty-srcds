@@ -334,29 +334,39 @@ function sound.AddSoundOverrides(path)
 		end
 	end
 end
+-- The sounds that NPCs hear.
 local HINTS = {}
-function sound.EmitHint(hint, pos, volume, duration, owner)
-	HINTS[#HINTS + 1] = { type = floor(tonumber(hint) or 0), origin = V(pos.x, pos.y, pos.z), volume = tonumber(volume) or 0, expiration = CurTime() + (tonumber(duration) or 0), owner = IsValid(owner) and owner or NULL }
+I.HINTS = HINTS
+-- With `again`, the sound replaces the last one of its owner.
+function I.add_hint(kind, pos, volume, duration, owner, again)
+	local h = { type = kind, origin = V(pos.x, pos.y, pos.z), volume = volume, expiration = CurTime() + duration, owner = owner, owned = IsValid(owner), again = again }
+	if again then
+		for k = 1, #HINTS do if HINTS[k].again and HINTS[k].owner == owner then HINTS[k] = h return end end
+	end
+	HINTS[#HINTS + 1] = h
 end
-function sound.GetLoudestSoundHint(types, pos)
+-- The nearest sound of this type that reaches `pos` and does not come from `but`. A sound goes with its owner.
+function I.nearest_hint(kind, pos, but)
 	local now = CurTime()
-	local best, bv
-	local keep = {}
-	for _, h in ipairs(HINTS) do
-		if h.expiration >= now then
-			keep[#keep + 1] = h
-			if band(h.type, floor(tonumber(types) or 0)) ~= 0 then
-				local d = h.origin:Distance(pos)
-				if d <= h.volume then
-					local v = h.volume - d
-					if not bv or v > bv then best, bv = h, v end
-				end
-			end
+	local best, bd
+	for k = #HINTS, 1, -1 do
+		local h = HINTS[k]
+		if h.expiration < now or h.owned and not IsValid(h.owner) then
+			table.remove(HINTS, k)
+		elseif h.type == kind and (not but or h.owner ~= but) then
+			local d = h.origin:Distance(pos)
+			if d <= h.volume and (not bd or d < bd) then best, bd = h, d end
 		end
 	end
-	HINTS = keep
+	return best
+end
+function sound.EmitHint(hint, pos, volume, duration, owner)
+	I.add_hint(floor(tonumber(hint) or 0), pos, tonumber(volume) or 0, tonumber(duration) or 0, IsValid(owner) and owner or NULL)
+end
+function sound.GetLoudestSoundHint(types, pos)
+	local best = I.nearest_hint(floor(tonumber(types) or 0), pos)
 	if not best then return nil end
-	return { type = best.type, origin = best.origin, volume = best.volume, expires = best.expiration, owner = best.owner }
+	return { type = best.type, origin = best.origin, volume = best.volume, expiration = best.expiration, expires = true, channel = 0, owner = best.owner, target = NULL }
 end
 function util.PrecacheSound(s) end
 
@@ -450,6 +460,9 @@ function ents.FindAlongRay(s, e, mins, maxs)
 	mins = mins or V(0, 0, 0)
 	maxs = maxs or V(0, 0, 0)
 	local min, max = math.min, math.max
+	-- The engine files each entity under a box one unit larger on every side.
+	local one = V(1, 1, 1)
+	mins, maxs = mins - one, maxs + one
 	-- The native search keeps what is near the ray, the exact test is only done on that.
 	local near = ents.FindInBox(V(min(s.x, e.x) + mins.x, min(s.y, e.y) + mins.y, min(s.z, e.z) + mins.z), V(max(s.x, e.x) + maxs.x, max(s.y, e.y) + maxs.y, max(s.z, e.z) + maxs.z))
 	for i = 1, #near do

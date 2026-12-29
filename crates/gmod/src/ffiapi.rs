@@ -280,6 +280,7 @@ extern "C" fn trace_ffi(buf: *mut f64, filt: *const u32, nfilt: i32, mask: i32, 
         filter,
         ignore_world: flags & 1 != 0,
         world_only: flags & 2 != 0,
+        sight: flags & 4 != 0,
     };
     let h = with(crate::engine::TraceHit::default(), |e| e.trace(&q));
     let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);

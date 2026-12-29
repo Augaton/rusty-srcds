@@ -27,6 +27,7 @@ impl EngWorld {
             filter: Vec::new(),
             ignore_world: false,
             world_only: true,
+            sight: false,
         };
         self.0.lock().trace(&q)
     }

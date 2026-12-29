@@ -1068,6 +1068,12 @@ CL.weapon_pistol = {
 }
 
 end
+-- A projectile that this file moves: projectiles.lua leaves it alone.
+function I.own_projectile(class)
+	local e = ents.Create(class)
+	if IsValid(e) then state(e).weapon_moves = true end
+	return e
+end
 do
 local function smg_grenade(W)
 	local ply = W.ply
@@ -1075,7 +1081,7 @@ local function smg_grenade(W)
 	local a = ply:EyeAngles()
 	local P = W.P
 	local dir = Angle(a.p + P.pa[1], a.y + P.pa[2], a.r + P.pa[3]):Forward()
-	local g = ents.Create("grenade_ar2")
+	local g = I.own_projectile("grenade_ar2")
 	if not IsValid(g) then return end
 	g:SetModel("models/Weapons/ar2_grenade.mdl")
 	g:SetPos(src)
@@ -1126,22 +1132,26 @@ CL.weapon_smg1 = {
 
 end
 do
-local function combine_ball(W, src, vel)
+-- Without `ply`, the attacker of the ball is itself, and it goes through the owner it may get later.
+function I.launch_ball(ply, src, vel, radius, die, most)
 	local b = ents.Create("prop_combine_ball")
 	if not IsValid(b) then return end
 	b:SetModel("models/effects/combineball.mdl")
 	b:SetPos(src)
-	b:SetOwner(W.ply)
+	if IsValid(ply) then b:SetOwner(ply) end
 	b:Spawn()
 	local i = IDX[b]
 	if i then
 		E.setint(i, "prop:m_bEmit", 1)
-		E.setnum(i, "prop:m_flRadius", 10)
+		E.setnum(i, "prop:m_flRadius", radius)
 		E.setint(i, "prop:m_bHeld", 0)
 		E.setint(i, "prop:m_bLaunched", 1)
 	end
+	b:SetCollisionGroup(24) -- HL2COLLISION_GROUP_COMBINE_BALL
+	b:SetSaveValue("m_nState", 3) -- STATE_THROWN
 	b:EmitSound("NPC_CombineBall.Launch")
-	__lemni_hl2_proj_add(b, { kind = "cball", vel = vel, ply = W.ply, die = W.t + 4, bounces = 0 })
+	__lemni_hl2_proj_add(b, { kind = "cball", vel = vel, npc = IsValid(ply) and ply:IsNPC(), ply = IsValid(ply) and ply or nil, radius = radius, die = die, bounces = 0, most = most })
+	return b
 end
 local function ar2_delayed(W)
 	local S, t, ply = W.s, W.t, W.ply
@@ -1152,7 +1162,7 @@ local function ar2_delayed(W)
 	ply:MuzzleFlash()
 	wsound(W, "double_shot")
 	local src = ply:GetShootPos()
-	combine_ball(W, src, aim(W) * 1000)
+	I.launch_ball(ply, src, aim(W) * 1000, 10, t + 4)
 	if ply.ScreenFade then ply:ScreenFade(SCREENFADE and SCREENFADE.IN or 1, Color(255, 255, 255, 64), 0.1, 0) end
 	view_punch(ply, shared_int("ar2pax", -8, -12), shared_int("ar2pay", 1, 2), 0)
 	take(W, 1, W.a2)
@@ -1436,7 +1446,7 @@ local function xbow_charger(W, st)
 	end
 end
 local function xbow_bolt(W, src, ang, vel)
-	local b = ents.Create("crossbow_bolt")
+	local b = I.own_projectile("crossbow_bolt")
 	if not IsValid(b) then return end
 	b:SetModel("models/crossbow_bolt.mdl")
 	b:SetPos(src)
@@ -1698,7 +1708,7 @@ local function check_throw_pos(ply, eye, src)
 	return src
 end
 local function frag_create(W, src, ang, vel, angvel)
-	local g = ents.Create("npc_grenade_frag")
+	local g = I.own_projectile("npc_grenade_frag")
 	if not IsValid(g) then return end
 	g:SetModel("models/weapons/w_grenade.mdl")
 	g:SetPos(src)
@@ -1712,6 +1722,7 @@ local function frag_create(W, src, ang, vel, angvel)
 		ph:SetVelocity(vel)
 		ph:AddAngleVelocity(angvel)
 	end
+	I.grenade_glow(g)
 	__lemni_hl2_proj_add(g, { kind = "frag", ply = W.ply, weapon = W.e, fuse = W.t + 2.5, dmg = W.D.damage > 0 and W.D.damage or 150, radius = 250, phys = true })
 end
 local function frag_throw(W)
@@ -2445,7 +2456,36 @@ STEP.missile = function(p, dt, t)
 	e:SetAngles(p.dir:Angle())
 	return true
 end
+-- What makes NPCs run: a grenade 1.5 s before it goes off, and where the grenade of an SMG will be in half a second.
+function I.grenade_lies(p, e, boom, t)
+	if t >= (p.blip_at or 0) then
+		p.blip_at = t + (t < boom - 1.5 and 1 or 0.3)
+		e:EmitSound("Grenade.Blip")
+	end
+	if p.warned or t < boom - 1.5 then return end
+	p.warned = true
+	I.add_hint(8, e:GetPos(), 400, 1.5, e) -- SOUND_DANGER
+end
+function I.grenade_flies(p, e, vel, t)
+	if t < (p.warn_at or 0) then return end
+	p.warn_at, p.warn_radius = t + 0.05, min((p.warn_radius or 100) + 15, 310)
+	I.add_hint(8, e:GetPos() + (vel or e:GetVelocity()) * 0.5, p.warn_radius, 0.2, e, true)
+end
+-- The red light of a grenade and its trail.
+function I.grenade_glow(g)
+	local fuse = g:LookupAttachment("fuse")
+	local s = ents.Create("env_sprite")
+	if IsValid(s) then
+		for k, v in pairs({ model = "sprites/redglow1.vmt", scale = "0.2", rendermode = "3", rendercolor = "255 255 255", renderamt = "200", renderfx = "14", GlowProxySize = "4", spawnflags = "1" }) do s:SetKeyValue(k, v) end
+		s:SetPos(g:GetPos())
+		s:SetParent(g, fuse)
+		s:Spawn()
+		g:DeleteOnRemove(s)
+	end
+	util.SpriteTrail(g, fuse, Color(255, 0, 0, 255), true, 8, 1, 0.5, 0, "sprites/bluelaser1.vmt")
+end
 STEP.frag = function(p, dt, t)
+	I.grenade_lies(p, p.e, p.fuse, t)
 	if t >= p.fuse then
 		proj_explode(p, p.e:GetPos(), p.dmg, p.radius)
 		return false
@@ -2454,6 +2494,7 @@ STEP.frag = function(p, dt, t)
 end
 STEP.ar2grenade = function(p, dt, t)
 	local e = p.e
+	I.grenade_flies(p, e, p.vel, t)
 	if t > p.die then proj_explode(p, e:GetPos(), p.dmg, p.radius) return false end
 	local tr, to = proj_move(p, dt, { e, p.ply })
 	if tr.Hit then
@@ -2465,26 +2506,75 @@ STEP.ar2grenade = function(p, dt, t)
 	e:SetAngles(p.vel:Angle())
 	return true
 end
+function I.burst_ball(e)
+	local ed = EffectData()
+	ed:SetOrigin(e:GetPos())
+	util.Effect("cball_explode", ed, true)
+	e:EmitSound("NPC_CombineBall.Explosion")
+	e:Remove()
+end
+-- After a bounce on a wall, a ball goes on towards an enemy that is nearly in its way. Once the one of a player has struck
+-- somebody, it goes to the nearest one before it.
+function I.ball_seeks(p, from)
+	local dir, best, bd = p.vel:GetNormalized(), nil, p.struck and 512 or 2304
+	for _, x in ipairs(ents.FindInSphere(from, bd)) do
+		if x:IsNPC() and x:GetClass() ~= "npc_strider" or x:IsPlayer() then
+			local c = x:WorldSpaceCenter()
+			local to = c - from
+			local d = to:Length()
+			if d < bd and d > 0 and dir:Dot(to) > (p.struck and 0 or 0.966 * d) and I.ball_wants(p, x, c) then best, bd = to / d, d end
+		end
+	end
+	if best then p.vel = best * p.vel:Length() end
+end
+function I.ball_wants(p, x, c)
+	if x:Health() <= 0 or x:IsEffectActive(32) then return false end -- EF_NODRAW
+	if p.npc then return IsValid(p.ply) and x:GetClass() ~= p.ply:GetClass() end
+	local cls = x:Classify()
+	if cls >= 1 and cls <= 3 or x:GetClass() == "npc_bullseye" then return false end -- players and their allies
+	local tr = util.TraceLine({ start = p.e:GetPos(), endpos = c, mask = MASK_SOLID_, filter = p.e })
+	return tr.Fraction >= 1 or tr.Entity == x
+end
 STEP.cball = function(p, dt, t)
 	local e = p.e
-	local function boom()
-		local ed = EffectData()
-		ed:SetOrigin(e:GetPos())
-		util.Effect("cball_explode", ed, true)
-		e:EmitSound("NPC_CombineBall.Explosion")
-		e:Remove()
-	end
-	if t > p.die then boom() return false end
+	if t > p.die or p.most and p.bounces > p.most then I.burst_ball(e) return false end
 	local from = e:GetPos()
 	local to = from + p.vel * dt
 	p.skip = p.skip or { e, p.ply }
-	local tr = util.TraceHull({ start = from, endpos = to, mins = Vector(-10, -10, -10), maxs = Vector(10, 10, 10), filter = p.skip, mask = MASK_SHOT_ })
+	if not p.ply then
+		local o = e:GetOwner()
+		p.skip[2] = IsValid(o) and o or e
+	end
+	local r = p.radius
+	local tr = util.TraceHull({ start = from, endpos = to, mins = Vector(-r, -r, -r), maxs = Vector(r, r, r), filter = p.skip, mask = MASK_SHOT_ })
 	if tr.Hit then
 		local ent = tr.Entity
-		if IsValid(ent) and (ent:IsPlayer() or ent:IsNPC()) then
+		local living = IsValid(ent) and (ent:IsPlayer() or ent:IsNPC())
+		if living and p.npc then
+			if tr.StartSolid then e:SetPos(to) return true end
+			-- The ball of an NPC hurts at each contact and bounces, but spares the friends of its owner.
+			if t >= (p.hurt_at or 0) and not (ent:IsNPC() and IsValid(p.ply) and ent:Disposition(p.ply) == 3) then
+				p.hurt_at = t + 0.1
+				e:EmitSound("NPC_CombineBall.KillImpact")
+				local d = __lemni_newdmg()
+				d:SetDamage(__lemni_npc.cvnum("sk_npc_dmg_combineball", 15))
+				d:SetAttacker(IsValid(p.ply) and p.ply or e)
+				d:SetInflictor(e)
+				d:SetDamageType(DMG_DISSOLVE_)
+				d:SetDamagePosition(from)
+				d:SetDamageForce(p.vel)
+				ent:TakeDamageInfo(d)
+			end
+			p.vel = p.vel - tr.HitNormal * (2 * p.vel:Dot(tr.HitNormal))
+			e:SetPos(tr.HitPos + tr.HitNormal)
+			return true
+		end
+		if living then
+			if ent:IsNPC() then e:EmitSound("NPC_CombineBall.KillImpact") end
+			p.struck = true
 			local d = __lemni_newdmg()
-			d:SetDamage(ent:IsPlayer() and 1000 or 1000)
-			d:SetAttacker(IsValid(p.ply) and p.ply or game.GetWorld())
+			d:SetDamage(1000)
+			d:SetAttacker(IsValid(p.ply) and p.ply or not p.ply and e or game.GetWorld())
 			d:SetInflictor(e)
 			d:SetDamageType(bor(DMG_DISSOLVE_, 1))
 			d:SetDamagePosition(tr.HitPos)
@@ -2503,6 +2593,10 @@ STEP.cball = function(p, dt, t)
 		p.bounces = p.bounces + 1
 		e:EmitSound("NPC_CombineBall.Impact")
 		e:SetPos(tr.HitPos + n)
+		if p.ply and not IsValid(ent) and t >= (p.sought_at or 0) then
+			p.sought_at = t + 0.25
+			I.ball_seeks(p, tr.HitPos)
+		end
 		return true
 	end
 	e:SetPos(to)

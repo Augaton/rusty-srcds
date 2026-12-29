@@ -67,11 +67,11 @@ local NW = {
 	weapon_smg1 = { t = "smg", rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
 	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, minrange = 65, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 500, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
-	weapon_annabelle = { t = "shotgun", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 500, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
+	weapon_annabelle = { t = "shotgun", acts = "annabelle", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 500, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
 	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 1024, minrange = 65, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
 	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 6000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
-	weapon_stunstick = { t = "melee", melee = { range = 48, dmg = 20, dmgtype = DMG_CLUB + DMG_SHOCK, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_stunbaton.mdl" },
-	weapon_crowbar = { t = "melee", melee = { range = 48, dmg = 25, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0.5 }, model = "models/weapons/w_crowbar.mdl" },
+	weapon_stunstick = { t = "melee", melee = { range = 48, within = 48, lead = true, tool = true, swing = { gun = true, len = 32, mins = { -16, -16, -40 }, maxs = { 16, 16, 16 } }, dmg = { "sk_npc_dmg_stunstick", 40 }, dmgtype = DMG_SLASH, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0 }, model = "models/weapons/w_stunbaton.mdl" },
+	weapon_crowbar = { t = "melee", melee = { range = 48, within = 64, lead = true, swing = { gun = true, len = 50, mins = { -16, -16, -16 }, maxs = { 36, 36, 36 } }, dmg = { "sk_npc_dmg_crowbar", 5 }, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0 }, model = "models/weapons/w_crowbar.mdl" },
 }
 local HOLD_TO_T = { pistol = "pistol", revolver = "pistol", duel = "pistol", smg = "smg", ar2 = "ar2", crossbow = "ar2", shotgun = "shotgun", rpg = "rpg", melee = "melee", melee2 = "melee", knife = "melee", fist = "melee" }
 
@@ -83,9 +83,10 @@ local BASEACT = {
 }
 local WACT = {
 	pistol = { walk_aim = { "ACT_WALK_AIM_PISTOL" }, run_aim = { "ACT_RUN_AIM_PISTOL" }, idle = { "ACT_IDLE_PISTOL" }, angry = { "ACT_IDLE_ANGRY_PISTOL", "ACT_RANGE_ATTACK_PISTOL" }, walk = { "ACT_WALK_PISTOL" }, run = { "ACT_RUN_PISTOL" }, attack = { "ACT_RANGE_ATTACK_PISTOL" }, reload = { "ACT_RELOAD_PISTOL" } },
-	smg = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1", "ACT_IDLE_SMG1_RELAXED" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
-	ar2 = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_AR2", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_AR2", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_AR2", "ACT_WALK_RIFLE" }, run = { "ACT_RUN_AR2", "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_AR2", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_AR2", "ACT_RELOAD_SMG1" } },
+	smg = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
+	ar2 = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_AR2", "ACT_WALK_RIFLE" }, run = { "ACT_RUN_AR2", "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_AR2", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
 	shotgun = { walk_aim = { "ACT_WALK_AIM_SHOTGUN", "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_SHOTGUN", "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SHOTGUN", "ACT_IDLE_SHOTGUN_AGITATED", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SHOTGUN", "ACT_RELOAD_SMG1" } },
+	annabelle = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
 	rpg = { idle = { "ACT_IDLE_RPG" }, angry = { "ACT_IDLE_ANGRY_RPG" }, walk = { "ACT_WALK_RPG" }, run = { "ACT_RUN_RPG" }, attack = { "ACT_RANGE_ATTACK_RPG" } },
 	melee = { angry = { "ACT_IDLE_ANGRY_MELEE" }, melee = { "ACT_MELEE_ATTACK_SWING", "ACT_MELEE_ATTACK1" } },
 }
@@ -120,7 +121,8 @@ end
 local DEFS
 do
 local SND_ZOMBIE = { idle = "Zombie.Idle", alert = "Zombie.Alert", pain = "Zombie.Pain", die = "Zombie.Die" }
-local ZMELEE = function(dmgcv, dmgdef, range, snd) return { range = range or 55, dmg = { dmgcv, dmgdef }, dmgtype = DMG_SLASH, act = "melee", sound = snd and snd.attack or "Zombie.Attack", hit = snd and snd.hit or "Zombie.AttackHit", miss = snd and snd.miss or "Zombie.AttackMiss", hitfrac = 0.45, cooldown = 0.6 } end
+-- `reach`: how near the enemy has to be for the attack to begin, from the code of Valve; without it, `range` between the two boxes.
+local ZMELEE = function(dmgcv, dmgdef, range, snd) return { range = range or 55, reach = 55, dmg = { dmgcv, dmgdef }, dmgtype = DMG_SLASH, act = "melee", sound = snd and snd.attack or "Zombie.Attack", hit = snd and snd.hit or "Zombie.AttackHit", miss = snd and snd.miss or "Zombie.AttackMiss", hitfrac = 0.45, cooldown = 0.6 } end
 
 DEFS = {
 	npc_citizen = { model = citizen_model, hull = 0, hp = { "sk_citizen_health", 40 }, cls = 2, blood = 0, brain = "human", weapons = true, prof = 1, eye = 64, die = "npc_citizen.die", unarmed = "flee", ally = true },
@@ -135,48 +137,50 @@ DEFS = {
 	npc_gman = { model = "models/gman.mdl", hull = 0, hp = 8, cls = 3, brain = "static", eye = 64 },
 	npc_fisherman = { model = "models/lostcoast/fisherman/fisherman.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_dog = { model = "models/dog.mdl", hull = 2, hp = 999, cls = 3, brain = "static", eye = 70, blood = 3 },
-	npc_vortigaunt = { model = "models/vortigaunt.mdl", hull = 2, bounds = { -13, -13, 0, 13, 13, 72 }, hp = { "sk_vortigaunt_health", 100 }, cls = 18, blood = 2, brain = "human", eye = 64, ally = true,
+	npc_vortigaunt = { model = "models/vortigaunt.mdl", hull = 2, bounds = { -13, -13, 0, 13, 13, 72 }, hp = { "sk_vortigaunt_health", 100 }, cls = 18, blood = 2, brain = "human", eye = 64, ally = true, acts = { run_aim = { "ACT_RUN_AIM" }, walk_aim = { "ACT_WALK_AIM" } },
 		melee = { range = 60, dmg = { "sk_vortigaunt_dmg_claw", 10 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Vortigaunt.Swing", hit = "NPC_Vortigaunt.Claw", hitfrac = 0.4, cooldown = 0.8 },
-		zap = { range = 800, dmg = { "sk_vortigaunt_dmg_zap", 25 }, dmgtype = DMG_SHOCK, act = "zap", sound = "NPC_Vortigaunt.ZapPowerup", hit = "NPC_Vortigaunt.Shoot", hitfrac = 0.65, cooldown = 3 } },
+		-- A beam from each hand.
+		zap = { min = 32, range = 1200, beams = 2, dmg = { "sk_vortigaunt_dmg_zap", 25 }, dmgtype = DMG_SHOCK, act = "zap", sound = "NPC_Vortigaunt.ZapPowerup", hit = "NPC_Vortigaunt.Shoot", hitfrac = 0.52, cooldown = 3 } },
 	npc_combine_s = { model = "models/combine_soldier.mdl", hull = 0, hp = { "sk_combine_s_health", 50 }, cls = 9, brain = "human", weapons = true, prof = 2, eye = 64, unarmed = "melee",
-		-- 64 units between the two centres, and one blow after the other.
-		melee = { range = 35, dmg = { "sk_combine_s_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_Combine.WeaponBash", hitfrac = 0.4, cooldown = 0, knock = 250 } },
-	npc_metropolice = { model = "models/police.mdl", hull = 0, hp = { "sk_metropolice_health", 40 }, cls = 14, brain = "human", weapons = true, prof = 1, eye = 64, unarmed = "melee", die = "NPC_MetroPolice.Die", pain = "NPC_MetroPolice.Pain", alert = "NPC_MetroPolice.Alert",
-		melee = { range = 50, dmg = { "sk_metropolice_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_MetroPolice.Shove", hitfrac = 0.4, cooldown = 1.2, knock = 250 } },
+		-- One blow after the other.
+		melee = { range = 35, within = 64, swing = { one = true, len = 70, mins = { -16, -16, -18 }, maxs = { 16, 16, 18 } }, dmg = { "sk_combine_s_kick", 10 }, dmgtype = DMG_CLUB, act = "melee", hit = "NPC_Combine.WeaponBash", hitfrac = 0.48, cooldown = 0, knock = 100, knockup = 50 } },
+	npc_metropolice = { model = "models/police.mdl", hull = 0, hp = { "sk_metropolice_health", 40 }, cls = 14, brain = "human", weapons = true, prof = 1, eye = 64, unarmed = "flee", die = "NPC_MetroPolice.Die", pain = "NPC_MetroPolice.Pain", alert = "NPC_MetroPolice.Alert" }, -- it only strikes with a baton
 	npc_zombie = { model = "models/zombie/classic.mdl", hull = 0, hp = { "sk_zombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 64, snd = SND_ZOMBIE, norun = true, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 10) },
 	npc_zombie_torso = { model = "models/zombie/classic_torso.mdl", hull = 3, hp = { "sk_zombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 16, snd = SND_ZOMBIE, norun = true, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 10, 40) },
 	npc_fastzombie = { model = "models/zombie/fast.mdl", hull = 0, hp = { "sk_fastzombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 64, headcrab = { 1 },
 		snd = { idle = "NPC_FastZombie.Idle", alert = "NPC_FastZombie.AlertNear", pain = "NPC_FastZombie.Pain", die = "NPC_FastZombie.Die" },
-		melee = { range = 50, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0.15 },
-		leap = { min = 200, max = 300, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastZombie.LeapAttack", hit = "NPC_FastZombie.AttackHit", windup = 0.25, cooldown = 3, t = 0.6 } },
+		melee = { range = 50, reach = 50, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0 },
+		leap = { min = 200, max = 300, running = true, dmg = 5, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastZombie.LeapAttack", hit = "NPC_FastZombie.AttackHit", windup = 0.25, cooldown = 1.4, melee_after = 0.5, t = 0.6 } },
 	npc_fastzombie_torso = { model = "models/zombie/fast_torso.mdl", hull = 3, hp = { "sk_fastzombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 16, headcrab = { 1 },
 		snd = { idle = "NPC_FastZombie.Idle", alert = "NPC_FastZombie.AlertNear", pain = "NPC_FastZombie.Pain", die = "NPC_FastZombie.Die" },
-		melee = { range = 40, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0.2 } },
+		melee = { range = 40, reach = 50, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0 } },
 	npc_poisonzombie = { model = "models/zombie/poison.mdl", hull = 0, hp = { "sk_zombie_poison_health", 175 }, cls = 19, blood = 5, brain = "human", eye = 64, norun = true, headcrab = { 1, 2, 3, 4, 5 },
 		snd = { idle = "NPC_PoisonZombie.Idle", alert = "NPC_PoisonZombie.Alert", pain = "NPC_PoisonZombie.Pain", die = "NPC_PoisonZombie.Die" },
-		melee = { range = 60, dmg = { "sk_zombie_poison_dmg_spit", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_PoisonZombie.Attack", hit = "Zombie.AttackHit", miss = "Zombie.AttackMiss", hitfrac = 0.5, cooldown = 1 } },
+		melee = { range = 70, reach = 70, dmg = { "sk_zombie_dmg_one_slash", 10 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_PoisonZombie.Attack", hit = "Zombie.AttackHit", miss = "Zombie.AttackMiss", hitfrac = 0.5, cooldown = 0 } },
 	npc_zombine = { model = "models/zombie/zombie_soldier.mdl", fallback = "models/zombie/classic.mdl", hull = 0, hp = { "sk_zombie_soldier_health", 100 }, cls = 19, blood = 5, brain = "human", eye = 64, snd = SND_ZOMBIE, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 15) },
 	npc_headcrab = { model = "models/headcrabclassic.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_HeadCrab.Idle", alert = "NPC_HeadCrab.Alert", pain = "NPC_HeadCrab.Pain", die = "NPC_HeadCrab.Die" },
-		leap = { min = 0, max = 200, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_Headcrab.Attack", hit = "NPC_HeadCrab.Bite", windup = 0.5, cooldown = 1.2, t = 0.5 } },
+		leap = { crab = true, min = 48, max = 256, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_Headcrab.Attack", hit = "NPC_HeadCrab.Bite", cooldown = 1.2 } },
 	npc_headcrab_fast = { model = "models/headcrab.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_fast_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_FastHeadcrab.Idle", alert = "NPC_FastHeadcrab.Alert", pain = "NPC_FastHeadcrab.Pain", die = "NPC_FastHeadcrab.Die" },
-		leap = { min = 0, max = 250, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastHeadcrab.Attack", hit = "NPC_FastHeadcrab.Bite", windup = 0.25, cooldown = 0.8, t = 0.4 } },
+		leap = { crab = true, min = 48, max = 256, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastHeadcrab.Attack", hit = "NPC_FastHeadcrab.Bite", cooldown = 1.2 } },
 	npc_headcrab_black = { model = "models/headcrabblack.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_poison_health", 35 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_BlackHeadcrab.Idle", alert = "NPC_BlackHeadcrab.Alert", pain = "NPC_BlackHeadcrab.Pain", die = "NPC_BlackHeadcrab.Die" },
-		leap = { min = 0, max = 200, poison = true, dmg = { "sk_headcrab_poison_npc_damage", 20 }, dmgtype = DMG_POISON, act = "leap", sound = "NPC_BlackHeadcrab.Attack", hit = "NPC_BlackHeadcrab.Bite", windup = 0.6, cooldown = 1.5, t = 0.55 } },
+		leap = { crab = true, min = 48, max = 256, poison = true, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", telegraph = "NPC_BlackHeadcrab.Telegraph", sound = "NPC_BlackHeadcrab.Attack", hit = "NPC_BlackHeadcrab.Bite", cooldown = 1.2 } },
 	npc_antlion = { model = "models/antlion.mdl", hull = 5, collision = 31, hp = { "sk_antlion_health", 30 }, cls = 4, blood = 4, brain = "human", eye = 30, skins = 4,
 		snd = { idle = "NPC_Antlion.Idle", pain = "NPC_Antlion.Pain", die = "NPC_Antlion.Pain" },
-		melee = { range = 50, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Antlion.MeleeAttackSingle", hitfrac = 0.45, cooldown = 0.3 } },
+		melee = { range = 100, reach = 100, tall = 32, ahead = 0.5, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Antlion.MeleeAttackSingle", hit = "NPC_Antlion.MeleeAttack", slays = "npc_combine_s", hitfrac = 0.45, cooldown = 0 },
+		pounce = { reach = 64, tall = 32, min = 64, max = 175, ahead = 0.25, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, hit = "NPC_Antlion.MeleeAttack", slays = "npc_combine_s" } },
 	npc_antlion_worker = { model = "models/antlion_worker.mdl", hull = 5, hp = { "sk_antlion_worker_health", 60 }, cls = 4, blood = 6, brain = "human", eye = 30,
 		snd = { idle = "NPC_Antlion.Idle", pain = "NPC_Antlion.Pain", die = "NPC_Antlion.PoisonBurstExplode" },
-		melee = { range = 50, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Antlion.MeleeAttackSingle", hitfrac = 0.45, cooldown = 0.3 } },
+		melee = { range = 100, reach = 100, tall = 32, ahead = 0.5, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Antlion.MeleeAttackSingle", hit = "NPC_Antlion.MeleeAttack", slays = "npc_combine_s", hitfrac = 0.45, cooldown = 0 } },
 	npc_antlionguard = { model = "models/antlion_guard.mdl", hull = 7, hp = { "sk_antlionguard_health", 500 }, cls = 4, blood = 4, brain = "human", eye = 80,
 		snd = { idle = "NPC_AntlionGuard.GrowlIdle", alert = "NPC_AntlionGuard.Roar", pain = "NPC_AntlionGuard.Pain_Roar", die = "NPC_AntlionGuard.Die" },
-		melee = { range = 90, dmg = { "sk_antlionguard_dmg_shove", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_AntlionGuard.Shove", hit = "NPC_AntlionGuard.HitHard", hitfrac = 0.4, cooldown = 1, knock = 600, knockup = 300 } },
-	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, heavy = 44, cls = 25, blood = 1, brain = "human", eye = 80,
+		-- Two blows at once: the trace strikes what it meets, then the shove does.
+		melee = { range = 90, within = 156, swing = { any = true, len = 156, mins = { -16, -16, -16 }, maxs = { 16, 16, 16 } }, first = DMG_SLASH, dmg = { "sk_antlionguard_dmg_shove", 10 }, others = 250, dmgtype = DMG_CLUB, act = "melee", hit = "NPC_AntlionGuard.Shove", hitfrac = 0.24, cooldown = 1, knock = 400, knockup = 150 } },
+	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, cls = 25, blood = 1, brain = "human", eye = 80,
 		snd = { idle = "NPC_Hunter.Idle", alert = "NPC_Hunter.Alert", pain = "NPC_Hunter.Pain", die = "NPC_Hunter.Death" },
-		melee = { range = 80, dmg = { "sk_hunter_dmg_one_slash", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Hunter.MeleeAnnounce", hit = "NPC_Hunter.MeleeHit", hitfrac = 0.4, cooldown = 1, knock = 400 } },
+		melee = { range = 80, reach = 80, dmg = { "sk_hunter_dmg_one_slash", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Hunter.MeleeAnnounce", hit = "NPC_Hunter.MeleeHit", hitfrac = 0.4, cooldown = 2, knock = 400 } },
 	npc_stalker = { model = "models/stalker.mdl", hull = 0, hp = { "sk_stalker_health", 50 }, cls = 17, blood = 0, brain = "human", eye = 60,
 		snd = { alert = "NPC_Stalker.Alert", pain = "NPC_Stalker.Pain", die = "NPC_Stalker.Die" },
 		gun = { t = "beam", dmg = 3, rate = 0.15, burst = { 6, 12 }, rest = { 0.8, 1.5 }, spread = 0, sound = "NPC_Stalker.BurnFlesh", range = 600, dmgtype = DMG_BURN, clip = 1000, act = "ACT_RANGE_ATTACK1" } },
@@ -190,7 +194,7 @@ DEFS = {
 	npc_rollermine = { model = "models/roller.mdl", bounds = { -20, -20, -20, 20, 20, 20 }, vphys = true, vbounds = true, sflags = 80, hp = 0, nohealth = true, hull = 1, cls = 9, blood = 3, brain = "roller", eye = 12,
 		melee = { range = 30, dmg = { "sk_rollermine_shock", 10 }, dmgtype = DMG_SHOCK, hit = "NPC_RollerMine.Shock", cooldown = 1, knock = 300, knockup = 150 } },
 	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, vphys = true, idlestart = true, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
-		gun = { t = "turret", ammo = "Pistol", rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.Shoot", tracer = "AR2Tracer", range = 1200, clip = 1000 },
+		gun = { t = "turret", ammo = "Pistol", rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.ShotSounds", tracer = "AR2Tracer", range = 1200, clip = 1000 },
 		acts = { open = { "ACT_FLOOR_TURRET_OPEN" }, openidle = { "ACT_FLOOR_TURRET_OPEN_IDLE" }, fire = { "ACT_FLOOR_TURRET_FIRE" }, close = { "ACT_FLOOR_TURRET_CLOSE" }, closed = { "ACT_FLOOR_TURRET_CLOSED_IDLE", "ACT_IDLE" } } },
 	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", movetype = 0, bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
 	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", movetype = 0, bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 15, blood = 3, brain = "static", eye = -20 },
@@ -298,6 +302,7 @@ local function set_rate(st, r)
 	end
 end
 local function play(st, key, force, rate)
+	if st.lit then key = E.burning_act(st, key) end
 	if st.actkey == key and not force and st.seq >= 0 and not (st.seqdone and st.si and not st.si.looping) then
 		if rate then set_rate(st, rate) end
 		return true
@@ -311,10 +316,65 @@ local function play(st, key, force, rate)
 	return true
 end
 local function has_act(st, key) return act_entry(st, key) ~= nil end
+-- Plays the gesture of an activity that only the model names, over the current animation. Returns how long it lasts.
+function E.gesture(st, name)
+	local en = act_entry(st, name)
+	if not en then return 0 end
+	local seq = pick(st.m, en.list)
+	st.e:AddGestureSequence(seq)
+	return st.e:SequenceDuration(seq)
+end
+-- Starts the animation that leads from the current one to `key` and returns how long it lasts; nil when the model has none.
+function E.transition(st, key)
+	local en = act_entry(st, key)
+	local goal = en and en.list and en.list[1]
+	local from = st.seq
+	if st.si and (st.si.speed or 0) > 5 then
+		-- After a run, it first comes to a stop.
+		local stand = act_entry(st, "angry")
+		from = stand and stand.list[1] or from
+	end
+	if not goal or from < 0 or from == goal then return nil end
+	local seq = st.e:FindTransitionSequence(from, goal)
+	if seq == goal or seq == st.seq or seq < 0 then return nil end
+	st.actkey = nil
+	set_seq(st, seq, true)
+	set_rate(st, 1)
+	return E.act_dur(st)
+end
 local function seq_dur(st)
 	local si = st.si
 	if not si or not si.duration or si.duration <= 0 then return 0.5 end
 	return si.duration / max(0.05, st.rate or 1)
+end
+-- The time until an animation counts as over. When it does not loop, it is over as soon as it starts to fade out (CBaseAnimating::GetLastVisibleCycle).
+function E.act_dur(st)
+	local si = st.si
+	return max(seq_dur(st) - (si and not si.looping and si.fadeout or 0), 0)
+end
+-- The police take their pistol out for their first enemy (AE_METROPOLICE_DRAW_PISTOL).
+function E.draw_pistol(st)
+	if IsValid(st.undrawn) then st.undrawn:RemoveEffects(EF_NODRAW) end
+	st.undrawn = nil
+end
+-- The clip of an NPC is full again. It never runs out of ammunition.
+function E.fill_clip(st)
+	st.clip, st.need_reload = st.wdef and st.wdef.clip or 30, false
+	-- The next schedule is chosen before the conditions are gathered again.
+	if st.conds then st.conds.COND_LOW_PRIMARY_AMMO, st.conds.COND_NO_PRIMARY_AMMO = false, false end
+	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+end
+E.RELOAD_SOUND = { weapon_pistol = "Weapon_Pistol.NPC_Reload", weapon_smg1 = "Weapon_SMG1.NPC_Reload", weapon_ar2 = "Weapon_AR2.NPC_Reload", weapon_shotgun = "Weapon_Shotgun.NPC_Reload", weapon_annabelle = "Weapon_Shotgun.NPC_Reload", weapon_alyxgun = "Weapon_Alyx_Gun.NPC_Reload" }
+-- The animation says when the weapon clicks and when its clip is full: EVENT_WEAPON_RELOAD (both), EVENT_WEAPON_RELOAD_SOUND,
+-- EVENT_WEAPON_RELOAD_FILL_CLIP, and COMBINE_AE_RELOAD (both) for the soldiers.
+function E.reload_event(st, ev)
+	local id = ev.event
+	local both = id == 3015 or id == 2 and st.class == "npc_combine_s" and bit.band(ev.type or 0, 1024) == 0
+	if both or id == 3017 then
+		local s = IsValid(st.weapon) and E.RELOAD_SOUND[st.weapon:GetClass()]
+		if s then st.e:EmitSound(s) end
+	end
+	if both or id == 3018 then E.fill_clip(st) end
 end
 local function seq_events(st, si, a, b, wrapped)
 	local evs = si.events
@@ -329,7 +389,10 @@ local function seq_events(st, si, a, b, wrapped)
 		if wrapped then hit = c > a or c <= b else hit = c > a and c <= b end
 		if hit then
 			local r
+			if st.undrawn and ev.name == "AE_METROPOLICE_DRAW_PISTOL" then E.draw_pistol(st) end
 			if h then r = call_ent(e, "HandleAnimEvent", ev.event, CurTime(), c, ev.type, ev.options) end
+			if r ~= true and st.wdef then E.reload_event(st, ev) end
+			if r ~= true and st.class == "npc_combine_s" then E.soldier_event(st, ev) end
 			if r ~= true and ev.options ~= "" then
 				if ev.event == 1100 then
 					local inp, prm = string.match(ev.options, "^(%S+)%s*(.*)$")
@@ -341,28 +404,116 @@ local function seq_events(st, si, a, b, wrapped)
 		end
 	end
 end
+-- The gestures of an NPC go on each time it thinks, and their events come with them (CBaseAnimatingOverlay). `LAYERED`: the
+-- entities that got a gesture since they last had none.
+E.LAYERED = {}
+local LKEY = {}
+for k = 0, 14 do local p = "anim:layer:" .. k .. ":" LKEY[k] = { seq = p .. "seq", cycle = p .. "cycle", rate = p .. "rate", done = p .. "lasteventcheck", over = p .. "finished", active = p .. "active" } end
+function E.layers_think(st, dt)
+	local i = st.idx
+	if not E.LAYERED[i] then return end
+	E.setnum(i, "anim:layersadvance", min(dt, 0.2))
+	local any = false
+	for k = 0, min(E.get(i, "anim:numlayers") or 0, 15) - 1 do
+		local key = LKEY[k]
+		if E.get(i, key.active) then
+			any = true
+			local si = st.m and st.m.sequences[(E.get(i, key.seq) or -1) + 1]
+			local a, b = E.get(i, key.done) or 0, E.get(i, key.cycle) or 0
+			-- A gesture is over as soon as it starts to fade out.
+			if si and not si.looping and b >= 1 - (si.fadeout or 0) * (E.get(i, key.rate) or 1) / max(si.duration or 0, 0.1) then
+				b = 1
+				E.setnum(i, key.over, 1)
+			end
+			if si and a ~= b then
+				E.setnum(i, key.done, b)
+				if si.events then seq_events(st, si, a == 0 and -1 or a, b, b < a) end
+			end
+		end
+	end
+	if not any then E.LAYERED[i] = nil end
+end
 local function anim_tick(st, dt)
 	local si = st.si
 	if not si then return end
 	do
-		local c = st.cycle + dt * (st.rate or 1) / ((si.duration and si.duration > 0) and si.duration or 0.1)
+		-- The legs follow the pace of the walk.
+		local c = st.cycle + dt * (st.rate or 1) * (st.gait or 1) / ((si.duration and si.duration > 0) and si.duration or 0.1)
+		-- It is over as soon as it starts to fade out, and its last events come at that moment.
+		local over = not si.looping and c > 1 - (si.fadeout or 0) * (st.rate or 1) / max(si.duration or 0, 0.1)
 		if si.events and (st.rate or 1) > 0 then
 			local a = st.evc or st.cycle
 			if c >= 1 and si.looping then seq_events(st, si, a, c - floor(c), true)
-			else seq_events(st, si, a, min(c, 1), false) end
+			else seq_events(st, si, a, over and 1 or c, false) end
 		end
 		if c >= 1 then
-			if si.looping then c = c - floor(c) else c = 1 st.seqdone = true end
+			if si.looping then c = c - floor(c) else c = 1 end
+			st.seqdone = true
+		elseif over then
+			st.seqdone = true
 		elseif c < 0 then
 			if si.looping then c = c - floor(c) else c = 0 end
 		end
-		st.evc = c
+		st.evc = over and 1 or c
 		if c ~= st.cycle then
 			st.cycle = c
 			setprop(st.idx, "m_flCycle", c)
 			E.setint(st.idx, "animtime", 0)
 		end
 	end
+end
+
+-- Moves the NPC as its animation does from cycle `a` to cycle `b`, like CAI_BaseNPC::AutoMovement. False when the animation goes nowhere.
+function E.auto_move(st, a, b)
+	local si = st.si
+	local mv = si and si.movements
+	if not mv or #mv == 0 or si.frames <= 1 or a == b then return false end
+	local ax, ay, az, aa = E.seq_move_at(si, a)
+	local bx, by, bz, ba = E.seq_move_at(si, b)
+	if b < a then
+		local ex, ey, ez, ea = E.seq_move_at(si, 1)
+		bx, by, bz, ba = bx + ex, by + ey, bz + ez, ba + ea
+	end
+	if ba ~= aa then
+		st.yaw = normyaw(st.yaw + ba - aa)
+		st.ideal_yaw = normyaw((st.ideal_yaw or st.yaw) + ba - aa)
+		E.setvec(st.idx, "angles", st.pitch or 0, st.yaw, st.roll or 0)
+	end
+	local dx, dy = bx - ax, by - ay
+	local dist = sqrt(dx * dx + dy * dy)
+	local pos = st.e:GetPos()
+	if st.fly then
+		local way = V(dx, dy, bz - az)
+		way:Rotate(A(0, st.yaw, 0))
+		E.npc_set_pos(st, pos + way)
+		return true
+	end
+	if dist < 0.01 then return true end
+	local way = atan2(dy, dx) + rad(st.yaw)
+	local np, ground = E.step_move(st, pos, V(cos(way), sin(way), 0), dist)
+	if not np then return false end
+	E.npc_set_pos(st, np)
+	if ground then st.onground = true end
+	return true
+end
+
+-- The cycles at which an animation strikes, from its events, or false: a fast zombie strikes twice in one attack.
+function E.blows(si)
+	local l = si.blows
+	if l == nil then
+		l = false
+		for _, ev in ipairs(si.events or {}) do
+			local n = ev.name or ""
+			if n:find("_ATTACK_LEFT$") or n:find("_ATTACK_RIGHT$") or n:find("_ATTACK_BOTH$") or n:find("_MELEE_HIT%d$") or n:find("_MELEE_POUNCE$") or n:find("^AE_VORTIGAUNT_CLAW_") or n == "AE_VORTIGAUNT_KICK"
+				or ev.event == 3001 then -- EVENT_WEAPON_MELEE_HIT, the crowbar and the baton
+				l = l or {}
+				l[#l + 1] = ev.cycle
+			end
+		end
+		if l then table.sort(l) end
+		si.blows = l
+	end
+	return l
 end
 
 local POSEPROP = {}
@@ -441,6 +592,37 @@ function E.npc_line(st, a, b, mask, other)
 	f[1], f[2] = st.idx, other or -1
 	return fill(a.x, a.y, a.z, b.x, b.y, b.z, 0, 0, 0, 0, 0, 0, mask, f, 0) >= 1 and bit.band(T[24], 1) == 0
 end
+-- What stops the sight between two points: nil for nothing, else the index of the entity (0 for the world). Entities that
+-- hide nothing, characters first, do not count, nor do the entities `one` and `other`. `without` drops contents of the mask.
+function E.sight_block(a, b, one, other, without)
+	local fill, T = E.trace_fill, E.TRB
+	if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+	local f = E.LINE_FILTER
+	f[1], f[2] = one, other or -1
+	local mask = 33570881 -- MASK_BLOCKLOS_AND_NPCS
+	if without then mask = bit.band(mask, bit.bnot(without)) end
+	local frac, on = fill(a.x, a.y, a.z, b.x, b.y, b.z, 0, 0, 0, 0, 0, 0, mask, f, 4)
+	if frac >= 1 and bit.band(T[24], 1) == 0 then return nil end
+	return on or 0
+end
+-- Whether the entity `one` sees `c` from the point `eye` (FVisible in the code of Valve). The vehicle of a player shows its driver.
+function E.sees(one, eye, c, without)
+	if c:IsFlagSet(FL_NOTARGET or 128) then return false end
+	local on = E.sight_block(eye, E.eye(c), one, IDX[c], without)
+	if not on then return true end
+	local car = on > 0 and c:IsPlayer() and c:GetVehicle()
+	return car and IDX[car] == on or false
+end
+-- What a shot meets between two points: nil for nothing, else the index of the entity (0 for the world).
+function E.shot_block(st, a, b, other)
+	local fill, T = E.trace_fill, E.TRB
+	if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
+	local f = E.LINE_FILTER
+	f[1], f[2] = st.idx, other or -1
+	local frac, on = fill(a.x, a.y, a.z, b.x, b.y, b.z, 0, 0, 0, 0, 0, 0, MASK_SHOT, f, 0)
+	if frac >= 1 and bit.band(T[24], 1) == 0 then return nil end
+	return on or 0
+end
 
 local function set_pos(st, p)
 	E.setvec(st.idx, "origin", p.x, p.y, p.z)
@@ -489,7 +671,12 @@ local function step_move(st, pos, dir, dist)
 	if moved < dist * 0.15 then return nil end
 	local dn = trace_hull(st, endp, endp - V(0, 0, sh * 2 + 2))
 	if dn.StartSolid then return nil end
-	if dn.Fraction < 1 and dn.HitNormal.z >= 0.7 then return dn.HitPos, true, moved end
+	if dn.Fraction < 1 and dn.HitNormal.z >= 0.7 then
+		-- A step ends 1/16 unit above what the hull touches (MOVE_HEIGHT_EPSILON): what an NPC then traces along the ground does not scrape it.
+		local at = dn.HitPos
+		at.z = at.z + 0.0625
+		return at, true, moved
+	end
 	if not st.allowfall then
 		local deep = trace_hull(st, endp, endp - V(0, 0, st.maxdrop or 160))
 		if deep.Fraction >= 1 then return nil end
@@ -497,6 +684,8 @@ local function step_move(st, pos, dir, dist)
 	st.onground = false
 	return endp - up, false, moved
 end
+
+E.step_move, E.npc_set_pos = step_move, set_pos
 
 local function fly_step(st, pos, dir, dist)
 	local tr = trace_hull(st, pos, pos + dir * dist)
@@ -518,7 +707,7 @@ local function alive(c)
 	if not IsValid(c) then return false end
 	if c:IsPlayer() then return c:Alive() end
 	local st = NPCS[IDX[c]]
-	if st then return not st.dead end
+	if st then return not st.dead and not st.down end
 	return c:Health() > 0 or c:GetMaxHealth() <= 0
 end
 
@@ -575,7 +764,41 @@ local function voice(st, kind, lvl)
 	emit(st, snd_of(st, kind), lvl)
 end
 
-local function eye_of(st) local p = st.e:GetPos() return V(p.x, p.y, p.z + (st.eye or 0)) end
+-- The eyes of people and of scripted NPCs follow the "eyes" attachment of the model (CAI_BaseActor in the code of Valve).
+-- Its place comes from the pose of the sequence, read once for each eighth of it. Nil for the NPCs that see from a fixed height.
+E.ACTORS = { npc_citizen = true, npc_metropolice = true, npc_alyx = true, npc_barney = true, npc_monk = true, npc_eli = true, npc_kleiner = true, npc_breen = true, npc_mossman = true, npc_gman = true, npc_magnusson = true, npc_vortigaunt = true, npc_dog = true }
+E.EYE_POSES = setmetatable({}, { __mode = "k" })
+function E.npc_eye(e, i)
+	local st = NPCS[i]
+	if not st or st.e ~= e or not st.m or not (st.scripted or E.ACTORS[st.class]) then return nil end
+	local c = E.EYE_POSES[st.m]
+	if not c then c = {} E.EYE_POSES[st.m] = c end
+	local key = num(e, "prop:m_nSequence") * 8 + min(7, floor(num(e, "prop:m_flCycle") * 8))
+	local v = c[key]
+	if not v then
+		local id = e:LookupAttachment("eyes")
+		local at = id > 0 and e:GetAttachment(id)
+		if not at then return nil end
+		v = WorldToLocal(at.Pos, Angle(0, 0, 0), e:GetPos(), e:GetAngles()) / e:GetModelScale()
+		c[key] = v
+	end
+	local p, y, s = e:GetPos(), rad(e:GetAngles().y), e:GetModelScale()
+	local cy, sy = cos(y) * s, sin(y) * s
+	return V(p.x + v.x * cy - v.y * sy, p.y + v.x * sy + v.y * cy, p.z + v.z * s)
+end
+-- The view offset of the model, when it has one.
+function E.model_eye(st)
+	local v = st.m and st.m.eye
+	if not v then return end
+	local x, y, z = v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0
+	if x ~= 0 or y ~= 0 or z ~= 0 then st.eye = z end
+end
+local function eye_of(st)
+	local v = E.npc_eye(st.e, st.idx)
+	if v then return v end
+	local p = st.e:GetPos()
+	return V(p.x, p.y, p.z + (st.eye or 0))
+end
 local function center_of(c)
 	local st = NPCS[IDX[c]]
 	if st and st.e == c and st.mins then
@@ -588,11 +811,32 @@ local function target_pos(c)
 	if c:IsPlayer() then local p = c:GetPos() return V(p.x, p.y, p.z + (c:Crouching() and 24 or 40)) end
 	return center_of(c)
 end
-local function visible_from(st, eye, c)
-	local ply = c:IsPlayer()
-	if E.npc_line(st, eye, ply and c:EyePos() or center_of(c), MASK_BLOCKLOS, IDX[c]) then return true end
-	return ply and E.npc_line(st, eye, target_pos(c), MASK_BLOCKLOS, IDX[c])
+-- Where shots and blasts aim: BodyTarget in the code of Valve. For an NPC, halfway between the bottom of the chest and the
+-- eyes; `noisy` takes a point at random between the two. Heights measured on stock for the classes that have their own.
+E.AIM_Z = { npc_headcrab = 6, npc_headcrab_fast = 6, npc_headcrab_black = 6, npc_headcrab_poison = 6, npc_crow = 6, npc_pigeon = 6, npc_seagull = 6, npc_manhack = 0, npc_strider = -16 }
+function E.body_target(c, noisy)
+	local k = noisy and (random() + random()) * 0.5 or 0.5
+	if c:IsPlayer() then
+		local p = c:GetPos()
+		if c:InVehicle() then return V(p.x, p.y, p.z + 40) end
+		return p + (c:EyePos() - p) * (noisy and 0.7 + random() * 0.3 or 1)
+	end
+	local st = NPCS[IDX[c]]
+	if not (st and st.e == c and st.mins) then return c:WorldSpaceCenter() end
+	local at, class = center_of(c), st.class
+	local z = c:GetPos().z
+	if class == "npc_hunter" then
+		-- The middle of its head.
+		local r = noisy and k * 24 or 0
+		return V(at.x + math.Rand(-r, r), at.y + math.Rand(-r, r), z + 83 + math.Rand(-r, r))
+	end
+	local fixed = E.AIM_Z[class]
+	if fixed then at.z = z + fixed return at end
+	at.z = z + (at.z - z) * 0.75
+	if class == "npc_turret_floor" then at.z = at.z + (z + 52 - at.z) * k return at end
+	return at + (eye_of(st) - at) * k
 end
+local function visible_from(st, eye, c) return E.sees(st.idx, eye, c) end
 
 -- What an NPC can see, with the position, class and class name of each: read once per tick for all the NPCs.
 local CANDS, CANDS_T = { n = 0, x = {}, y = {}, z = {}, cls = {}, name = {}, idx = {} }, -1
@@ -615,7 +859,7 @@ local function candidates(now)
 		end
 	end
 	for _, st in pairs(NPCS) do
-		if not st.dead and not st.def.hidden and valid(st.e) then E.cand_add(st.e) end
+		if not st.dead and not st.def.hidden and valid(st.e) and not st.e:IsFlagSet(65536) then E.cand_add(st.e) end
 	end
 	for i, e in pairs(SCRIPTED) do
 		if e:IsNextBot() and not NPCS[i] and e:Health() > 0 then E.cand_add(e) end
@@ -708,6 +952,8 @@ local function sense(st, now)
 	local look2, fovdot, scripted, hostile = st.lookdist * st.lookdist, st.fovdot, st.scripted, st.hostile
 	local me, enemy = st.idx, IDX[st.enemy] or -1
 	local mem, ignore, entrel, classrel = st.mem, st.ignore, st.entrel, st.classrel
+	local hidden = st.hidden
+	if not hidden then hidden = {} st.hidden = hidden end
 	local C = candidates(now)
 	local X, Y, Z, CI, NAME, CLS = C.x, C.y, C.z, C.idx, C.name, C.cls
 	local L, S, n = E.SEEN, E.SCORES, 0
@@ -719,8 +965,9 @@ local function sense(st, now)
 			local c = C[k]
 			local ok = d2 < 160 * 160 or flat < 1 or dx * fx + dy * fy >= fovdot * sqrt(flat)
 			if not ok then
+				-- It still knows of the enemies behind it, and turns to the nearest one in the open.
 				local m = mem[c]
-				ok = m ~= nil and now - m.last < 4
+				ok = m ~= nil and not m.eluded
 			end
 			if ok and not ignore[c] then
 				local r = entrel[c] or classrel[NAME[k]]
@@ -737,6 +984,8 @@ local function sense(st, now)
 				if d == D_HT or d == D_FR then
 					-- The highest priority, then the nearest (BestEnemy in the code of Valve).
 					local score = sqrt(d2) - (pri or 0) * 65536
+					-- Those that something hid a moment ago come last, so that the four lines below end up reaching everybody.
+					if (hidden[CI[k]] or 0) > now then score = score + 1e9 end
 					n = n + 1
 					L[n], S[n] = k, score
 				end
@@ -756,14 +1005,17 @@ local function sense(st, now)
 			if bk == pending then pending = nil end
 			local c = C[L[bk]]
 			if valid(c) and visible_from(st, eye, c) then remember(st, c, now) best = c break end
+			hidden[CI[L[bk]]] = now + 0.75
 		end
 		if pending then
 			local c = C[L[pending]]
 			if valid(c) and visible_from(st, eye, c) then remember(st, c, now) best = best or c end
 		end
 	end
-	-- An NPC keeps a living enemy as long as its schedule does not stop for a new one.
-	if best and best ~= st.enemy and not (st.cur and st.brain == "sched" and not st.cur.def.ints.COND_NEW_ENEMY and IsValid(st.enemy) and alive(st.enemy)) then set_enemy(st, best, now) end
+	-- An NPC keeps a living enemy as long as its schedule does not stop for a new one, but it chooses again as each schedule begins.
+	local cur = st.brain == "sched" and st.cur
+	if best and best ~= st.enemy and not (cur and cur.chosen and not cur.def.ints.COND_NEW_ENEMY and IsValid(st.enemy) and alive(st.enemy)) then set_enemy(st, best, now) end
+	if cur then cur.chosen = true end
 	E.recall(st, now)
 	local en = st.enemy
 	if IsValid(en) then
@@ -881,7 +1133,8 @@ local function move_to(st, pos, run, tol, target)
 	local now = CurTime()
 	if st.scripted and bit.band(st.caps or 0, 1 + 2 + 4 + 8) == 0 then return false end
 	run = run and true or false
-	st.exact = nil
+	-- To the exact point, as on stock: the tolerance counts for somebody to reach, or when something stands on the goal (see NAV.avoid).
+	st.exact = target == nil
 	if st.goal and st.moving and st.route and #st.route > 0 then
 		if st.goal:DistToSqr(pos) < 16 and st.run == run then st.goal_tol = tol or st.goal_tol return true end
 		if st.goal:DistToSqr(pos) < 128 * 128 and now < (st.next_repath or 0) then
@@ -931,6 +1184,7 @@ local function stop_move(st)
 	st.route = nil
 	st.detour = nil
 	st.climbing = nil
+	st.pace, st.gait, st.pace_x, st.front, st.probe_t, st.moveyaw = nil, nil, nil, nil, nil, nil
 	if st.vel then st.vel.x, st.vel.y = 0, 0 end
 	E.setint(st.idx, "prop:m_bIsMoving", 0)
 end
@@ -939,19 +1193,118 @@ local function facing(st, p, tol) return abs(normyaw(yawto(st.e:GetPos(), p) - s
 
 local function move_speed(st)
 	local si = st.si
-	local sp = st.aimmove and st.aimspeed or si and si.speed or 0
+	local sp = st.moveyaw and st.aimspeed or si and si.speed or 0
+	-- The speed of a player model comes from its move_x and move_y.
+	if sp < 5 and st.scripted and st.moving and si then
+		local now = CurTime()
+		if now >= (st.blend_t or 0) or st.blend_seq ~= st.seq then
+			local gs = st.e:GetSequenceGroundSpeed(st.seq)
+			-- They are still at 0 when it leaves: the last speed of this animation.
+			if gs >= 5 then si.blend_speed = gs else gs = si.blend_speed end
+			st.blend, st.blend_t, st.blend_seq = gs, now + 0.1, st.seq
+		end
+		sp = st.blend or 0
+	end
 	if sp < 5 then
 		if st.fly then sp = st.def.flyspeed or 250 else sp = st.run and (st.def.runspeed or 190) or (st.def.walkspeed or 80) end
 	end
 	return sp * (st.rate or 1)
 end
 
+-- How far an NPC goes along its route in `dt`, as CAI_BlendedMotor in the code of Valve: it gains and loses its full speed + 50
+-- per second, and slows down before corners, hills, whatever stands in its way and the end of the route.
+E.PLAIN_MOTOR = { npc_headcrab = true, npc_headcrab_fast = true, npc_headcrab_black = true, npc_headcrab_poison = true, npc_crow = true, npc_pigeon = true, npc_seagull = true, npc_stalker = true, npc_dog = true }
+function E.pace(st, pos, dir, dist, dt, now)
+	local full = move_speed(st)
+	if E.PLAIN_MOTOR[st.class] then return full * dt end
+	local acc, cur = full + 50, st.pace or 0
+	-- The part of its speed that a slope leaves, from the last two tenths of a second.
+	if now >= (st.hill_t or 0) then
+		local x, y, z = st.hx2, st.hy2, st.hz2
+		if x and now < st.hill_t + 0.1 then
+			local d, h = sqrt((pos.x - x) ^ 2 + (pos.y - y) ^ 2), pos.z - z
+			local k = d > 0 and min(max(1.1 - abs(h) / d, h > 0 and 0.5 or 0.8), 1) or 1
+			local o = st.hill or 1
+			st.hill = k < o and o * 0.2 + k * 0.8 or (o + k) * 0.5
+		else
+			st.hill, st.hx1 = 1, nil
+		end
+		st.hx2, st.hy2, st.hz2 = st.hx1 or pos.x, st.hy1 or pos.y, st.hz1 or pos.z
+		st.hx1, st.hy1, st.hz1 = pos.x, pos.y, pos.z
+		st.hill_t = now + 0.1
+	end
+	local top = full * (st.hill or 1)
+	if st.pace_x then
+		local dot = dir.x * st.pace_x + dir.y * st.pace_y
+		if dot < 1 then cur = cur * max(dot, 0) end
+	end
+	st.pace_x, st.pace_y = dir.x, dir.y
+	local want, d, x, y, R = top, dist, dir.x, dir.y, st.route
+	-- Somebody or something in front: it could stop there.
+	if now >= (st.probe_t or 0) then
+		local far = min(max(full, 32), 120)
+		if #R == 1 then far = min(far, dist) end
+		local up = V(0, 0, st.step or 18)
+		local tr = trace_hull(st, pos + up, pos + up + dir * far)
+		local on = tr.Fraction < 1 and not tr.StartSolid and tr.Entity
+		st.front = on and on ~= st.nav_target and (IsValid(on) or tr.HitNormal.z < 0.7) and tr.Fraction * far + 16 or nil
+		st.probe_t = now + (st.front and 0.1 or 0.25)
+	end
+	if st.front then want = min(want, sqrt(1 + 2 * acc * max(st.front, 0))) end
+	for i = 1, #R do
+		if want * want <= 2 * acc * d then break end
+		local w, n, v, l = R[i], R[i + 1], 0, 0
+		if n and n.nav == NAV_JUMP then break end
+		if n and n.nav == NAV_GROUND then
+			local nx, ny = n.x - w.x, n.y - w.y
+			l = sqrt(nx * nx + ny * ny)
+			if l < 1 then v = top else
+				nx, ny = nx / l, ny / l
+				v = top * min(max(x * nx + y * ny + 0.2, 0), 1)
+				x, y = nx, ny
+			end
+		end
+		want = min(want, sqrt(v * v + 2 * acc * d))
+		d = d + l
+	end
+	cur = min(cur, want)
+	local new = min(cur + acc * dt, want)
+	st.pace, st.gait = new, full > 0 and max(new / full, 0.2) or nil
+	local go = max((cur + new) * 0.5, 5) * dt
+	if st.front then st.front = st.front - go end
+	return go
+end
+
+-- Whether an NPC that moves keeps its body turned to its enemy. Those that aim do, and for 0.8 seconds after they stop aiming.
+-- Hunters and antlions do when they run less than 512 units from it. The animation needs legs that can go another way.
+E.WATCHERS = { npc_hunter = true, npc_antlion = true, npc_antlion_worker = true, npc_antlionguard = true }
+function E.looks_at_enemy(st, pos, now, aim)
+	if not IsValid(st.enemy) or not (st.si and st.si.moveyaw) then return false end
+	if aim and not st.moveshoot_off then st.look_until = now + 0.8 return true end
+	if now < (st.look_until or 0) then return true end
+	if not E.WATCHERS[st.class] then return false end
+	local m = st.mem[st.enemy]
+	return m ~= nil and (st.cur ~= nil and st.cur.name == "SCHED_HUNTER_CHANGE_POSITION" or st.run and m.pos:DistToSqr(pos) < 512 * 512)
+end
+
+-- How fast each class turns, in degrees per tenth of a second (MaxYawSpeed in the code of Valve): standing, running, walking,
+-- with the animation of a turn, and striking.
+E.YAW = { npc_combine_s = { 35, 15, 25, 45, 35 }, npc_metropolice = { 45, 15, 25, 120, 45 }, npc_fastzombie = { 25, 160, 25, 120, 20 }, npc_headcrab = { 30, 20, 20, 15, 30 },
+	npc_headcrab_fast = { 120, 150, 150, 120, 120 }, npc_headcrab_black = { 30, 10, 10, 30, 30 }, npc_antlion = { 32, 32, 16, 32, 32 }, npc_antlionguard = { 20, 20, 20, 40, 0 },
+	npc_hunter = { 35, 35, 25, 45, 35 }, npc_vortigaunt = { 35, 45, 35, 35, 35 } }
+E.YAW.npc_fastzombie_torso, E.YAW.npc_antlion_worker = E.YAW.npc_fastzombie, E.YAW.npc_antlion
+for _, c in ipairs({ "npc_citizen", "npc_alyx", "npc_barney", "npc_monk", "npc_kleiner", "npc_eli", "npc_mossman", "npc_magnusson", "npc_breen", "npc_fisherman", "npc_zombie", "npc_zombie_torso", "npc_poisonzombie", "npc_zombine" }) do E.YAW[c] = { 45, 15, 15, 45, 45 } end
+function E.yaw_speed(st)
+	local y = E.YAW[st.class]
+	if not y then return 45 end
+	if st.attack then return y[5] end
+	if st.class == "npc_antlionguard" and IsValid(st.enemy) and not st.enemy:IsPlayer() then return 16 end
+	return st.moving and (st.run and y[2] or y[3]) or st.ts and st.ts.turn and y[4] or y[1]
+end
 local function face_tick(st, dt)
 	local d = normyaw((st.ideal_yaw or st.yaw) - st.yaw)
 	if abs(d) < 0.01 then return end
-	local ys = st.yawspeed or 180
-	if st.scripted then ys = ys * 10 end
-	local mx = ys * min(dt, 0.2)
+	local mx = (st.yawspeed or E.yaw_speed(st)) * 10 * min(dt, 0.2)
 	st.yaw = normyaw(st.yaw + max(min(d, mx), -mx))
 	E.setvec(st.idx, "angles", st.pitch or 0, st.yaw, st.roll or 0)
 end
@@ -1105,6 +1458,27 @@ function NAV.climb_tick(st, w, pos, dt)
 	if w.yaw and w.yaw ~= 0 then st.ideal_yaw = w.yaw end
 end
 
+-- The two hooks by which a scripted NPC moves and turns itself, ten times per second as on stock. True stops the default behaviour.
+function E.override_move(st, now)
+	if now < (st.next_om or 0) then return st.own_move end
+	st.own_move = call_ent(st.e, "OverrideMove", st.next_om and min(now - st.next_om + 0.1, 0.2) or 0.1) == true
+	st.next_om = now + 0.1
+	return st.own_move
+end
+function E.move_facing(st, now, w, dir, dist)
+	if now < (st.next_omf or 0) and st.moving then return st.own_facing end
+	local t = TABLES[st.e]
+	if not t or not t.OverrideMoveFacing then return false end
+	local speed = move_speed(st)
+	local go = V(dir.x, dir.y, dir.z)
+	st.own_facing = call_ent(st.e, "OverrideMoveFacing", 0.1, {
+		dir = go, facing = V(dir.x, dir.y, dir.z), target = V(w.x, w.y, w.z), maxDist = dist, expectedDist = min(speed * 0.1, dist), speed = speed,
+		navType = st.fly and 2 or 0, flags = #st.route == 1 and 1 or 0, hasTraced = true, moveTarget = IsValid(st.nav_target) and st.nav_target or NULL,
+	}) == true
+	st.next_omf = now + 0.1
+	return st.own_facing
+end
+
 local function ground_tick(st, now, dt)
 	local e = st.e
 	local pos = e:GetPos()
@@ -1139,7 +1513,6 @@ local function ground_tick(st, now, dt)
 		to.z = 0
 		local dist = to:Length()
 		local last = #st.route == 1
-		-- With `exact`, the tolerance only counts when something stands on the goal (see NAV.avoid).
 		local gtol = last and not st.exact and (st.goal_tol or 24) or 0.1
 		local gd = st.goal and dist2d(st.goal, pos) or dist
 		if last and not st.exact and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
@@ -1155,8 +1528,7 @@ local function ground_tick(st, now, dt)
 		held[1], held[2], held[3], held[4] = pos, wpos, to, dir
 		local aim = st.aimmove and IsValid(st.enemy)
 		if not st.attack and (aim or not st.firing) and st.brain ~= "lua" and st.npcstate ~= 4 and not (st.land_until and now < st.land_until) then play(st, st.flee and "flee" or aim and (st.run and "run_aim" or "walk_aim") or (st.run and "run" or "walk"), false, st.moverate) end
-		local step = move_speed(st) * dt
-		local adv = min(step, dist)
+		local adv = min(E.pace(st, pos, dir, dist, dt, now), dist)
 		local np, ground, moved = step_move(st, pos, dir, adv)
 		if np and (moved == nil or moved >= adv * 0.5) then
 			set_pos(st, np)
@@ -1165,12 +1537,15 @@ local function ground_tick(st, now, dt)
 			st.blocked = 0
 			st.npc_wait = nil
 			local yaw = deg(atan2(dir.y, dir.x))
-			if aim then
+			if E.looks_at_enemy(st, pos, now, aim) then
 				-- The body faces the enemy, and the legs follow the path.
 				local m = st.mem[st.enemy]
 				st.ideal_yaw = yawto(pos, m and m.pos or st.enemy:GetPos())
 				st.moveyaw = normyaw(yaw - st.yaw)
-			elseif not st.face_target then st.ideal_yaw = yaw end
+			else
+				if not st.face_target and not (st.scripted and E.move_facing(st, now, w, dir, dist)) then st.ideal_yaw = yaw end
+				st.moveyaw = aim and normyaw(yaw - st.yaw) or nil
+			end
 			st.vel = dir * (adv / dt)
 			E.setint(st.idx, "prop:m_bIsMoving", 1)
 			if adv >= dist - 0.01 then
@@ -1336,7 +1711,7 @@ local function fly_tick(st, now, dt)
 			st.blocked = 0
 		end
 		set_pos(st, np)
-		if not st.face_target then
+		if not st.face_target and not (st.scripted and st.route and E.move_facing(st, now, w, dir, dist)) then
 			local flat = V(dir.x, dir.y, 0)
 			if flat:LengthSqr() > 0.01 then st.ideal_yaw = deg(atan2(dir.y, dir.x)) end
 		end
@@ -1358,6 +1733,15 @@ local function fly_tick(st, now, dt)
 	end
 end
 
+-- What the bite of a headcrab does. A black one leaves its victim with one point of health.
+function E.bite(st, md, c, pos)
+	local v = st.leap.vel * 10
+	local hp, amt = c:Health(), skill(md.dmg[1], md.dmg[2])
+	if not md.poison then c:TakeDamageInfo(E.make_dmg(st, amt, md.dmgtype, pos, v)) return end
+	if hp <= 1 then return end
+	c:TakeDamageInfo(E.make_dmg(st, min(amt, hp - 1), md.dmgtype, pos, v))
+	if IsValid(c) and c:Health() > 1 then c:TakeDamageInfo(E.make_dmg(st, c:Health() - 1, DMG_POISON, pos, v)) end
+end
 local function leap_tick(st, now, dt)
 	local L = st.leap
 	local pos = st.e:GetPos()
@@ -1370,10 +1754,14 @@ local function leap_tick(st, now, dt)
 		if d == D_HT then
 			L.hit = true
 			local a = st.attack and st.attack.md
-			if a then
+			if a and a.crab then
+				st.attack.bit = true
+				emit(st, a.hit)
+				E.bite(st, a, ent, tr.HitPos)
+				if not st.leap then return end
+			elseif a then
 				local dmg = __lemni_newdmg()
 				local amt = type(a.dmg) == "table" and skill(a.dmg[1], a.dmg[2]) or a.dmg or 5
-				if a.poison and ent:IsPlayer() then amt = max(0, ent:Health() - 1) end
 				dmg:SetDamage(amt)
 				dmg:SetAttacker(st.e)
 				dmg:SetInflictor(st.e)
@@ -1404,7 +1792,7 @@ local function leap_tick(st, now, dt)
 	if now - L.t0 > 3 then st.leap = nil st.onground = false end
 end
 
-local function make_dmg(st, amount, dtype, pos, force, inflictor)
+function E.make_dmg(st, amount, dtype, pos, force, inflictor)
 	local d = __lemni_newdmg()
 	d:SetDamage(amount)
 	d:SetAttacker(st.e)
@@ -1414,62 +1802,160 @@ local function make_dmg(st, amount, dtype, pos, force, inflictor)
 	d:SetDamageForce(force or V(0, 0, 0))
 	return d
 end
+local make_dmg = E.make_dmg
 
 local function melee_amount(md) return type(md.dmg) == "table" and skill(md.dmg[1], md.dmg[2]) or md.dmg or 10 end
 
+-- What stands along a blow of claws. On stock it hurts each enemy there, and each object: the filter of the trace does it (CTraceFilterMelee).
+-- `md.swing`: the box of a weapon, of a kick or of a shove, which goes towards the enemy when it is in front.
+function E.claw_victims(st, md, pos, fwd, target)
+	local e, w, sw = st.e, st.maxs.x, md.swing
+	local h = sw and sw.maxs[3] or md.tall or w
+	local from, mins, maxs = V(pos.x, pos.y, pos.z + max(st.maxs.z * 0.5, h + 1)), V(-w, -w, -h), V(w, w, h)
+	local to = from + fwd * (sw and sw.len or md.reach)
+	if sw then
+		mins, maxs = V(sw.mins[1], sw.mins[2], sw.mins[3]), V(sw.maxs[1], sw.maxs[2], sw.maxs[3])
+		if sw.gun then
+			local z, side = E.gun_at(st)
+			from = V(pos.x + fwd.y * side, pos.y - fwd.x * side, pos.z + z)
+			to = from + fwd * sw.len
+		end
+		if IsValid(target) and (sw.gun or sw.any) then
+			local way = target:WorldSpaceCenter() - from
+			local flat = sqrt(way.x * way.x + way.y * way.y)
+			local dot = flat > 0 and (way.x * fwd.x + way.y * fwd.y) / flat or 1
+			if sw.any then
+				if dot >= 0.7 and way:LengthSqr() < sw.len * sw.len then to = from + way end
+			elseif dot > 0.8 then to = from + way:GetNormalized() * sw.len end
+		end
+	end
+	to = util.TraceHull({ start = from, endpos = to, mins = mins, maxs = maxs, filter = e, mask = 16395 }).HitPos
+	local out = {}
+	for _, v in ipairs(ents.FindAlongRay(from, to, mins, maxs)) do
+		if v ~= e and v:IsSolid() then
+			local fights = v:IsPlayer() or v:IsNPC() or v:IsNextBot()
+			if fights and alive(v) and (sw and sw.any or disp(st, v) == D_HT) or not fights and (v:Health() > 0 or v:GetClass():find("^prop_physics")) then
+				if sw and sw.one and v == target then return { v } end
+				out[#out + 1] = v
+			end
+		end
+	end
+	-- A kick only strikes one of them.
+	return sw and sw.one and { out[1] } or out
+end
+
 local function do_melee_hit(st, a)
 	local md = a.md
+	-- An animation that was cut short does not strike.
+	if a.blows and a.seq ~= st.seq then return false end
+	local more = a.blows and a.blows[a.blow + 1]
+	if more then a.blow, a.hit, a.didhit = a.blow + 1, a.t0 + a.dur * more, false end
 	local e = st.e
 	local pos = e:GetPos()
 	local fwd = fwd_of(st.yaw)
 	local reach = (md.range or 50) + (st.radius or 16) + 24
 	local victim
+	local many = (md.reach or md.swing) and E.claw_victims(st, md, pos, fwd, a.target)
 	local t = a.target
-	if IsValid(t) and alive(t) then
+	if not many and IsValid(t) and alive(t) then
 		local tp = t:GetPos()
 		local to = tp - pos
 		to.z = 0
 		local l = to:Length()
 		if l <= reach and abs(tp.z - pos.z) < 100 and (l < 1 or (to / l):Dot(fwd) > 0.2) then victim = t end
 	end
-	if not victim then
+	if not many and not victim then
 		local eye = eye_of(st)
 		local src = V(pos.x, pos.y, (pos.z + eye.z) * 0.5)
 		local tr = util.TraceHull({ start = src, endpos = src + fwd * reach, mins = V(-12, -12, -12), maxs = V(12, 12, 12), filter = e, mask = MASK_SHOT })
 		if IsValid(tr.Entity) then victim = tr.Entity end
 	end
-	if victim then
-		local amt = melee_amount(md)
-		local force = fwd * amt * 300
-		local d = make_dmg(st, amt, md.dmgtype, target_pos(victim), force, st.weapon)
-		victim:TakeDamageInfo(d)
-		if md.knock and victim:IsPlayer() then victim:SetVelocity(fwd * md.knock + V(0, 0, md.knockup or 100)) end
-		local ph = victim:GetPhysicsObject()
-		if IsValid(ph) and not victim:IsPlayer() and not victim:IsNPC() then ph:ApplyForceCenter(force) end
-		if victim:IsPlayer() and victim.ViewPunch then pcall(victim.ViewPunch, victim, A(-10 + random() * 4, random(-6, 6), 0)) end
-		emit(st, md.hit, 75, CHAN_WEAPON)
-		return true
+	if not victim and not (many and many[1]) then
+		emit(st, md.miss, 75, CHAN_WEAPON)
+		return false
 	end
-	emit(st, md.miss, 75, CHAN_WEAPON)
-	return false
+	for k = 1, many and #many or 1 do
+		local v = many and many[k] or victim
+		if k == 1 or IsValid(v) then
+			local amt = md.others and not v:IsPlayer() and md.others or melee_amount(md)
+			-- As on stock, an antlion kills a soldier in one blow.
+			if md.slays == v:GetClass() then amt = max(amt, v:Health() + 25) end
+			local force = fwd * amt * 300
+			local tool = md.tool and st.weapon or nil
+			if md.first then v:TakeDamageInfo(make_dmg(st, amt, md.first, target_pos(v), force)) end
+			if IsValid(v) then v:TakeDamageInfo(make_dmg(st, amt, md.dmgtype, target_pos(v), force, tool)) end
+			if not IsValid(v) then goto next end
+			if md.knock and v:IsPlayer() then v:SetVelocity(fwd * md.knock + V(0, 0, md.knockup or 100)) end
+			local ph = v:GetPhysicsObject()
+			if IsValid(ph) and not v:IsPlayer() and not v:IsNPC() then ph:ApplyForceCenter(force) end
+			if v:IsPlayer() and v.ViewPunch then pcall(v.ViewPunch, v, A(-10 + random() * 4, random(-6, 6), 0)) end
+		end
+		::next::
+	end
+	emit(st, md.hit, 75, CHAN_WEAPON)
+	return true
 end
 
-local function start_melee(st, target, now, md)
+-- `playing`: the animation that strikes already plays.
+local function start_melee(st, target, now, md, playing)
 	md = md or st.melee
 	if not md then return end
-	if md.act then play(st, md.act, true) end
+	if md.act and not playing then play(st, md.act, true) end
 	local dur = md.act and seq_dur(st) or 0.3
-	st.attack = { kind = "melee", target = target, md = md, t0 = now, hit = now + dur * (md.hitfrac or 0.4), done = now + dur }
-	emit(st, md.sound, 75, CHAN_WEAPON)
+	local blows = md.act and st.si and E.blows(st.si)
+	st.attack = { kind = "melee", target = target, md = md, t0 = now, dur = dur, blows = blows, blow = 1, seq = st.seq, hit = now + dur * (blows and blows[1] or md.hitfrac or 0.4), done = now + (md.act and E.act_dur(st) or dur) }
+	if not playing then emit(st, md.sound, 75, CHAN_WEAPON) end
 end
 
 local function start_leap(st, target, now, md)
 	play(st, md.act or "leap", true)
+	if md.crab then
+		-- A headcrab jumps when its animation says so. It may choose the place it jumps to before that.
+		local dur, jump, choose = seq_dur(st), 0, nil
+		for _, ev in ipairs(st.si and st.si.events or {}) do
+			if ev.name == "AE_HEADCRAB_JUMPATTACK" then jump = ev.cycle elseif ev.name == "AE_HEADCRAB_JUMP_TELEGRAPH" then choose = ev.cycle end
+		end
+		st.attack = { kind = "leap", target = target, md = md, t0 = now, choose = choose and now + dur * choose, launch = now + dur * jump, done = now + 4, over = now + E.act_dur(st) }
+		return
+	end
 	st.attack = { kind = "leap", target = target, md = md, t0 = now, launch = now + (md.windup or 0.3), done = now + 4 }
 	emit(st, md.sound)
 end
+-- The jump of a headcrab, at the eyes of its enemy (CBaseHeadcrab::JumpAttack).
+function E.crab_jump(st, a)
+	local pos, g = st.e:GetPos(), max(cvnum("sv_gravity", 600), 1)
+	local at = a.at or IsValid(a.target) and a.target:EyePos()
+	local vel
+	if at then
+		local height = min(max(at.z - pos.z, 16), 120)
+		local more = height < 32 and 8 or 0
+		local up = sqrt(2 * g * (height + more))
+		local t = up / g + sqrt(2 * more / g)
+		vel = V((at.x - pos.x) / t, (at.y - pos.y) / t, up)
+		local l = vel:Length()
+		if l > 650 then vel = vel * (650 / l) end
+	else
+		vel = fwd_of(st.yaw) * 350
+		vel.z = 350
+	end
+	emit(st, a.md.sound)
+	st.leap = { vel = vel, t0 = CurTime(), hit = false }
+	st.onground = false
+	set_pos(st, pos + V(0, 0, 1))
+end
+-- One think of a leap. True when it is over.
+function E.leap_think(st, a, now)
+	if a.choose and now >= a.choose then
+		a.choose = nil
+		emit(st, a.md.telegraph)
+		if IsValid(a.target) then a.at = a.target:EyePos() end
+	end
+	if not a.launched and now >= a.launch then a.launched = true E.launch_leap(st, a) end
+	return a.launched and not st.leap and now >= (a.over or 0)
+end
 
 local function launch_leap(st, a)
+	if a.md.crab then return E.crab_jump(st, a) end
 	local t = a.target
 	local pos = st.e:GetPos()
 	local tp = IsValid(t) and target_pos(t) or pos + fwd_of(st.yaw) * 150
@@ -1483,16 +1969,23 @@ local function launch_leap(st, a)
 	st.onground = false
 	set_pos(st, pos + V(0, 0, 2))
 end
+E.launch_leap = launch_leap
 
 local function zap_hit(st, a)
 	local t = a.target
 	if not IsValid(t) or not alive(t) then return end
-	local eye = eye_of(st)
-	if not visible_from(st, eye, t) then return end
-	local amt = melee_amount(a.md)
-	local tp = target_pos(t)
-	t:TakeDamageInfo(make_dmg(st, amt, a.md.dmgtype, tp, (tp - eye):GetNormalized() * amt * 200))
+	local eye, fwd = eye_of(st), fwd_of(st.yaw)
+	local aim = (E.body_target(t) - eye):GetNormalized()
+	-- Too far from where it looks, the beam goes straight ahead.
+	if aim:Dot(fwd) < 0.5 then aim = fwd end
+	local tr = util.TraceLine({ start = eye, endpos = eye + aim * a.md.range, filter = st.e, mask = MASK_SHOT })
+	local c, tp = tr.Entity, tr.HitPos
 	emit(st, a.md.hit, 90, CHAN_WEAPON)
+	if IsValid(c) then
+		local amt = melee_amount(a.md) * (a.md.beams or 1)
+		if c:GetClass() == "npc_antlion" then amt = amt * 4 end
+		c:DispatchTraceAttack(make_dmg(st, amt, a.md.dmgtype, tp, aim * 6000), tr, aim)
+	end
 	local ed = EffectData()
 	ed:SetOrigin(tp)
 	ed:SetStart(eye)
@@ -1502,13 +1995,22 @@ local function zap_hit(st, a)
 	util.Effect("TeslaHitBoxes", ed, true, true)
 end
 
+-- Where the shots of an NPC start from: its height above the ground and how far to the right (Weapon_ShootPosition in the code
+-- of Valve). It is inside the body, so that no friend can stand between it and the gun.
+E.GUN_Z = { npc_vortigaunt = 48, npc_antlionguard = 30, npc_hunter = 83, npc_strider = -105 }
+for _, c in ipairs({ "npc_zombie", "npc_zombie_torso", "npc_fastzombie", "npc_fastzombie_torso", "npc_poisonzombie", "npc_zombine", "npc_headcrab", "npc_headcrab_fast", "npc_headcrab_black", "npc_headcrab_poison", "npc_antlion", "npc_antlion_worker", "npc_manhack", "npc_cscanner", "npc_clawscanner", "npc_rollermine", "npc_helicopter", "npc_combinegunship", "npc_crow", "npc_pigeon", "npc_seagull", "npc_gman", "npc_dog" }) do E.GUN_Z[c] = 0 end
+function E.gun_at(st)
+	if st.class == "npc_combine_s" then return st.wdef and st.wdef.t == "shotgun" and 36 or 57, 8 end
+	return E.GUN_Z[st.class] or 55, 0
+end
 local function muzzle_pos(st)
 	local e = st.e
 	local pos = e:GetPos()
 	local f = fwd_of(st.yaw)
 	local r = V(f.y, -f.x, 0)
 	if st.def.brain == "turret" then return V(pos.x, pos.y, pos.z + (st.eye or 50)) + f * 16 end
-	return V(pos.x, pos.y, pos.z + (st.eye or 64) - 14) + f * 22 + r * 5
+	local z, side = E.gun_at(st)
+	return V(pos.x, pos.y, pos.z + z) + r * side
 end
 
 local PROF = {
@@ -1587,7 +2089,7 @@ local function citizen_laser(st)
 		if t < start or st.dead or not IsValid(st.e) or not IsValid(en) or not m or t - m.last > 0.6 then return end
 		local src = muzzle_pos(st)
 		local off = 18 * sin(t)
-		return I.laser_end(st.e, src, (target_pos(en) + V(off, off, off) - src):GetNormalized())
+		return I.laser_end(st.e, src, (E.body_target(en) + V(off, off, off) - src):GetNormalized())
 	end
 end
 
@@ -1622,6 +2124,43 @@ local function weapon_effects(st, src, hits, wd)
 	end
 end
 
+-- How far from its aim an NPC shoots: the half-width of the cone at one unit, and how much the shots gather in the middle.
+function E.attack_spread(st, target)
+	local w = st.weapon
+	local wclass = IsValid(w) and w:GetClass() or ""
+	local t = PROF[wclass] or PROF.default
+	t = t[(st.prof or 1) + 1]
+	local cone = PROF.CONE[wclass] or 0.13053
+	if wclass == "weapon_shotgun" and st.cls == 3 then cone = PROF.SHOTGUN_VITAL end
+	local spread, bias = cone * t[1], t[2]
+	local own = wclass ~= "" and SCRIPTED[IDX[w]] and TABLES[w]
+	if own and own.GetNPCBulletSpread then
+		local ok, s = pcall(own.GetNPCBulletSpread, w, st.prof or 1)
+		if ok and type(s) == "number" then spread = sin(rad(s * 0.5)) end
+	end
+	if st.scripted then
+		local s = call_ent(st.e, "GetAttackSpread", w, target)
+		if type(s) == "number" then spread = sin(rad(s * 0.5)) end
+		local b = call_ent(st.e, "GetSpreadBias", w, target)
+		if type(b) == "number" then bias = b end
+	end
+	return spread, bias
+end
+-- The direction of one shot, with the error of the NPC (GetActualShootTrajectory in the code of Valve).
+function E.trajectory(st, target, src, now)
+	local m = st.mem[target]
+	local lkp = m and m.pos or target:GetPos()
+	local tp = lkp + (E.body_target(target, true) - target:GetPos()) + target:GetVelocity() * cvnum("ai_lead_time", 0.0)
+	local dir = (tp - src):GetNormalized()
+	if target:GetClass() == "npc_bullseye" and bit.band(target:GetSpawnFlags(), 262144) ~= 0 then return dir end
+	local spread, bias = E.attack_spread(st, target)
+	local cm, bm = PROF.focus(st, target, now)
+	if cvnum("ai_shot_bias", 1.0) ~= 1.0 then bias = cvnum("ai_shot_bias", 1.0) end
+	dir = PROF.apply_spread(dir, spread * cm, bias * bm)
+	dir:Normalize()
+	return dir
+end
+
 local function shoot_once(st, target, now)
 	local wd = st.wdef
 	if not wd then return end
@@ -1629,8 +2168,7 @@ local function shoot_once(st, target, now)
 	local w = st.weapon
 	if IsValid(w) and SCRIPTED[IDX[w]] then
 		local src = muzzle_pos(st)
-		local dir = (target_pos(target) - src):GetNormalized()
-		st.aimdir = dir
+		local dir = E.trajectory(st, target, src, now)
 		local t = TABLES[w]
 		local f = t and (t.NPCShoot_Primary or t.PrimaryAttack)
 		if f then
@@ -1639,35 +2177,14 @@ local function shoot_once(st, target, now)
 		return
 	end
 	local src = muzzle_pos(st)
-	local m = st.mem[target]
-	local lkp = m and m.pos or target:GetPos()
-	local tp = lkp + (target_pos(target) - target:GetPos()) + target:GetVelocity() * cvnum("ai_lead_time", 0.0)
-	local dir = (tp - src):GetNormalized()
+	local dir = E.trajectory(st, target, src, now)
 	local wclass = IsValid(w) and w:GetClass() or ""
-	local tab = PROF[wclass] or PROF.default
-	local pi = (st.prof or 1) + 1
-	local cone = PROF.CONE[wclass] or 0.13053
-	if wclass == "weapon_shotgun" and st.cls == 3 then cone = PROF.SHOTGUN_VITAL end
-	local spread = cone * tab[pi][1]
-	local bias = tab[pi][2]
-	if st.scripted then
-		local s = call_ent(st.e, "GetAttackSpread", w, target)
-		if type(s) == "number" then spread = math.sin(math.rad(s * 0.5)) end
-		local b = call_ent(st.e, "GetSpreadBias", w, target)
-		if type(b) == "number" then bias = b end
-	end
-	local cm, bm = PROF.focus(st, target, now)
-	if cvnum("ai_shot_bias", 1.0) ~= 1.0 then bias = cvnum("ai_shot_bias", 1.0) end
-	local perfect = target:GetClass() == "npc_bullseye" and bit.band(target:GetSpawnFlags(), 262144) ~= 0
-	if not perfect then dir = PROF.apply_spread(dir, spread * cm, bias * bm) end
-	dir:Normalize()
-	st.aimdir = dir
 	if wd.rocket then
 		st.missile = I.fire_missile(st.e, src, dir, wd.dmg, true, st.class == "npc_citizen" and citizen_laser(st) or nil)
 		emit(st, wd.sound, 100, CHAN_WEAPON)
 		return
 	end
-	local pellet = (wclass == "weapon_shotgun") and cone or 0
+	local pellet = wclass == "weapon_shotgun" and (st.cls == 3 and PROF.SHOTGUN_VITAL or PROF.CONE[wclass]) or 0
 	local hits = {}
 	st.e:FireBullets({
 		Attacker = st.e, Inflictor = IsValid(w) and w or st.e, Num = wd.pellets or 1, Src = src, Dir = dir, Spread = V(pellet, pellet, 0),
@@ -1693,11 +2210,34 @@ function E.sync_clip(st)
 	st.wdef.clip, st.clip = size, w:Clip1()
 	return true
 end
+-- The burst after the next rest, and the rest after it, when they are not those of the weapon (OnUpdateShotRegulator in the
+-- code of Valve): companions fire longer at an enemy next to them, and the police slows down with its pistol when it is far.
+E.CLOSE_BURST, E.CLOSE_REST = { 10, 15 }, { 0.1, 0.2 }
+function E.regulate(st, target)
+	local wd, r = st.wdef, nil
+	local pistol = st.class == "npc_metropolice" and wd == NW.weapon_pistol
+	if pistol or bit.band(st.caps or 0, 268435456) ~= 0 then
+		local d = st.e:GetPos():Distance(target:GetPos())
+		if pistol then
+			local f = (min(max(d, 180), 1800) - 180) / 1620
+			r = { wd = wd, burst = { floor(4 - 2 * f), floor(8 - 3 * f) }, rest = { 0.6 + 0.6 * f, 1.2 + 0.8 * f } }
+		elseif d <= 120 and st.conds and st.conds.COND_CAN_RANGE_ATTACK1 then
+			if cvnum("hl2_episodic", 1) ~= 0 then r = { wd = wd, burst = E.CLOSE_BURST, rest = E.CLOSE_REST }
+			else
+				local b, p = wd.burst or { 1, 3 }, wd.rest or { 0.3, 0.6 }
+				r = { wd = wd, burst = { b[1] * 2, b[2] * 2 }, rest = { p[1] * 0.6, p[2] * 0.6 } }
+			end
+		end
+	end
+	st.reg = r
+end
 local function fire_tick(st, now)
 	local t = st.firetarget
 	if not IsValid(t) or not alive(t) or st.dead then st.firing = false return end
 	-- A rocket launcher waits for the end of its last rocket.
 	if now < (st.next_shot or 0) or IsValid(st.missile) then return end
+	-- On the move, each shot needs a free line: a friend that steps in front stops the fire, not the burst.
+	if st.movefire and st.conds and not st.conds.COND_CAN_RANGE_ATTACK1 then return end
 	if st.brain ~= "turret" and not facing(st, t:GetPos(), st.movefire and 60 or 25) then return end
 	local wd = st.wdef
 	if not wd then st.firing = false return end
@@ -1716,21 +2256,23 @@ local function fire_tick(st, now)
 	end
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
-	st.next_shot = now + (cshot and 0.8 or (wd.rate or 0.1))
+	local reg = st.reg and st.reg.wd == wd and st.reg
+	st.next_shot = now + (cshot and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1)
 	if st.burst_left <= 0 or st.clip == 0 then
 		st.firing = false
-		local rest = wd.rest or { 0.3, 0.6 }
-		if cshot then rest = { 1.2, 1.5 } end
-		-- Soldiers do not rest between two rockets: they only wait for the end of the last one, see AI.gather.
-		if wd.rocket and st.class == "npc_combine_s" then rest = { 0, 0 } end
+		local rest = reg and reg.rest or cshot and { 1.2, 1.5 } or wd.rest or { 0.3, 0.6 }
+		-- Soldiers that stand only wait for the pause of SCHED_COMBINE_RANGE_ATTACK1, and with a rocket launcher for the end of
+		-- the last rocket, see AI.gather.
+		if st.class == "npc_combine_s" and (wd.rocket or not st.movefire) then rest = { 0, 0 } end
 		st.next_fire = now + rest[1] + random() * (rest[2] - rest[1])
+		E.regulate(st, t)
 		if st.clip == 0 then st.need_reload = true end
 	end
 end
 
 local function start_burst(st, target, now, walking)
 	local wd = st.wdef
-	local b = wd.burst or { 1, 3 }
+	local b = st.reg and st.reg.wd == wd and st.reg.burst or wd.burst or { 1, 3 }
 	st.burst_left = random(b[1], b[2])
 	st.firing = true
 	st.firetarget = target
@@ -1783,7 +2325,7 @@ local function look_poses(st, target)
 	if not look then return end
 	local pos = st.e:GetPos()
 	local val = E.LOOKV
-	val[1], val[2], val[3] = 0, 0, st.aimmove and st.moveyaw or 0
+	val[1], val[2], val[3] = 0, 0, st.moveyaw or 0
 	if IsValid(target) then
 		local tp = target:IsPlayer() and target:EyePos() or center_of(target)
 		val[1] = normyaw(yawto(pos, tp) - st.yaw)
@@ -1794,7 +2336,7 @@ local function look_poses(st, target)
 		set_pose(st, p[1], val[p[2]])
 	end
 	-- An NPC that aims while it moves goes slower sideways or backwards than towards its enemy.
-	if st.aimmove then st.aimspeed = st.e:GetSequenceGroundSpeed(st.e:GetSequence()) end
+	if st.moveyaw then st.aimspeed = st.e:GetSequenceGroundSpeed(st.e:GetSequence()) end
 end
 
 -- The living players and where they are, read once per tick.
@@ -1842,8 +2384,7 @@ BRAINS.human = function(st, now)
 		if a.kind == "melee" and not a.didhit and now >= a.hit then a.didhit = true do_melee_hit(st, a) end
 		if a.kind == "zap" and not a.didhit and now >= a.hit then a.didhit = true zap_hit(st, a) end
 		if a.kind == "leap" then
-			if not a.launched and now >= a.launch then a.launched = true launch_leap(st, a) end
-			if a.launched and not st.leap then st.attack = nil st.next_attack = now + (a.md.cooldown or 1) end
+			if E.leap_think(st, a, now) then st.attack = nil st.next_attack = now + (a.md.cooldown or 1) end
 			if now > a.done then st.attack = nil st.leap = nil end
 			return
 		end
@@ -1852,20 +2393,17 @@ BRAINS.human = function(st, now)
 	if st.reload_until then
 		if now < st.reload_until then return end
 		st.reload_until = nil
-		st.clip = st.wdef and st.wdef.clip or 30
-		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		E.fill_clip(st)
 	end
 	if st.need_reload and not st.firing then
 		st.need_reload = false
 		if has_act(st, "reload") then
 			stop_move(st)
 			play(st, "reload", true)
-			st.reload_until = now + seq_dur(st)
-			if IsValid(st.weapon) then st.weapon:EmitSound("Weapon_SMG1.NPC_Reload", 70, 100, 1, CHAN_WEAPON) end
+			st.reload_until = now + E.act_dur(st)
 			return
 		end
-		st.clip = st.wdef and st.wdef.clip or 30
-		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		E.fill_clip(st)
 	end
 	local en = st.enemy
 	if st.busy_until and now < st.busy_until and not IsValid(en) then return end
@@ -1906,7 +2444,7 @@ BRAINS.human = function(st, now)
 			if facing(st, ep, 20) then
 				play(st, zp.act or "zap", true)
 				local dur = seq_dur(st)
-				st.attack = { kind = "zap", target = en, md = zp, t0 = now, hit = now + dur * (zp.hitfrac or 0.6), done = now + dur }
+				st.attack = { kind = "zap", target = en, md = zp, t0 = now, hit = now + dur * (zp.hitfrac or 0.6), done = now + E.act_dur(st) }
 				emit(st, zp.sound, 80, CHAN_WEAPON)
 			end
 			return
@@ -2054,18 +2592,31 @@ BRAINS.manhack = function(st, now)
 	set_pose(st, "Panel4", 90)
 	local en = st.enemy
 	if IsValid(en) then
-		local tp = target_pos(en)
-		move_to(st, tp, true, 4, en)
+		-- It goes for the eyes.
+		local tp = en:EyePos()
 		st.face_target = true
 		face(st, tp)
-		if tp:Distance(pos) < 40 and now >= (st.next_attack or 0) then
-			st.next_attack = now + st.melee.cooldown
-			local amt = melee_amount(st.melee)
-			local dir = (tp - pos):GetNormalized()
-			en:TakeDamageInfo(make_dmg(st, amt, DMG_SLASH, tp, dir * amt * 100))
+		if now < (st.next_attack or 0) then
+			-- After a cut it hovers around its enemy for two to five seconds, as measured on stock.
+			if not st.moving or now >= (st.next_swarm or 0) then
+				st.next_swarm = now + 0.8
+				local r = rad(deg(atan2(pos.y - tp.y, pos.x - tp.x)) + random(-40, 40))
+				move_to(st, V(tp.x + cos(r) * 150, tp.y + sin(r) * 150, tp.z + random(-10, 30)), true, 10)
+			end
+			return
+		end
+		move_to(st, tp, true, 4, en)
+		local at, lo, hi = en:GetPos(), en:OBBMins(), en:OBBMaxs()
+		local x, y, z = max(at.x + lo.x - pos.x, pos.x - at.x - hi.x, 0), max(at.y + lo.y - pos.y, pos.y - at.y - hi.y, 0), max(at.z + lo.z - pos.z, pos.z - at.z - hi.z, 0)
+		if x * x + y * y + z * z < 16 * 16 then
+			-- One think of its blades; soldiers it fights suffer more.
+			local amt = melee_amount(st.melee) * 0.105 * (en:IsPlayer() and 2 or en:GetClass() == "npc_combine_s" and 6 or 1)
+			local dir = (en:WorldSpaceCenter() - pos):GetNormalized()
+			st.next_attack, st.next_swarm = now + 2 + random() * 3, 0
+			en:TakeDamageInfo(make_dmg(st, max(amt, 1), DMG_SLASH, pos, dir * amt * 100))
 			emit(st, st.melee.hit, 80, CHAN_WEAPON)
-			local np = fly_step(st, pos, -dir, 60)
-			set_pos(st, np)
+			dir.z = 0
+			set_pos(st, fly_step(st, pos, -dir, 20))
 		end
 		return
 	end
@@ -2127,6 +2678,7 @@ BRAINS.scanner = function(st, now)
 end
 
 BRAINS.roller = function(st, now)
+	if st.fuse or now < (st.dazed or 0) then return end
 	local e = st.e
 	local pos = e:GetPos()
 	local en = st.enemy
@@ -2227,7 +2779,7 @@ function E.npc_weps_sent(st)
 end
 function E.npc_gun(st, wd)
 	if st.maxrange then wd = setmetatable({ range = st.maxrange }, { __index = wd }) end
-	st.wdef, st.wtype, st.melee = wd, wd.t, wd.melee or st.def.melee
+	st.wdef, st.wtype, st.melee = wd, wd.acts or wd.t, wd.melee or st.def.melee
 	-- The model of a soldier has no animation for a rocket launcher: it carries one like an AR2.
 	if wd.rocket and st.class == "npc_combine_s" then st.wtype = "ar2" end
 end
@@ -2288,7 +2840,7 @@ local function weapon_def_for(w, class)
 	local t = TABLES[w]
 	local hold = t and w:GetHoldType() or "smg"
 	local ty = HOLD_TO_T[tostring(hold):lower()] or "smg"
-	local d = { t = ty, dmg = (t and t.Primary and t.Primary.Damage) or 5, rate = (t and t.Primary and t.Primary.Delay) or 0.15, burst = { 1, 4 }, rest = { 0.4, 1.0 }, spread = 0.04, clip = (t and t.Primary and t.Primary.ClipSize and t.Primary.ClipSize > 0 and t.Primary.ClipSize) or 30, range = 1500, minrange = 24, model = t and t.WorldModel }
+	local d = { t = ty, dmg = (t and t.Primary and t.Primary.Damage) or 5, rate = 0.01, burst = { 1, 1 }, rest = { 0.3, 0.66 }, spread = 0.04, clip = (t and t.Primary and t.Primary.ClipSize and t.Primary.ClipSize > 0 and t.Primary.ClipSize) or 30, range = 1500, minrange = 24, model = t and t.WorldModel }
 	if t and t.GetNPCRestTimes then local ok, a, b = pcall(t.GetNPCRestTimes, w) if ok and a then d.rest = { a, b or a } end end
 	if t and t.GetNPCBurstSettings then local ok, a, b, r = pcall(t.GetNPCBurstSettings, w) if ok and a then d.burst = { a, b or a } if r then d.rate = r end end end
 	if ty == "melee" then d.melee = { range = 48, dmg = d.dmg > 5 and d.dmg or 20, dmgtype = DMG_CLUB, act = "melee", hitfrac = 0.35, cooldown = 0.6 } end
@@ -2367,6 +2919,7 @@ local function npc_die(st, dmg)
 	npc_cleanup(st)
 	local attacker = dmg and dmg:GetAttacker() or NULL
 	local inflictor = dmg and dmg:GetInflictor() or NULL
+	if st.class == "npc_combine_s" or st.class == "npc_metropolice" then E.npc_drops(st, attacker) end
 	voice(st, "die")
 	__lemni_hrun("OnNPCKilled", e, attacker, inflictor)
 	for _, o in pairs(SCRIPTED) do
@@ -2422,14 +2975,12 @@ local function npc_damage(st, dmg)
 	local e = st.e
 	local amt = dmg:GetDamage()
 	if amt <= 0 then return false end
-	if st.def.nohealth then
-		if bit.band(dmg:GetDamageType(), 64) ~= 0 then npc_die(st, dmg) return true end
-		return false
-	end
 	if st.def.resist then
-		amt = st.def.resist(st, dmg, amt)
-		if amt <= 0 then return false end
+		local took
+		amt, took = st.def.resist(st, dmg, amt)
+		if amt <= 0 then return took or false end
 	end
+	if st.def.nohealth then return false end
 	local attacker = dmg:GetAttacker()
 	bleed(st, dmg)
 	local acc = (st.dmgacc or 0) + amt
@@ -2440,9 +2991,13 @@ local function npc_damage(st, dmg)
 	E.setint(st.idx, "health", hp)
 	if IsValid(attacker) and (attacker:IsNPC() or attacker:IsPlayer()) then st.last_dmg = CurTime() end
 	-- A wound shows at once, and AI.gather keeps it for the next think.
-	st.heavy = amt > (st.def.heavy or 20) or st.hurt ~= nil and st.heavy
-	st.hurt = CurTime()
-	st.conds.COND_LIGHT_DAMAGE, st.conds.COND_HEAVY_DAMAGE = true, st.heavy or nil
+	local light, heavy = E.wound(st, dmg, amt)
+	if light or heavy then
+		st.light, st.heavy = light or st.hurt ~= nil and st.light, heavy or st.hurt ~= nil and st.heavy
+		st.hurt = CurTime()
+		st.conds.COND_LIGHT_DAMAGE, st.conds.COND_HEAVY_DAMAGE = st.light or nil, st.heavy or nil
+	end
+	if st.class == "npc_hunter" and st.npcstate ~= 4 then E.hunter_flinch(st, dmg) end
 	if IsValid(attacker) and attacker ~= e then
 		-- What its enemy did to it lately: the police goes for cover above a limit.
 		if attacker == st.enemy then
@@ -2452,7 +3007,7 @@ local function npc_damage(st, dmg)
 		end
 		st.last_attacker = attacker
 		local d = disp(st, attacker)
-		if d == D_HT or d == D_FR then
+		if (d == D_HT or d == D_FR) and not attacker:IsFlagSet(65536) then -- FL_NOTARGET
 			remember(st, attacker, CurTime()).dmg = CurTime()
 			if not IsValid(st.enemy) then set_enemy(st, attacker, CurTime()) end
 		end
@@ -2484,7 +3039,7 @@ local function base_npc_state(e, def, class)
 	st.ignore = setmetatable({}, { __mode = "k" })
 	st.yaw = e:GetAngles().y
 	st.ideal_yaw = st.yaw
-	st.yawspeed = def.yawspeed or (def.fly and 360 or 240)
+	st.yawspeed = def.yawspeed or def.fly and 36 or nil
 	st.npcstate = 0
 	st.lookdist = def.lookdist or 2048
 	st.fovdot = E.FOV[class] or 0.5
@@ -2584,6 +3139,8 @@ local function npc_init(e, class, def)
 			st.elite = true
 			st.prof = 3
 		end
+		st.grenades = floor(tonumber(kvget(kv, "NumGrenades") or "") or 0)
+		st.next_gren = CurTime() + 1
 	end
 	apply_hull(st, e)
 	local fl = ({ npc_turret_floor = 0, npc_barnacle = 131072, npc_turret_ceiling = 131072, npc_combine_camera = 131072, npc_bullseye = 16384, npc_combinegunship = 18432, npc_combinedropship = 18432, npc_helicopter = 149504, npc_strider = 149504, npc_ichthyosaur = 4343808 })[class] or (def.fly and 149504 or 147456)
@@ -2601,11 +3158,8 @@ local function npc_init(e, class, def)
 	e:SetHealth(hp)
 	e:SetMaxHealth(hp)
 	setpropi(i, "m_bloodColor", st.blood)
-	local me = st.m and st.m.eye
-	if me and not def.fly then
-		local ex, ey, ez = me.x or me[1] or 0, me.y or me[2] or 0, me.z or me[3] or 0
-		if ex ~= 0 or ey ~= 0 or ez ~= 0 then st.eye = ez end
-	end
+	if not def.fly then E.model_eye(st) end
+	if st.class == "npc_combine_s" then st.eye = 66 end -- COMBINE_EYE_STANDING_POSITION in the code of Valve
 	setprop(i, "m_vecViewOffset[2]", st.eye)
 	st.dropfloor = not def.fly and not def.nodrop and bit.band(sf, 4) == 0
 	setpropi(i, "m_lifeState", 0)
@@ -2654,6 +3208,10 @@ local function npc_init(e, class, def)
 	if def.brain == "turret" then st.turret_state = "closed" end
 	local eq = kvget(kv, "additionalequipment")
 	if eq and eq ~= "" and eq ~= "none" and eq ~= "0" then npc_give(st, eq) end
+	if class == "npc_metropolice" and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_pistol" and (tonumber(kvget(kv, "weapondrawn") or "") or 0) == 0 then
+		st.undrawn = st.weapon
+		st.weapon:AddEffects(EF_NODRAW)
+	end
 	init_poses(st)
 	play(st, def.brain == "turret" and "closed" or (def.fly and "fly" or "idle"), true)
 	if def.spawned then def.spawned(st) end
@@ -2681,12 +3239,13 @@ local function scripted_init(e)
 	st.radius = max(abs(st.mins.x), abs(st.maxs.x))
 	if e:Health() <= 0 then e:SetHealth(100) end
 	if e:GetMaxHealth() <= 0 or e:GetMaxHealth() < e:Health() then e:SetMaxHealth(e:Health()) end
+	st.m = minfo(e:GetModel() or "")
+	E.model_eye(st)
 	setprop(st.idx, "m_vecViewOffset[2]", st.eye)
 	setpropi(st.idx, "m_bloodColor", 0)
 	local pos = e:GetPos()
 	local tr = trace_hull(st, pos + V(0, 0, 1), pos - V(0, 0, 2))
 	st.onground = tr.Fraction < 1 or tr.StartSolid
-	st.m = minfo(e:GetModel() or "")
 	local kv = state(e).kv
 	local eq = kvget(kv, "additionalequipment")
 	if eq and eq ~= "" and eq ~= "none" then npc_give(st, eq) end
@@ -2717,9 +3276,10 @@ local function task_complete(st)
 	st.task = nil
 	call_ent(st.e, "OnTaskComplete")
 end
-local function task_fail(st, why)
+-- `code`: AI_TaskFailureCode_t, or the words of an addon.
+local function task_fail(st, code)
 	st.task = nil
-	if TABLES[st.e] and TABLES[st.e].OnTaskFailed then call_ent(st.e, "OnTaskFailed", 0, why or "") return end
+	if TABLES[st.e] and TABLES[st.e].OnTaskFailed then call_ent(st.e, "OnTaskFailed", tonumber(code) or 0, type(code) == "string" and code or nil) return end
 	local t = TABLES[st.e]
 	if t and t.ScheduleFinished then
 		xpcall(t.ScheduleFinished, __lemni_errhandler, st.e)
@@ -2803,7 +3363,7 @@ local function sched_start(st, id, now)
 		local p = goal_pos(st, s.chase)
 		if not p then s.done = true s.fail = true else sched_set_move(st, p, true, 64) s.move = true end
 	elseif id == 71 or id == 72 then
-		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else st.exact = true s.move = true s.until_t = now + 20 end
+		if not sched_set_move(st, st.lastpos, id == 72, 24) then s.done = true else s.move = true s.until_t = now + 20 end
 	elseif id == 43 or id == 44 or id == 39 then
 		local en = st.enemy
 		if not IsValid(en) then s.done = true else
@@ -2811,7 +3371,7 @@ local function sched_start(st, id, now)
 			scripted_play_act(st, act_num("ACT_RANGE_ATTACK1"))
 			if st.actkey ~= "ACT_RANGE_ATTACK1" then play(st, "attack", true) end
 			s.attack = true
-			s.until_t = now + max(0.3, seq_dur(st))
+			s.until_t = now + max(0.3, E.act_dur(st))
 			if st.wdef and st.wdef.t ~= "melee" then start_burst(st, en, now) end
 		end
 	elseif id == 41 or id == 42 then
@@ -2827,9 +3387,8 @@ local function sched_start(st, id, now)
 		s.until_t = now + 6
 	elseif id == 51 or id == 50 then
 		play(st, "reload", true)
-		s.until_t = now + seq_dur(st)
-		st.clip = st.wdef and st.wdef.clip or 30
-		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		s.until_t = now + E.act_dur(st)
+		E.fill_clip(st)
 	else
 		s.until_t = now + 0.5
 	end
@@ -2863,6 +3422,9 @@ local function sched_tick(st, now)
 	end
 end
 
+-- The searches for a place that scripted NPCs share with the others (npc_ai.lua).
+E.SHARED_TASKS = {}
+for _, n in ipairs({ "TASK_GET_PATH_TO_ENEMY_LOS", "TASK_GET_PATH_TO_ENEMY_LKP_LOS", "TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS", "TASK_GET_FLANK_RADIUS_PATH_TO_ENEMY_LOS", "TASK_GET_FLANK_ARC_PATH_TO_ENEMY_LOS", "TASK_FIND_COVER_FROM_ENEMY", "TASK_FIND_LATERAL_COVER_FROM_ENEMY", "TASK_FIND_NODE_COVER_FROM_ENEMY", "TASK_FIND_FAR_NODE_COVER_FROM_ENEMY", "TASK_FIND_NEAR_NODE_COVER_FROM_ENEMY", "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION", "TASK_FIND_COVER_FROM_ORIGIN", "TASK_MOVE_AWAY_PATH" }) do E.SHARED_TASKS[n] = true end
 local function task_start(st, id, data, now)
 	local name = TASKNAMES[id + 1] or ""
 	local t = { id = id, name = name, data = data, t0 = now }
@@ -2875,6 +3437,8 @@ local function task_start(st, id, data, now)
 		local k = name == "TASK_FACE_ENEMY" and "enemy" or name == "TASK_FACE_TARGET" and "target" or name == "TASK_FACE_PLAYER" and "player" or (name == "TASK_FACE_LASTPOSITION" and "last") or (name == "TASK_FACE_SAVEPOSITION" and "save") or nil
 		local p = k and goal_pos(st, k)
 		if p then face(st, p) t.facepos = p else task_complete(st) end
+	elseif E.SHARED_TASKS[name] then
+		if __lemni_npc_ai.T[name](st, n, now) then task_complete(st) else task_fail(st, name:find("COVER") and 8 or name:find("LOS") and 10 or name:find("BACKAWAY") and 7 or 11) end
 	elseif name:find("^TASK_GET_PATH_TO_") or name == "TASK_GET_CHASE_PATH_TO_ENEMY" or name == "TASK_SET_GOAL" then
 		local k = "goal"
 		if name:find("ENEMY_LKP") then k = "enemylkp" elseif name:find("ENEMY") then k = "enemy" elseif name:find("TARGET") then k = "target" elseif name:find("PLAYER") then k = "player" elseif name:find("LASTPOSITION") then k = "last" elseif name:find("SAVEPOSITION") then k = "save" end
@@ -2883,14 +3447,10 @@ local function task_start(st, id, data, now)
 		local ge
 		if k == "enemy" then ge = st.enemy elseif k == "target" then ge = st.target elseif k == "player" then ge = nearest_player(st.e:GetPos(), 1e9) end
 		st.navgoal_ent = IsValid(ge) and ge or nil
-		if p then st.navgoal = p task_complete(st) else task_fail(st, "no path") end
-	elseif name == "TASK_FIND_COVER_FROM_ENEMY" or name == "TASK_FIND_LATERAL_COVER_FROM_ENEMY" or name == "TASK_FIND_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_FAR_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_NEAR_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION" or name == "TASK_FIND_COVER_FROM_ORIGIN" or name == "TASK_MOVE_AWAY_PATH" then
-		local from = IsValid(st.enemy) and st.enemy:GetPos() or st.e:GetPos() + fwd_of(st.yaw) * 100
-		st.navgoal = pick_flee_point(st, from)
-		task_complete(st)
+		if p then st.navgoal = p task_complete(st) else task_fail(st, 11) end
 	elseif name == "TASK_WANDER" then
 		st.navgoal = random_point(st, 64, max(128, n > 0 and n or 300))
-		if st.navgoal then task_complete(st) else task_fail(st, "no wander") end
+		if st.navgoal then task_complete(st) else task_fail(st, 11) end
 	elseif name:find("^TASK_RUN_PATH") or name:find("^TASK_WALK_PATH") or name == "TASK_STRAFE_PATH" then
 		st.move_act, st.move_seq = nil, nil
 		if st.navgoal then
@@ -2899,7 +3459,7 @@ local function task_start(st, id, data, now)
 				local r = (st.maxs and st.maxs.x or 13) + ge:OBBMaxs().x + 12
 				move_to(st, ge:GetPos(), name:find("RUN") ~= nil, r, ge)
 			else
-				move_to(st, st.navgoal, name:find("RUN") ~= nil, 24)
+				move_to(st, st.navgoal, name:find("RUN") ~= nil)
 			end
 		end
 		task_complete(st)
@@ -2922,16 +3482,15 @@ local function task_start(st, id, data, now)
 		if IsValid(en) and st.wdef and st.wdef.t ~= "melee" then start_burst(st, en, now) end
 		t.anim = true
 		t.face = "enemy"
-		t.until_t = now + max(0.3, seq_dur(st))
+		t.until_t = now + max(0.3, E.act_dur(st))
 	elseif name == "TASK_MELEE_ATTACK1" or name == "TASK_MELEE_ATTACK2" then
 		local en = st.enemy
 		start_melee(st, en, now, st.melee or { range = 50, dmg = 10, dmgtype = DMG_CLUB, act = "melee", hitfrac = 0.4, cooldown = 0.5 })
 		t.melee = true
 	elseif name == "TASK_RELOAD" then
 		play(st, "reload", true)
-		t.until_t = now + seq_dur(st)
-		st.clip = st.wdef and st.wdef.clip or 30
-		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
+		t.until_t = now + E.act_dur(st)
+		E.fill_clip(st)
 	elseif name == "TASK_TARGET_PLAYER" then
 		st.target = nearest_player(st.e:GetPos(), 1e9) or st.target
 		task_complete(st)
@@ -2967,7 +3526,7 @@ local function task_tick(st, now)
 		return
 	end
 	if t.name == "TASK_WAIT_FOR_MOVEMENT" or t.name == "TASK_WAIT_FOR_MOVEMENT_STEP" then
-		if st.failed then st.failed = false task_fail(st, "movement failed") call_ent(st.e, "OnMovementFailed") return end
+		if st.failed then st.failed = false task_fail(st, 13) call_ent(st.e, "OnMovementFailed") return end
 		if not st.moving then task_complete(st) call_ent(st.e, "OnMovementComplete") end
 		return
 	end
@@ -3022,6 +3581,8 @@ local function think(st, now)
 		return
 	end
 	if st.brain == "lua" then return lua_npc_think(st, now) end
+	if st.def.brain == "turret" and E.turret_down(st, now) then return end
+	if st.def.heals then E.ally_heal(st, now) end
 	if st.def.drowns then
 		local p = st.e:GetPos()
 		if bit.band(util.PointContents(V(p.x, p.y, p.z + 4)), 32) ~= 0 then
@@ -3058,7 +3619,7 @@ local function npc_tick(st, now, dt)
 		if st.def.brain == "turret" then
 			local ph = st.e:GetPhysicsObject()
 			local up = st.e:GetUp()
-			if IsValid(ph) and up.z >= 0.5 and up.z < 0.99999 and ph:GetVelocity():LengthSqr() < 90000 and ph:GetAngleVelocity():LengthSqr() < 8100 then
+			if IsValid(ph) and up.z >= 0.5 and up.z < 0.99999 and now >= (st.unsteady or 0) and ph:GetVelocity():LengthSqr() < 90000 and ph:GetAngleVelocity():LengthSqr() < 8100 then
 				local axis = up:Cross(V(0, 0, 1))
 				axis:Normalize()
 				local ang = math.deg(math.acos(math.Clamp(up.z, -1, 1)))
@@ -3089,7 +3650,9 @@ local function npc_tick(st, now, dt)
 			end
 		end
 	end
+	local own = st.scripted and E.override_move(st, now) and st.moving
 	if st.leap then leap_tick(st, now, dt)
+	elseif own then st.macc = nil
 	elseif not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
 		if now >= (st.step_at or 0) - 0.0001 then
 			local sdt = now - (st.step_last or (now - dt))
@@ -3117,10 +3680,12 @@ local function npc_tick(st, now, dt)
 		if og then st.e:AddFlags(1) else st.e:RemoveFlags(1) end
 	end
 	if st.face_target and IsValid(st.enemy) and not st.moving then face(st, st.enemy:GetPos()) end
-	face_tick(st, dt)
-	if st.firing then fire_tick(st, now) end
-	st.lookn = ((st.lookn or st.idx) + 1) % 3
-	if st.lookn == 0 and (st.brain ~= "lua" or st.lookat) then look_poses(st, st.lookat) end
+	-- A scripted NPC that turns itself (UpdateYaw) does not turn twice.
+	if now >= (st.own_yaw or 0) then face_tick(st, dt) end
+	-- A shot only leaves when the NPC thinks, right after it has checked that its line of fire is free.
+	if st.firing and st.last_think == now then fire_tick(st, now) end
+	-- It aims its body when it thinks, like stock: the clients fill in what is between.
+	if st.last_think == now and (st.brain ~= "lua" or st.lookat) then look_poses(st, st.lookat) end
 end
 
 local function auto_advance(st, dt)
@@ -3160,6 +3725,8 @@ local function npc_frame(now)
 					if now >= st.next_think and turns > 0 then
 						turns = turns - 1
 						st.next_think = now + 0.1
+						st.think_dt, st.last_think = now - (st.last_think or now - 0.1), now
+						E.layers_think(st, st.think_dt)
 						local ok, err = pcall(think, st, now)
 						if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 					end
@@ -3275,6 +3842,10 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 		elseif li == "setsquad" then
 			e:SetSquad(tostring(param or ""))
 			return true
+		elseif li == "throwgrenadeattarget" and st.class == "npc_combine_s" then
+			local x = ents.FindByName(tostring(param or ""))[1] or tostring(param) == "!player" and player.GetAll()[1]
+			if IsValid(x) then st.forced_gren, st.next_gren, st.cur = x, 0, nil end
+			return true
 		elseif li == "startpatrolling" then st.wander = true return true
 		elseif li == "stoppatrolling" then st.wander = false return true
 		elseif li == "setmaxlookdistance" then st.lookdist = tonumber(param) or st.lookdist return true
@@ -3304,6 +3875,7 @@ function EntityMeta:SetKeyValue(k, v)
 	if st and st.e == self then
 		local lk = tostring(k):lower()
 		if lk == "squadname" then self:SetSquad(tostring(v)) end
+		if lk == "numgrenades" then st.grenades = floor(tonumber(v) or 0) end
 		if lk == "additionalequipment" and v and v ~= "" and v ~= "none" then npc_give(st, tostring(v)) end
 		if lk == "spawnflags" then E.setint(st.idx, "prop:m_spawnflags", tonumber(v) or 0) end
 	end
@@ -3455,8 +4027,8 @@ function NPCMeta:GetShootPos() local st = npc_st(self) if st then return muzzle_
 function NPCMeta:GetAimVector()
 	local st = npc_st(self)
 	if not st then return self:GetForward() end
-	if st.aimdir then return st.aimdir end
-	if IsValid(st.enemy) then return (target_pos(st.enemy) - muzzle_pos(st)):GetNormalized() end
+	-- With the error of the NPC, another at each call: this is where the shots of scripted weapons go.
+	if IsValid(st.enemy) then return E.trajectory(st, st.enemy, muzzle_pos(st), CurTime()) end
 	return fwd_of(st.yaw)
 end
 function NPCMeta:GetEyeDirection() local st = npc_st(self) return st and fwd_of(st.yaw) or self:GetForward() end
@@ -3546,7 +4118,15 @@ function NPCMeta:GetArrivalDistance() return 0 end
 function NPCMeta:SetArrivalSpeed() end
 function NPCMeta:GetArrivalSpeed() return 0 end
 function NPCMeta:UpdateTurnActivity() end
-function NPCMeta:AutoMovement() return true end
+function NPCMeta:AutoMovement(interval)
+	local st = npc_st(self)
+	interval = tonumber(interval) or 0
+	if not st or interval <= 0 then return st ~= nil end
+	local si = st.si
+	if not si or (si.duration or 0) <= 0 then return false end
+	local to = st.cycle + interval * (st.rate or 1) / si.duration
+	return E.auto_move(st, st.cycle, si.looping and to % 1 or min(to, 1))
+end
 
 function NPCMeta:SetLastPosition(p) local st = npc_st(self) if st and p then st.lastpos = V(p.x, p.y, p.z) end end
 function NPCMeta:GetLastPosition() local st = npc_st(self) return st and st.lastpos and V(st.lastpos.x, st.lastpos.y, st.lastpos.z) or V(0, 0, 0) end
@@ -3564,7 +4144,8 @@ function NPCMeta:GetCurWaypointPos() local st = npc_st(self) local w = st and st
 function NPCMeta:GetNextWaypointPos() local st = npc_st(self) local w = st and st.route and (st.route[2] or st.route[1]) if w then return V(w.x, w.y, w.z) end return V(0, 0, 0) end
 function NPCMeta:IsCurWaypointGoal() local st = npc_st(self) local r = st and st.route if not r or not r[1] then return false end return #r == 1 and bit.band(r[1].flags, 8) ~= 0 end
 function NPCMeta:GetPathDistanceToGoal() local st = npc_st(self) return st and NAV.path_dist(st) or 0 end
-function NPCMeta:GetPathTimeToGoal() local st = npc_st(self) if not st or not st.route then return 0 end return NAV.path_dist(st) / max(1, move_speed(st)) end
+function E.path_time(st) return st.route and NAV.path_dist(st) / max(1, move_speed(st)) or 0 end
+function NPCMeta:GetPathTimeToGoal() local st = npc_st(self) return st and E.path_time(st) or 0 end
 function NPCMeta:IsMoving() local st = npc_st(self) return st ~= nil and st.moving end
 function NPCMeta:StopMoving() local st = npc_st(self) if st then stop_move(st) end end
 function NPCMeta:MoveOrder(p) local st = npc_st(self) if st and p then st.lastpos = V(p.x, p.y, p.z) move_to(st, st.lastpos, true, 24) end end
@@ -3612,7 +4193,7 @@ function NPCMeta:MoveJumpExec() local st = npc_st(self) return (st and st.leap) 
 function NPCMeta:MoveJumpStop() end
 function NPCMeta:GetMoveVelocity() local st = npc_st(self) return st and st.vel and V(st.vel.x, st.vel.y, st.vel.z) or V(0, 0, 0) end
 function NPCMeta:SetMoveVelocity(v) local st = npc_st(self) if st and v then st.vel = V(v.x, v.y, v.z) end end
-function NPCMeta:GetIdealMoveSpeed() local st = npc_st(self) return st and move_speed(st) or 0 end
+function NPCMeta:GetIdealMoveSpeed() local st = npc_st(self) if not st then return 0 end return st.moving and move_speed(st) or self:GetSequenceGroundSpeed(self:GetSequence()) * (st.rate or 1) end
 function NPCMeta:GetIdealMoveAcceleration() return 400 end
 function NPCMeta:GetMoveInterval() return 0.1 end
 function NPCMeta:SetMoveInterval() end
@@ -3636,8 +4217,17 @@ function NPCMeta:SetNavType(t) local st = npc_st(self) if st then st.fly = t == 
 function NPCMeta:SetMaxRouteRebuildTime() end
 function NPCMeta:GetIdealYaw() local st = npc_st(self) return st and st.ideal_yaw or self:GetAngles().y end
 function NPCMeta:SetIdealYaw(y) local st = npc_st(self) if st then st.ideal_yaw = tonumber(y) or st.yaw end end
-function NPCMeta:SetIdealYawAndUpdate(y, speed) local st = npc_st(self) if st then st.ideal_yaw = tonumber(y) or st.yaw face_tick(st, 0.1) end end
-function NPCMeta:UpdateYaw(speed) local st = npc_st(self) if st then face_tick(st, 0.1) end end
+function NPCMeta:UpdateYaw(speed)
+	local st = npc_st(self)
+	if not st then return end
+	speed = tonumber(speed)
+	local own = st.yawspeed
+	if speed and speed ~= -1 then st.yawspeed = speed end
+	face_tick(st, 0.1)
+	st.yawspeed = own
+	if st.scripted then st.own_yaw = CurTime() + 0.15 end
+end
+function NPCMeta:SetIdealYawAndUpdate(y, speed) local st = npc_st(self) if st then st.ideal_yaw = tonumber(y) or st.yaw self:UpdateYaw(speed) end end
 function NPCMeta:IsFacingIdealYaw() local st = npc_st(self) return st == nil or abs(normyaw(st.ideal_yaw - st.yaw)) < 5 end
 function NPCMeta:GetMaxLookDistance() local st = npc_st(self) return st and st.lookdist or 2048 end
 function NPCMeta:SetMaxLookDistance(d) local st = npc_st(self) if st then st.lookdist = tonumber(d) or 2048 end end
@@ -3681,13 +4271,13 @@ function NPCMeta:SetSquad(name)
 	st.squad = tostring(name)
 	SQUADS[st.squad] = SQUADS[st.squad] or setmetatable({}, { __mode = "k" })
 	local hostile = false
-	-- Like stock, a squad holds 16 members, and a new one takes the place of the last.
+	-- Like stock, a squad holds 16 members, and a new one takes the place of the last, which is then in no squad.
 	local n, last = 0, nil
 	for m in pairs(SQUADS[st.squad]) do
 		local ms = IsValid(m) and npc_st(m)
 		if ms and m ~= self then n = n + 1 if not last or (ms.squad_n or 0) > (last.squad_n or 0) then last = ms end end
 	end
-	if n >= 16 then SQUADS[st.squad][last.e] = nil end
+	if n >= 16 then SQUADS[st.squad][last.e], last.squad = nil, nil end
 	E.squad_n = (E.squad_n or 0) + 1
 	st.squad_n = E.squad_n
 	for m in pairs(SQUADS[st.squad]) do
@@ -3748,28 +4338,18 @@ function EntityMeta:DropToFloor()
 	if st then st.onground = true st.vz = 0 end
 end
 do
-local VISF = {}
 local VISC, VISCT = {}, -1
-local function vis_raw(self, other, a, b)
-	if other:IsFlagSet(FL_NOTARGET or 128) then return false end
-	local s, e = E.eye(self), E.eye(other)
-	VISF[1], VISF[2] = nil, nil
-	local n = 0
-	if a and a >= 0 then n = n + 1 VISF[n] = a end
-	if b and b >= 0 then n = n + 1 VISF[n] = b end
-	local fill, T = E.trace_fill, E.TRB
-	if not fill or not T then fill, T = E.slow_fill, E.SLOWT end
-	return fill(s.x, s.y, s.z, e.x, e.y, e.z, 0, 0, 0, 0, 0, 0, MASK_BLOCKLOS, VISF, 0) >= 1 and bit.band(T[24], 1) == 0
-end
+-- Players see through what only hides from NPCs (CONTENTS_BLOCKLOS).
+local function vis_raw(self, other, a) return E.sees(a or -1, E.eye(self), other, self:IsPlayer() and 64) end
 local function combat_char(e)
 	return e:IsNPC() or e:IsPlayer() or e:IsNextBot()
 end
 function EntityMeta:Visible(other)
 	if not IsValid(other) then return other == game.GetWorld() and IsValid(self) end
 	local a, b = IDX[self], IDX[other]
-	if not a or not b or a == b or a < 0 or b < 0 or not combat_char(self) then return vis_raw(self, other, a, b) end
+	if not a or not b or a == b or a < 0 or b < 0 or not combat_char(self) then return vis_raw(self, other, a) end
 	local ca, cb = CLASSES[self], CLASSES[other]
-	if ca == "npc_bullseye" or cb == "npc_bullseye" then return vis_raw(self, other, a, b) end
+	if ca == "npc_bullseye" or cb == "npc_bullseye" then return vis_raw(self, other, a) end
 	local tk = engine.TickCount()
 	if tk ~= VISCT then VISC = {} VISCT = tk end
 	local key = a < b and a * 65536 + b or b * 65536 + a
@@ -3778,14 +4358,13 @@ function EntityMeta:Visible(other)
 		local lo, hi = a < b and self or other, a < b and other or self
 		if c[2] == lo and c[3] == hi then return c[1] end
 	end
-	local r = vis_raw(self, other, a, b)
+	local r = vis_raw(self, other, a)
 	VISC[key] = { r, a < b and self or other, a < b and other or self }
 	return r
 end
 end
 function EntityMeta:VisibleVec(v)
-	local tr = util.TraceLine({ start = E.eye(self), endpos = v, filter = self, mask = MASK_BLOCKLOS })
-	return not tr.Hit
+	return E.sight_block(E.eye(self), v, IDX[self] or -1, -1, self:IsPlayer() and 64) == nil
 end
 function EntityMeta:SetRenderFX(fx) local i = IDX[self] if i and i >= 0 then setpropi(i, "m_nRenderFX", tonumber(fx) or 0) end end
 function EntityMeta:GetRenderFX() return num(self, "prop:m_nRenderFX", 0) end
@@ -3958,8 +4537,8 @@ function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 e
 
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
-	sync_clip = E.sync_clip, npc_line = E.npc_line, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
-	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from, candidates = candidates,
+	sync_clip = E.sync_clip, npc_line = E.npc_line, shot_block = E.shot_block, gun_at = E.gun_at, attack_spread = E.attack_spread, body_target = E.body_target, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, leap_think = E.leap_think, skill = skill, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
+	sense = sense, path_time = E.path_time, transition = E.transition, auto_move = E.auto_move, blows = E.blows, act_dur = E.act_dur, alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, muzzle_pos = muzzle_pos, visible_from = visible_from, candidates = candidates,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
 	TASKID = TASKID, TASKNAMES = TASKNAMES }

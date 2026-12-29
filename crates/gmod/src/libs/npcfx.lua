@@ -51,6 +51,12 @@ local function physics_attacker(ent, dt)
 	return nil
 end
 
+E.physics_attacker = function(ent, dt)
+	if not valid(ent) then return nil end
+	local set = ent:GetPhysicsAttacker(dt)
+	return physics_attacker(ent, dt) or valid(set) and set or nil
+end
+
 local function energy_scale(npc)
 	local s = STATE[npc]
 	local v = s and s.lkv and tonumber(s.lkv.physdamagescale)

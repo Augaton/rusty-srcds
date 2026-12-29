@@ -580,9 +580,16 @@ function EntityMeta:IsOnGround()
 end
 EntityMeta.OnGround = EntityMeta.IsOnGround
 
-function EntityMeta:GetEFlags() local s = STATE[self] return s and s.eflags or 0 end
-function EntityMeta:AddEFlags(f) local s = state(self) s.eflags = bor(s.eflags or 0, floor(tonumber(f) or 0)) end
-function EntityMeta:RemoveEFlags(f) local s = state(self) s.eflags = band(s.eflags or 0, bnot(floor(tonumber(f) or 0))) end
+-- EFL_DONTBLOCKLOS: NPCs see what is behind this entity. Everything else hides it from them.
+local SEE_PAST = 33554432
+local function set_eflags(e, f)
+	state(e).eflags = f
+	local i = ix(e)
+	if i then E.setint(i, "hides", band(f, SEE_PAST) == 0 and 1 or 0) end
+end
+function EntityMeta:GetEFlags() local s = STATE[self] return s and s.eflags or self:IsPlayer() and SEE_PAST or 0 end
+function EntityMeta:AddEFlags(f) set_eflags(self, bor(self:GetEFlags(), floor(tonumber(f) or 0))) end
+function EntityMeta:RemoveEFlags(f) set_eflags(self, band(self:GetEFlags(), bnot(floor(tonumber(f) or 0)))) end
 function EntityMeta:IsEFlagSet(f) return band(self:GetEFlags(), floor(tonumber(f) or 0)) ~= 0 end
 
 function EntityMeta:GetCreationTime() return num(self, "prop:m_CreationTime", 0) end
@@ -642,9 +649,7 @@ function EntityMeta:GetRotatedAABB(mn, mx) return rot_aabb(mn, mx, self:GetAngle
 function EntityMeta:GetSurroundingBounds()
 	local s = STATE[self]
 	if s and s.surround then return s.surround[1] + self:GetPos(), s.surround[2] + self:GetPos() end
-	local mn, mx = rot_aabb(self:OBBMins(), self:OBBMaxs(), self:GetAngles())
-	local p = self:GetPos()
-	return p + mn, p + mx
+	return self:WorldSpaceAABB() -- the box of a player or of an NPC does not turn with it
 end
 function EntityMeta:SetSurroundingBounds(mn, mx)
 	local i = ix(self)
@@ -686,8 +691,17 @@ function EntityMeta:IsLineOfSightClear(x)
 	if ok then return true end
 	return IsEntity(x) and tr.Entity == x
 end
-function EntityMeta:BodyTarget() return self:WorldSpaceCenter() end
-function EntityMeta:HeadTarget() return self:EyePos() end
+function EntityMeta:BodyTarget(_, noisy) return E.body_target(self, noisy) end
+-- Zombies are aimed at where their headcrab sits.
+local CRABBED = { npc_zombie = true, npc_fastzombie = true, npc_poisonzombie = true, npc_zombine = true }
+function EntityMeta:HeadTarget()
+	if CRABBED[CLASSES[self]] then
+		local id = self:LookupAttachment("headcrab")
+		local at = id > 0 and self:GetAttachment(id)
+		if at then return at.Pos end
+	end
+	return self:EyePos()
+end
 function EntityMeta:Alive()
 	if self:IsPlayer() then return PlayerMeta.Alive(self) end
 	local ls = num(self, "prop:m_lifeState", 0)
@@ -721,6 +735,7 @@ function EntityMeta:Ignite(len, radius)
 	len = tonumber(len) or 0
 	radius = tonumber(radius) or 0
 	if self:WaterLevel() > 1 then return end
+	if self:IsNPC() and not E.npc_ignites(self) then return end
 	local f = EFLAMES[self]
 	if flame_alive(f) then
 		f.dieat = CurTime() + len
@@ -1298,6 +1313,7 @@ local function seq_move_at(s, cycle)
 	end
 	return px, py, pz, yaw
 end
+E.seq_move_at = seq_move_at
 function EntityMeta:GetSequenceMovement(seq, c0, c1)
 	local s = seqinfo(self, seq)
 	if not s then return false, V(0, 0, 0), A(0, 0, 0) end
@@ -1351,7 +1367,14 @@ function EntityMeta:FindTransitionSequence(cur, goal)
 	return goal
 end
 
-function EntityMeta:GetAnimTimeInterval() return engine.TickInterval() end
+function EntityMeta:GetAnimTimeInterval()
+	-- The animation of an NPC advances when it thinks: the time since then.
+	local st = __lemni_npc_api.st(self)
+	local last = st and st.last_think
+	if not last then return engine.TickInterval() end
+	local dt = CurTime() - last
+	return min(dt > 0 and dt or st.think_dt or 0.1, 0.2)
+end
 function EntityMeta:GetAnimCount() local m = emdl(self) return m and (m.animcount or #(m.anims or m.sequences)) or 0 end
 function EntityMeta:GetAnimInfo(i)
 	local m = emdl(self)
@@ -2015,7 +2038,7 @@ local DATADESC_SET = {
 	m_hGroundEntity = function(e, v) e:SetGroundEntity(v) end,
 	m_MoveType = function(e, v) e:SetMoveType(tonumber(v) or 0) end,
 	m_MoveCollide = function(e, v) e:SetMoveCollide(v) end,
-	m_iEFlags = function(e, v) state(e).eflags = floor(tonumber(v) or 0) end,
+	m_iEFlags = function(e, v) set_eflags(e, floor(tonumber(v) or 0)) end,
 	m_fFlags = function(e, v) local f = floor(tonumber(v) or 0) e:RemoveFlags(e:GetFlags()) e:AddFlags(f) end,
 	m_flGravity = function(e, v) e:SetGravity(tonumber(v) or 1) end,
 	m_flFriction = function(e, v) e:SetFriction(v) end,
@@ -2043,6 +2066,18 @@ local DATADESC_SET = {
 	m_bClientSideAnimation = function(e, v) local i = ix(e) if i then E.setint(i, "prop:m_bClientSideAnimation", (v and v ~= 0) and 1 or 0) end end,
 }
 DATADESC.m_flLastDamageTime = function(e) if e:IsNPC() then return e:GetLastDamageTime() - CurTime() end end
+-- The range of an NPC when it looks for a place to shoot from.
+DATADESC.m_flDistTooFar = function(e) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then return st.toofar or st.maxrange or 1024 end end
+DATADESC_SET.m_flDistTooFar = function(e, v) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then st.toofar = tonumber(v) or 0 end end
+DATADESC.m_vSavePosition = function(e) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then return st.savepos or Vector(0, 0, 0) end end
+DATADESC_SET.m_vSavePosition = function(e, v) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st and isvector(v) then st.savepos = Vector(v) end end
+-- What a soldier has left to throw, when it looks again for an occasion, and where it throws.
+for k, f in pairs({ m_iNumGrenades = "grenades", m_flNextGrenadeCheck = "next_gren", m_flNextAltFireTime = "next_alt", m_vecTossVelocity = "toss", m_vecAltFireTarget = "alt_target" }) do
+	local vec = string.sub(k, 1, 5) == "m_vec"
+	local function soldier(e) local st = __lemni_npc_api and __lemni_npc_api.st(e) return st and st.class == "npc_combine_s" and st end
+	DATADESC[k] = function(e) local st = soldier(e) if st then return st[f] or (vec and Vector(0, 0, 0) or 0) end end
+	DATADESC_SET[k] = function(e, v) local st = soldier(e) if st then st[f] = vec and isvector(v) and Vector(v) or not vec and tonumber(v) or st[f] end end
+end
 I.DATADESC, I.DATADESC_SET = DATADESC, DATADESC_SET
 local prev_giv, prev_gst = EntityMeta.GetInternalVariable, EntityMeta.GetSaveTable
 local own_giv
@@ -2270,10 +2305,27 @@ local function precache_gibs(model)
 		end
 	end
 end
+-- Whether an entity hides from NPCs what is behind it, chosen when it spawns: the data of a prop or its size tell, characters,
+-- weapons and items never do, and anything else does. The exceptions were measured on stock.
+local SIZED = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true, prop_dynamic = true, prop_dynamic_override = true, prop_door_rotating = true, item_item_crate = true }
+local HIDES = { npc_bullseye = true, npc_antlion_grub = true, npc_barnacle = true, npc_combinegunship = true, item_healthcharger = true, item_suitcharger = true, item_ammo_crate = true, item_dynamic_resupply = true, prop_vehicle_jeep = false, prop_vehicle_jeep_old = false, prop_vehicle_prisoner_pod = false }
+local function hides(e)
+	local class = CLASSES[e] or ""
+	if SIZED[class] then
+		local data = propdata(e:GetModel())
+		local set = data and tonumber(data.blocklos or "")
+		if set and set ~= -1 then return set ~= 0 end
+		local size = e:OBBMaxs() - e:OBBMins()
+		return math.min(size.x, size.y, size.z) > 30 and math.max(size.x, size.y, size.z) > 40
+	end
+	if HIDES[class] ~= nil then return HIDES[class] end
+	return not (e:IsNPC() or e:IsNextBot() or e:IsWeapon() or string.sub(class, 1, 5) == "item_")
+end
 local raw_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn(...)
 	local first = not (STATE[self] and STATE[self].spawned)
 	local r = raw_spawn(self, ...)
+	if first and IsValid(self) and not hides(self) then self:AddEFlags(SEE_PAST) end
 	if first and PROP_CLASSES[CLASSES[self] or ""] then
 		precache_gibs(self:GetModel())
 		local i = ix(self)

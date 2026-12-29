@@ -28,6 +28,8 @@ pub struct Sequence {
     pub param_index: [i32; 2],
     pub param_start: [f32; 2],
     pub param_end: [f32; 2],
+    /// Its legs follow the pose parameter `move_yaw`, so that the body can face another way than it walks.
+    pub move_yaw: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -477,6 +479,9 @@ pub fn parse(data: &[u8]) -> Option<Model> {
         let p = poseindex + i * 20;
         let Some(name_rel) = r.i32(p) else { break };
         m.pose_params.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 8).unwrap_or(0.0), end: r.f32(p + 12).unwrap_or(1.0), looping: r.f32(p + 16).unwrap_or(0.0) });
+    }
+    for s in m.sequences.iter_mut() {
+        s.move_yaw = s.param_index.iter().any(|&i| usize::try_from(i).ok().and_then(|i| m.pose_params.get(i)).is_some_and(|p| p.name.eq_ignore_ascii_case("move_yaw")));
     }
     for si in 0..m.sequences.len() {
         if m.sequences[si].anims.len() > 1 {

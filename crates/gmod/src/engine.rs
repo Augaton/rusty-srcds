@@ -223,7 +223,7 @@ pub trait Engine: Send {
     }
 
     fn point_contents(&self, p: [f32; 3]) -> i32 {
-        let h = self.trace(&TraceQuery { collision_group: 0, start: p, end: p, mins: [0.0; 3], maxs: [0.0; 3], mask: -1, filter: Vec::new(), ignore_world: false, world_only: true });
+        let h = self.trace(&TraceQuery { collision_group: 0, start: p, end: p, mins: [0.0; 3], maxs: [0.0; 3], mask: -1, filter: Vec::new(), ignore_world: false, world_only: true, sight: false });
         if h.startsolid { h.contents } else { 0 }
     }
     fn sound_props(&self, _: &str) -> Option<SoundDef> {
@@ -326,6 +326,8 @@ pub struct TraceQuery {
     pub filter: Vec<u32>,
     pub ignore_world: bool,
     pub world_only: bool,
+    /// What an NPC sees: entities that do not hide what is behind them (the key "hides") are skipped, characters first of all.
+    pub sight: bool,
     pub collision_group: i32,
 }
 

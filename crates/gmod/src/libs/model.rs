@@ -16,6 +16,7 @@ fn seq_table(lua: &Lua, s: &mdl::Sequence) -> mlua::Result<Table> {
     st.set("bbmax", v3(lua, s.bbmax)?)?;
     st.set("blends", s.num_blends)?;
     st.set("speed", s.ground_speed)?;
+    st.set("moveyaw", s.move_yaw)?;
     st.set("looping", s.looping())?;
     st.set("move", v3(lua, s.movement)?)?;
     st.set("fadein", s.fade_in)?;
@@ -49,7 +50,9 @@ fn seq_table(lua: &Lua, s: &mdl::Sequence) -> mlua::Result<Table> {
         for (k, ev) in s.events.iter().enumerate() {
             let et = lua.create_table()?;
             et.set("cycle", ev.cycle)?;
-            et.set("event", ev.event)?;
+            // The model names the events of the new style, the server gives them their numbers.
+            let named = ev.kind & 1024 != 0 && !ev.name.is_empty();
+            et.set("event", if named { super::utilx::register_event(&ev.name) } else { ev.event })?;
             et.set("type", ev.kind)?;
             et.set("name", ev.name.as_str())?;
             et.set("options", ev.options.as_str())?;
@@ -413,10 +416,10 @@ fn hash_sequence(s: &mdl::Sequence, h: &mut impl std::hash::Hasher) {
     let mdl::Sequence {
         label, activity_name, activity_weight, flags, duration, fps, frames, activity, bbmin, bbmax, num_blends, anim_flags, anims,
         movements, ground_speed, movement, fade_in, fade_out, events, entry_node, exit_node, node_flags, keyvalues, activity_modifiers, group_size,
-        param_index, param_start, param_end,
+        param_index, param_start, param_end, move_yaw,
     } = s;
     (label, activity_name, keyvalues, activity_modifiers, anims).hash(h);
-    (activity_weight, flags, frames, activity, num_blends, anim_flags, entry_node, exit_node, node_flags, group_size, param_index).hash(h);
+    (activity_weight, flags, frames, activity, num_blends, anim_flags, entry_node, exit_node, node_flags, group_size, param_index, move_yaw).hash(h);
     for v in [duration, fps, ground_speed, fade_in, fade_out].into_iter().chain(bbmin).chain(bbmax).chain(movement).chain(param_start).chain(param_end) {
         v.to_bits().hash(h);
     }
