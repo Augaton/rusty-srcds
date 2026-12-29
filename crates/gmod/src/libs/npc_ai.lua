@@ -311,7 +311,7 @@ end
 local function by_number(names, n) return names[own_number(n)] end
 
 local SLOT = { ATTACK1 = 0, ATTACK2 = 1, INVESTIGATE_SOUND = 2, EXCLUSIVE_HANDSIGN = 3, EXCLUSIVE_RELOAD = 4, PICKUP_WEAPON1 = 5, PICKUP_WEAPON2 = 6, SPECIAL_ATTACK = 7,
-	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15 }
+	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15, POLICE_CHARGE = 16 }
 AI.SLOT = SLOT
 local SLOTS = {}
 AI.SLOTS = SLOTS
@@ -824,6 +824,67 @@ function AI.translate_combine(st, name)
 	return name
 end
 
+-- The police shoots in turns: after 2 to 6 seconds in one of the two slots, it has to take the other one.
+local function police_slot(st)
+	local now = CurTime()
+	for s = SLOT.ATTACK1, SLOT.ATTACK2 do
+		if (st.shoot_slot ~= s or now < st.shoot_until) and AI.occupy(st, s) then
+			if st.shoot_slot ~= s then st.shoot_slot, st.shoot_until = s, now + 2 + random() * 4 end
+			return true
+		end
+	end
+	return false
+end
+-- CNPC_MetroPolice::SelectSchedule and SelectCombatSchedule. Without a way to its enemy, the police stays where it is:
+-- unlike soldiers, it never patrols.
+function AI.select_police(st)
+	local en = st.enemy
+	if st.npcstate ~= ST_COMBAT or not IsValid(en) or has(st, "COND_ENEMY_DEAD") or I.disp(st, en) == D_FR then return AI.select_base(st) end
+	local f = has(st, "COND_HEAVY_DAMAGE") and AI.flinch(st)
+	if f then return f end
+	local now, gun = CurTime(), has_gun(st)
+	if gun and (st.clip or st.wdef.clip or 0) <= 5 and st.e:Health() <= st.e:GetMaxHealth() * 0.75 then return "SCHED_HIDE_AND_RELOAD" end
+	if has(st, "COND_NO_PRIMARY_AMMO") then return "SCHED_RELOAD" end
+	-- Its enemy took more than a fifth of its health, with less than 3 seconds between two wounds.
+	if gun and now - (st.enemy_dmg_t or -10) <= 3 and st.enemy_dmg > st.e:GetMaxHealth() * 0.2 then
+		st.enemy_dmg = 0
+		return "SCHED_TAKE_COVER_FROM_ENEMY"
+	end
+	if has(st, "COND_CAN_RANGE_ATTACK1") then
+		if now < (st.next_fire or 0) then return "SCHED_METROPOLICE_ADVANCE" end
+		if police_slot(st) then return "SCHED_RANGE_ATTACK1" end
+		st.shoot_slot = nil
+		return "SCHED_METROPOLICE_ADVANCE"
+	end
+	if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
+	if has(st, "COND_TOO_CLOSE_TO_ATTACK") then return "SCHED_BACK_AWAY_FROM_ENEMY" end
+	if has(st, "COND_LOW_PRIMARY_AMMO") then return "SCHED_HIDE_AND_RELOAD" end
+	-- With a rocket launcher it never runs to its enemy, as measured on stock: it turns to it and looks for a place in range.
+	return (has(st, "COND_ENEMY_OCCLUDED") or gun and st.wdef.rocket) and "SCHED_ESTABLISH_LINE_OF_FIRE" or "SCHED_CHASE_ENEMY"
+end
+function AI.translate_police(st, name)
+	if name == "SCHED_CHASE_ENEMY" then return "SCHED_METROPOLICE_CHASE_ENEMY"
+	elseif name == "SCHED_ESTABLISH_LINE_OF_FIRE" then return "SCHED_METROPOLICE_ESTABLISH_LINE_OF_FIRE"
+	elseif name == "SCHED_WAKE_ANGRY" then return "SCHED_METROPOLICE_WAKE_ANGRY"
+	-- Without a place to shoot from, it waits for a second before it tries again.
+	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_FAIL"
+	elseif name == "SCHED_FAIL_TAKE_COVER" then
+		if has(st, "COND_CAN_RANGE_ATTACK1") and police_slot(st) then return AI.translate_police(st, "SCHED_RANGE_ATTACK1") end
+		return has(st, "COND_NO_PRIMARY_AMMO") and "SCHED_RELOAD" or "SCHED_RUN_RANDOM"
+	elseif name == "SCHED_RANGE_ATTACK1" then
+		if IsValid(st.weapon) and st.weapon:GetClass() == "weapon_smg1" then return "SCHED_METROPOLICE_SMG_NORMAL_ATTACK" end
+	elseif name == "SCHED_METROPOLICE_ADVANCE" then
+		-- With a pistol, one member of the squad at a time runs a few steps towards the enemy.
+		local now, en = CurTime(), st.enemy
+		if now >= (st.next_charge or 0) and IsValid(en) and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_pistol"
+			and en:GetPos():DistToSqr(st.e:GetPos()) > 300 * 300 and AI.occupy(st, SLOT.POLICE_CHARGE) then
+			st.next_charge = now + 3 + random() * 4
+			return "SCHED_METROPOLICE_CHARGE"
+		end
+	end
+	return name
+end
+
 function AI.select_zombie(st)
 	if st.npcstate == ST_COMBAT and IsValid(st.enemy) then
 		if has(st, "COND_ENEMY_DEAD") then return AI.select_base(st) end
@@ -872,8 +933,7 @@ AI.CLASS.npc_citizen.fail = function(st, failed)
 	return has_gun(st) and random(0, 1) == 1 and has(st, "COND_SEE_ENEMY") and not has(st, "COND_NO_PRIMARY_AMMO") and "SCHED_RANGE_ATTACK1" or "SCHED_STANDOFF"
 end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
--- With a rocket launcher the police keeps its distance, as other NPCs do; it does not charge like a soldier.
-AI.CLASS.npc_metropolice = { select = function(st) return (st.wdef and st.wdef.rocket and AI.select_base or AI.select_combine)(st) end, translate = AI.translate_combine }
+AI.CLASS.npc_metropolice = { select = AI.select_police, translate = AI.translate_police }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_zombie } end
 for _, c in ipairs({ "npc_antlion", "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end

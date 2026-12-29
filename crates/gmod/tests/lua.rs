@@ -396,7 +396,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
         local function body(x, z)
-            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
+            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
         end
         function N.alive() return true end
         function N.disp() return D_HT end
@@ -711,6 +711,64 @@ fn npcs_see_in_front_of_them() {
         let got = e.run::<(String, String)>(&format!("return LOOK('{class}', {angle}, {ago})"));
         assert_eq!(got, (conds.to_string(), sched.to_string()), "{class} at {angle} degrees, {ago} s ago");
     }
+}
+
+/// The police has its own schedules: it goes to its enemy or waits for it, and never patrols like a soldier.
+#[test]
+fn the_police_chooses_its_own_schedules() {
+    let _alone = alone();
+    let e = env("npc_police", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        function N.alive() return true end
+        function N.disp() return D_HT end
+        function N.has_act() return false end
+        FOE = { GetPos = function() return Vector(700, 0, 0) end, IsNPC = function() return false end }
+        -- One of the police with this weapon, the conditions it is given and what differs from full health and a full clip.
+        function COP(weapon, more)
+            local st = { class = "npc_metropolice", enemy = FOE, npcstate = 3, mem = {}, memory = {}, def = {}, hp = 40, wdef = N.NW[weapon], clip = N.NW[weapon].clip, conds = {} }
+            st.weapon = { GetClass = function() return weapon end }
+            st.e = { GetPos = function() return Vector(0, 0, 0) end, Health = function() return st.hp end, GetMaxHealth = function() return 40 end }
+            for k, v in pairs(more or {}) do st[k] = v end
+            return st
+        end
+        function NEXT(st, ...)
+            st.conds = {} for _, c in ipairs({ ... }) do st.conds["COND_" .. c] = true end
+            return (AI.get_sched(st, AI.CLASS[st.class].select(st)).name:gsub("SCHED_", ""))
+        end
+        "#,
+    );
+    for (cop, conds, sched) in [
+        ("'weapon_smg1', { npcstate = 2, enemy = NULL, alert_until = 200 }", "", "ALERT_STAND"),
+        ("'weapon_smg1'", "'SEE_ENEMY', 'ENEMY_TOO_FAR'", "METROPOLICE_CHASE_ENEMY"),
+        ("'weapon_smg1'", "'ENEMY_OCCLUDED'", "METROPOLICE_ESTABLISH_LINE_OF_FIRE"),
+        ("'weapon_smg1'", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "METROPOLICE_SMG_NORMAL_ATTACK"),
+        ("'weapon_pistol'", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "RANGE_ATTACK1"),
+        ("'weapon_smg1', { next_fire = 101 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "METROPOLICE_ADVANCE"),
+        ("'weapon_pistol', { next_fire = 101 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "METROPOLICE_CHARGE"),
+        ("'weapon_pistol', { next_fire = 101, next_charge = 101 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "METROPOLICE_ADVANCE"),
+        ("'weapon_rpg'", "'SEE_ENEMY', 'TOO_CLOSE_TO_ATTACK'", "BACK_AWAY_FROM_ENEMY"),
+        ("'weapon_rpg'", "'HAVE_ENEMY_LOS'", "METROPOLICE_ESTABLISH_LINE_OF_FIRE"),
+        ("'weapon_smg1', { clip = 0 }", "'SEE_ENEMY', 'NO_PRIMARY_AMMO'", "RELOAD"),
+        ("'weapon_smg1', { clip = 5, hp = 30 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "HIDE_AND_RELOAD"),
+        ("'weapon_smg1', { hp = 30, enemy_dmg = 9, enemy_dmg_t = 98 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "TAKE_COVER_FROM_ENEMY"),
+        ("'weapon_smg1', { hp = 30, enemy_dmg = 9, enemy_dmg_t = 96 }", "'SEE_ENEMY', 'CAN_RANGE_ATTACK1'", "METROPOLICE_SMG_NORMAL_ATTACK"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return NEXT(COP({cop}), {})", if conds.is_empty() { "nil" } else { conds })), sched, "{cop} {conds}");
+    }
+    // Without a way, it waits where it is, and in a squad only two shoot at the same enemy.
+    assert_eq!(e.run::<String>("return AI.get_sched(COP('weapon_smg1'), 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE').name"), "SCHED_FAIL");
+    assert_eq!(
+        e.run::<String>("local o = {} for i = 1, 3 do o[i] = NEXT(COP('weapon_smg1', { squad = 'cops' }), 'SEE_ENEMY', 'CAN_RANGE_ATTACK1') end return table.concat(o, ' ')"),
+        "METROPOLICE_SMG_NORMAL_ATTACK METROPOLICE_SMG_NORMAL_ATTACK METROPOLICE_ADVANCE"
+    );
 }
 
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.

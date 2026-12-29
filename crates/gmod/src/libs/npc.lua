@@ -2424,6 +2424,12 @@ local function npc_damage(st, dmg)
 	st.hurt = CurTime()
 	st.conds.COND_LIGHT_DAMAGE, st.conds.COND_HEAVY_DAMAGE = true, st.heavy or nil
 	if IsValid(attacker) and attacker ~= e then
+		-- What its enemy did to it lately: the police goes for cover above a limit.
+		if attacker == st.enemy then
+			local now = CurTime()
+			st.enemy_dmg = (now - (st.enemy_dmg_t or -10) <= 3 and st.enemy_dmg or 0) + amt
+			st.enemy_dmg_t = now
+		end
 		st.last_attacker = attacker
 		local d = disp(st, attacker)
 		if d == D_HT or d == D_FR then
