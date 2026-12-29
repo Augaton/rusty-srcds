@@ -642,7 +642,8 @@ function AI.gather(st, now)
 				end
 			end
 		end
-		if st.enemy_unreachable_t and now - st.enemy_unreachable_t < 2 then C.COND_ENEMY_UNREACHABLE = true end
+		-- Once met, it stays until the next schedule.
+		C.COND_ENEMY_UNREACHABLE = I.unreachable(st, en, now) or st.conds ~= nil and st.conds.COND_ENEMY_UNREACHABLE == true
 	elseif st.prev_enemy and IsValid(st.prev_enemy) and not I.alive(st.prev_enemy) then
 		C.COND_ENEMY_DEAD = true
 	elseif st.had_enemy then
@@ -885,12 +886,21 @@ function AI.translate_police(st, name)
 	return name
 end
 
+-- With no way to its enemy, a fast zombie gives it up. A poison zombie still has headcrabs to throw: it looks for a place
+-- to throw them from, and gives up when there is none.
+local FAST = { npc_fastzombie = true, npc_fastzombie_torso = true }
 function AI.select_zombie(st)
 	if st.npcstate == ST_COMBAT and IsValid(st.enemy) then
 		if has(st, "COND_ENEMY_DEAD") then return AI.select_base(st) end
 		if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
 		if has(st, "COND_CAN_RANGE_ATTACK1") then return "SCHED_RANGE_ATTACK1" end
-		if has(st, "COND_ENEMY_UNREACHABLE") then return "SCHED_ZOMBIE_WANDER_MEDIUM" end
+		if has(st, "COND_ENEMY_UNREACHABLE") and st.class ~= "npc_poisonzombie" then
+			if FAST[st.class] then
+				I.lose(st, CurTime())
+				st.conds.COND_SEE_ENEMY = false -- it would stop the wandering at once
+			end
+			return "SCHED_ZOMBIE_WANDER_MEDIUM"
+		end
 		return "SCHED_CHASE_ENEMY"
 	end
 	if st.npcstate == ST_ALERT and (has(st, "COND_LOST_ENEMY") or has(st, "COND_ENEMY_DEAD") or has(st, "COND_ENEMY_UNREACHABLE")) then
@@ -903,7 +913,11 @@ end
 function AI.translate_zombie(st, name)
 	if name == "SCHED_CHASE_ENEMY" then return AI.defs.SCHED_ZOMBIE_CHASE_ENEMY and "SCHED_ZOMBIE_CHASE_ENEMY" or name end
 	if name == "SCHED_MELEE_ATTACK1" then return AI.defs.SCHED_ZOMBIE_MELEE_ATTACK1 and "SCHED_ZOMBIE_MELEE_ATTACK1" or name end
-	if name == "SCHED_ESTABLISH_LINE_OF_FIRE" or name == "SCHED_MOVE_TO_WEAPON_RANGE" then return "SCHED_CHASE_ENEMY" end
+	if name == "SCHED_STANDOFF" then return "SCHED_ZOMBIE_WANDER_STANDOFF" end
+	-- As measured on stock: it waits for a second before it tries again.
+	if name == "SCHED_FAIL_TAKE_COVER" or name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_FAIL" end
+	if name == "SCHED_COMBAT_FACE" and has(st, "COND_ENEMY_UNREACHABLE") and not FAST[st.class] then return "SCHED_TAKE_COVER_FROM_ENEMY" end
+	if name == "SCHED_ESTABLISH_LINE_OF_FIRE" and st.class ~= "npc_poisonzombie" or name == "SCHED_MOVE_TO_WEAPON_RANGE" then return "SCHED_CHASE_ENEMY" end
 	return name
 end
 
@@ -935,6 +949,7 @@ end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
 AI.CLASS.npc_metropolice = { select = AI.select_police, translate = AI.translate_police }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
+AI.CLASS.npc_poisonzombie.fail = function(st) return st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_zombie } end
 for _, c in ipairs({ "npc_antlion", "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
 AI.CLASS.npc_hunter = { select = function(st) local b = AI.select_base(st) if b == "SCHED_IDLE_STAND" and st.npcstate == ST_IDLE then return "SCHED_HUNTER_PATROL" end return b end }
@@ -1023,9 +1038,7 @@ local function set_path(st, pos, target)
 	local gap = (st.maxs.x - st.mins.x) * 2
 	-- A wide NPC with a short reach has to come closer than that to hit.
 	if st.melee and target and target == st.enemy then gap = min(gap, 0.8 * ((st.melee.range or 50) + (st.radius or 16) + 16)) end
-	local ok = I.move_to(st, pos, false, st.tol or gap, target)
-	if not ok and IsValid(st.enemy) and target == st.enemy then st.enemy_unreachable_t = CurTime() end
-	return ok
+	return I.move_to(st, pos, false, st.tol or gap, target)
 end
 
 local T = {}
@@ -1038,7 +1051,11 @@ T.TASK_SET_ROUTE_SEARCH_TIME = function() return true end
 T.TASK_CLEAR_FAIL_SCHEDULE = function(st) st.fail_sched = nil return true end
 T.TASK_GATHER_CONDITIONS = function() return true end
 T.TASK_FREEZE = function(st) I.stop_move(st) st.ts = { forever = true } return nil end
-T.TASK_IGNORE_OLD_ENEMIES = function() return true end
+-- With no way to its enemy and no place to shoot it from, the NPC gives it up, unless it sees it.
+T.TASK_IGNORE_OLD_ENEMIES = function(st, _, now)
+	if IsValid(st.enemy) and not has(st, "COND_SEE_ENEMY") then I.lose(st, now) end
+	return true
+end
 -- Outside a scene, the schedule ends at once and the NPC chooses another one.
 T.TASK_PLAY_SCENE = function(st, a, now)
 	if st.scene_until and now < st.scene_until then st.ts = { until_t = st.scene_until } return nil end
@@ -1069,9 +1086,19 @@ local function path_task(getpos, target_fn)
 		return false
 	end
 end
-T.TASK_GET_PATH_TO_ENEMY = path_task(enemy_lkp, function(st) return st.enemy end)
+-- Without a way to its enemy, the NPC does not look for another one until it forgets that (E.no_way).
+local function enemy_path(follow)
+	return function(st, _, now)
+		local en = st.enemy
+		if not IsValid(en) or I.unreachable(st, en, now) then return false end
+		if set_path(st, enemy_lkp(st), follow and en or nil) then return true end
+		I.no_way(st, en)
+		return false
+	end
+end
+T.TASK_GET_PATH_TO_ENEMY = enemy_path(true)
 T.TASK_GET_CHASE_PATH_TO_ENEMY = T.TASK_GET_PATH_TO_ENEMY
-T.TASK_GET_PATH_TO_ENEMY_LKP = path_task(enemy_lkp)
+T.TASK_GET_PATH_TO_ENEMY_LKP = enemy_path(false)
 T.TASK_GET_PATH_TO_ENEMY_CORPSE = path_task(function(st) return st.lastenemypos end)
 T.TASK_GET_PATH_TO_TARGET = path_task(function(st) return IsValid(st.target) and st.target:GetPos() or nil end, function(st) return st.target end)
 T.TASK_GET_PATH_TO_PLAYER = path_task(function(st) local p = I.nearest_player(st.e:GetPos(), 1e9) return p and p:GetPos() end, function(st) return I.nearest_player(st.e:GetPos(), 1e9) end)
@@ -1391,7 +1418,7 @@ function AI.maintain(st, now)
 			end
 			AI.set_sched(st, name, now)
 			local conds = st.conds
-			conds.COND_NEW_ENEMY, conds.COND_LIGHT_DAMAGE, conds.COND_HEAVY_DAMAGE, conds.COND_TASK_FAILED = false, false, false, false
+			conds.COND_NEW_ENEMY, conds.COND_LIGHT_DAMAGE, conds.COND_HEAVY_DAMAGE, conds.COND_TASK_FAILED, conds.COND_ENEMY_UNREACHABLE = false, false, false, false, false
 			conds.COND_NPC_UNFREEZE = nil
 			cur = st.cur
 		end

@@ -670,6 +670,21 @@ remember = function(st, c, now)
 	m.seen, m.eluded = m.pos, nil
 	return m
 end
+-- An NPC that finds no way to an entity remembers it for 3 seconds, or until that entity has moved by 120 units.
+function E.no_way(st, c, secs)
+	st.unreachable = st.unreachable or setmetatable({}, { __mode = "k" })
+	st.unreachable[c] = { t = CurTime() + (secs or 3), pos = c:GetPos() }
+end
+function E.unreachable(st, c, now)
+	local u = st.unreachable and st.unreachable[c]
+	return u ~= nil and now < u.t and (not IsValid(c) or c:GetPos():DistToSqr(u.pos) < 120 * 120)
+end
+-- The NPC gives up its enemy, but stays alert.
+function E.lose(st, now)
+	st.enemy = NULL
+	if st.npcstate ~= 4 then st.npcstate = 2 end
+	st.alert_until = now + 5
+end
 -- For how many seconds an NPC still knows where an enemy is once it no longer sees it (SetFreeKnowledgeDuration); 1.75 for the others.
 E.KNOWS = {
 	npc_metropolice = 6, npc_zombie = 6, npc_zombie_torso = 6, npc_fastzombie = 6, npc_fastzombie_torso = 6, npc_poisonzombie = 6, npc_zombine = 6,
@@ -687,7 +702,7 @@ function E.recall(st, now)
 	local m = IsValid(st.enemy) and st.mem[st.enemy]
 	-- A wide NPC stops further from its goal than 48 units.
 	local near = st.nav_target == st.enemy and max(48, st.goal_tol or 0) or 48
-	if m and now - m.last > 8 and (dist2d(m.pos, st.e:GetPos()) <= near or now - (st.enemy_unreachable_t or -10) < 2 and not st.e:VisibleVec(m.pos)) then m.eluded = true end
+	if m and now - m.last > 8 and (dist2d(m.pos, st.e:GetPos()) <= near or E.unreachable(st, st.enemy, now) and not st.e:VisibleVec(m.pos)) then m.eluded = true end
 end
 
 -- The field of view of each class, as the cosine of its half (m_flFieldOfView); 0.5 for the others.
@@ -707,7 +722,7 @@ local function sense(st, now)
 	local fx, fy = cos(rad(st.yaw)), sin(rad(st.yaw))
 	local look2, fovdot, scripted, hostile = st.lookdist * st.lookdist, st.fovdot, st.scripted, st.hostile
 	local me, enemy = st.idx, IDX[st.enemy] or -1
-	local mem, ignore, entrel, classrel = st.mem, st.ignore, st.entrel, st.classrel
+	local mem, ignore, entrel, classrel, unreachable = st.mem, st.ignore, st.entrel, st.classrel, st.unreachable
 	local C = candidates(now)
 	local X, Y, Z, CI, NAME, CLS = C.x, C.y, C.z, C.idx, C.name, C.cls
 	local L, S, n = E.SEEN, E.SCORES, 0
@@ -735,8 +750,9 @@ local function sense(st, now)
 					if not d then d = hostile and CLS[k] == 1 and c:IsPlayer() and D_HT or E.class_disp(st, CLS[k], NAME[k]) end
 				end
 				if d == D_HT or d == D_FR then
-					-- The highest priority, then the nearest (BestEnemy in the code of Valve).
+					-- One the NPC can reach, then the highest priority, then the nearest (BestEnemy in the code of Valve).
 					local score = sqrt(d2) - (pri or 0) * 65536
+					if unreachable and E.unreachable(st, c, now) then score = score + 1e12 end
 					n = n + 1
 					L[n], S[n] = k, score
 				end
@@ -770,10 +786,8 @@ local function sense(st, now)
 		local d = disp(st, en)
 		local m = st.mem[en]
 		if not alive(en) or (d ~= D_HT and d ~= D_FR) or not m or m.eluded then
-			st.enemy = NULL
 			if not alive(en) then st.mem[en] = nil end
-			if st.npcstate ~= 4 then st.npcstate = 2 end
-			st.alert_until = now + 5
+			E.lose(st, now)
 		end
 	elseif st.enemy ~= NULL then
 		st.enemy = NULL
@@ -783,7 +797,7 @@ end
 local NAV = { CAPS = {
 	npc_citizen = 1, npc_alyx = 1, npc_barney = 1, npc_monk = 1, npc_kleiner = 1, npc_eli = 1, npc_mossman = 1, npc_magnusson = 1, npc_breen = 1, npc_gman = 1, npc_fisherman = 1, npc_dog = 1,
 	npc_vortigaunt = 1, npc_combine_s = 1, npc_metropolice = 1, npc_zombie = 1, npc_zombie_torso = 1, npc_fastzombie = 11, npc_fastzombie_torso = 1, npc_poisonzombie = 1, npc_zombine = 1,
-	npc_headcrab = 1, npc_headcrab_fast = 1, npc_headcrab_black = 1, npc_antlion = 3 + 128, npc_antlion_worker = 3 + 128, npc_antlionguard = 1 + 128, npc_hunter = 3, npc_stalker = 1,
+	npc_headcrab = 1, npc_headcrab_fast = 1, npc_headcrab_black = 1, npc_antlion = 3 + 128, npc_antlion_worker = 3 + 128, npc_antlionguard = 1 + 128, npc_hunter = 1 + 128, npc_stalker = 1,
 	npc_crow = 1 + 4, npc_pigeon = 1 + 4, npc_seagull = 1 + 4, npc_manhack = 4, npc_cscanner = 4, npc_clawscanner = 4, npc_rollermine = 1,
 } }
 local NAV_GROUND, NAV_JUMP, NAV_FLY, NAV_CLIMB = 0, 1, 2, 3
@@ -3577,8 +3591,8 @@ function NPCMeta:AdvancePath() local st = npc_st(self) if st and st.route and #s
 function NPCMeta:HasObstacles() local st = npc_st(self) return st ~= nil and (st.blocked or 0) > 0 end
 function NPCMeta:GetBlockingEntity() local st = npc_st(self) local b = st and st.blocker return IsValid(b) and b or NULL end
 function NPCMeta:ClearBlockingEntity() local st = npc_st(self) if st then st.blocker = nil end end
-function NPCMeta:IsUnreachable(e) local st = npc_st(self) local u = st and st.unreachable and st.unreachable[e] return u ~= nil and CurTime() < u.t and (not IsValid(e) or e:GetPos():DistToSqr(u.pos) < 120 * 120) end
-function NPCMeta:RememberUnreachable(e, t) local st = npc_st(self) if st and IsValid(e) then st.unreachable = st.unreachable or setmetatable({}, { __mode = "k" }) st.unreachable[e] = { t = CurTime() + (t or 3), pos = e:GetPos() } end end
+function NPCMeta:IsUnreachable(e) local st = npc_st(self) return st ~= nil and E.unreachable(st, e, CurTime()) end
+function NPCMeta:RememberUnreachable(e, t) local st = npc_st(self) if st and IsValid(e) then E.no_way(st, e, t) end end
 function NPCMeta:ForgetUnreachable(e) local st = npc_st(self) if st and st.unreachable then st.unreachable[e] = nil end end
 function NPCMeta:GetGoalTolerance() local st = npc_st(self) return st and st.goal_tol or 0 end
 function NPCMeta:SetGoalTolerance(tol) local st = npc_st(self) if st then st.goal_tol = tol end end
@@ -3957,6 +3971,7 @@ function ai.GetTaskID(name) return TASKID[tostring(name or "")] or -1 end
 function ai.GetNodeCount() return __lemni_ainet and __lemni_ainet.count() or 0 end
 
 __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set_pose = set_pose, give = npc_give, die = npc_die, disp = disp,
+	no_way = E.no_way, unreachable = E.unreachable, lose = E.lose,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
 	sync_clip = E.sync_clip, npc_line = E.npc_line, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, launch_leap = launch_leap, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
 	alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, visible_from = visible_from, candidates = candidates,

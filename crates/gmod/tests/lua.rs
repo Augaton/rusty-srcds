@@ -787,7 +787,7 @@ fn npcs_remember_their_enemies_like_stock() {
         function RECALL(class, ago, more)
             local foe = { GetPos = function() return Vector(900, 0, 0) end, IsFlagSet = function() return more and more.notarget or false end, gone = more and more.gone }
             local m = { first = 0, last = 0, pos = Vector(500, 0, 0), unforgettable = more and more.unforgettable }
-            local st = { class = class, enemy = foe, mem = { [foe] = m }, enemy_unreachable_t = more and more.unreachable and ago, nav_target = more and more.tol and foe, goal_tol = more and more.tol }
+            local st = { class = class, enemy = foe, mem = { [foe] = m }, unreachable = more and more.unreachable and { [foe] = { t = ago + 1, pos = Vector(900, 0, 0) } }, nav_target = more and more.tol and foe, goal_tol = more and more.tol }
             st.e = { GetPos = function() return Vector(more and more.at or 0, 0, 0) end, VisibleVec = function() return more and more.sees or false end }
             E.recall(st, ago)
             if not st.mem[foe] then return "forgotten" end
@@ -816,6 +816,69 @@ fn npcs_remember_their_enemies_like_stock() {
     ] {
         assert_eq!(e.run::<String>(&format!("return RECALL({npc})")), want, "{npc}");
     }
+}
+
+/// With no way to its enemy and no place to shoot it from, an NPC that does not see it gives it up. Until then, it looks
+/// for a way every three seconds only.
+#[test]
+fn npcs_give_up_enemies_they_cannot_reach() {
+    let _alone = alone();
+    let e = env("npc_unreachable", cvar::Registry::new());
+    let g = e.rt.lua.globals();
+    let ienv = gmod::ienv(&e.rt.lua);
+    g.set("E", ienv.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Table>("E").unwrap()).unwrap();
+    g.set("N", ienv.get::<mlua::Table>("__lemni_npc").unwrap()).unwrap();
+    g.set("AI", ienv.get::<mlua::Table>("__lemni_npc_ai").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        NOW = 0
+        function CurTime() return NOW end
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        function N.alive() return true end
+        function N.disp() return D_HT end
+        function N.has_act() return false end
+        function N.play() end
+        function N.stop_move() end
+        function N.facing() return true end
+        function N.face() end
+        function math.NormalizeAngle(a) return a end
+        TRIES = 0
+        function N.move_to(_, _, _, _, target) if target == FOE then TRIES = TRIES + 1 end return false end
+        for _, f in ipairs({ "find_lateral_los", "find_los_node", "find_cover_node", "find_lateral_cover" }) do AI[f] = function() end end
+        FOE = { at = Vector(700, 0, 0) }
+        function FOE:GetPos() return self.at end
+        FOE.EyePos = FOE.GetPos
+        -- What an NPC of this class has as an enemy after 6 seconds, thinking ten times a second.
+        function AFTER(class, sees)
+            NOW, TRIES = 0, 0
+            local st = { class = class, enemy = FOE, npcstate = 3, yaw = 0, mem = { [FOE] = { first = -9, last = 0, pos = FOE.at } }, memory = {}, def = { zap = class == "npc_vortigaunt" and {} or nil }, melee = { range = 50 }, radius = 16, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72) }
+            if class == "npc_alyx" then st.wdef = N.NW.weapon_pistol st.clip = 18 end
+            st.e = { GetPos = function() return Vector(0, 0, 0) end, Health = function() return 40 end, GetMaxHealth = function() return 40 end }
+            for _ = 1, 60 do
+                NOW = NOW + 0.1
+                st.conds = { COND_SEE_ENEMY = sees, COND_ENEMY_OCCLUDED = not sees, COND_ENEMY_UNREACHABLE = IsValid(st.enemy) and N.unreachable(st, FOE, NOW) }
+                AI.maintain(st, NOW)
+            end
+            return (st.enemy == FOE and "keeps it" or "gives it up") .. ", state " .. st.npcstate
+        end
+        "#,
+    );
+    for (npc, want) in [
+        ("'npc_alyx', false", "gives it up, state 2"),
+        ("'npc_alyx', true", "keeps it, state 3"),
+        ("'npc_vortigaunt', false", "gives it up, state 2"),
+        ("'npc_poisonzombie', false", "gives it up, state 2"),
+        ("'npc_fastzombie', false", "gives it up, state 2"),
+        ("'npc_zombie', false", "keeps it, state 3"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return AFTER({npc})")), want, "{npc}");
+    }
+    assert!((2..=3).contains(&e.run::<i64>("return TRIES")), "searches of the zombie in 6 seconds");
+    // It looks at once when the enemy has moved.
+    e.run::<()>("ST = { unreachable = nil } NOW = 10 N.no_way(ST, FOE)");
+    assert!(e.run::<bool>("return N.unreachable(ST, FOE, 12.9)"));
+    assert!(!e.run::<bool>("return N.unreachable(ST, FOE, 13.1)"));
+    assert!(!e.run::<bool>("FOE.at = Vector(700, 130, 0) return N.unreachable(ST, FOE, 11)"));
 }
 
 /// Between the reach of its claws and its shortest leap, a fast zombie runs on: nothing there interrupts the chase.
