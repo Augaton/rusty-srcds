@@ -1149,7 +1149,9 @@ function NAV.wp_pos(w) return V(w.x, w.y, w.z) end
 function NAV.build(st, pos, tol, target)
 	local p = NAV.p(st, target)
 	p.tol = tol
-	p.closeok = true
+	-- As on stock, a straight way that something stops short of the goal does not count: the nodes come next. Only the birds and
+	-- the machines, whose goals are our own, make do with it.
+	p.closeok = st.brain ~= "sched" and not st.scripted
 	local r = __lemni_ainet.route(p, pos.x, pos.y, pos.z)
 	if not r or #r == 0 then return nil end
 	return r

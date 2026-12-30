@@ -396,7 +396,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
         local function body(x, z)
-            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
+            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end, OBBMaxs = function() return Vector(16, 16, 72) end }
         end
         function N.alive() return true end
         function N.disp() return D_HT end
@@ -407,7 +407,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         function FIRE(class)
             local foe, rocket = body(900), {}
             local gun = setmetatable({ shoot = function(st) st.missile = rocket end }, { __index = N.NW.weapon_rpg })
-            local st = { e = body(0), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
+            local st = { e = body(0), maxs = Vector(13, 13, 72), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
             N.fire_tick(st, 100)
             assert(st.missile == rocket and not st.firing, "it did not fire")
             local flying = AI.gather(st, 100.1).COND_CAN_RANGE_ATTACK1 == true
@@ -417,12 +417,12 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         end
         function REACH(x, z)
             local foe = body(x, z)
-            local C = AI.gather({ e = body(0), class = "npc_citizen", enemy = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }, 100)
+            local C = AI.gather({ e = body(0), maxs = Vector(13, 13, 72), class = "npc_citizen", enemy = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }, 100)
             return C.COND_TOO_CLOSE_TO_ATTACK == true, C.COND_CAN_RANGE_ATTACK1 == true
         end
         function CLOSE(class)
             local foe = body(300)
-            local st = { e = body(0), class = class, enemy = foe, prev_enemy = foe, npcstate = 3, mem = { [foe] = { last = 100, first = 0 } }, memory = {}, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }
+            local st = { e = body(0), maxs = Vector(13, 13, 72), class = class, enemy = foe, prev_enemy = foe, npcstate = 3, mem = { [foe] = { last = 100, first = 0 } }, memory = {}, def = {}, fovdot = 0.5, wdef = N.NW.weapon_rpg }
             AI.gather(st, 100)
             return AI.CLASS[class].select(st)
         end
@@ -1830,7 +1830,8 @@ fn soldiers_crouch_like_stock() {
 }
 
 /// Beyond the range of its weapon, an NPC knows it, with one condition below 1024 units and another above. The spawn flag
-/// SF_NPC_LONG_RANGE takes the limit away, that of the police sets it to 3500, but not for the weapon of another NPC.
+/// SF_NPC_LONG_RANGE takes the limit away, that of the police sets it to 3500, but not for the weapon of another NPC. The
+/// height only counts when one stands above the other.
 #[test]
 fn weapons_have_a_maximum_range() {
     let _alone = alone();
@@ -1845,7 +1846,7 @@ fn weapons_have_a_maximum_range() {
     e.run::<()>(
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL end
-        local function body(x) return { GetPos = function() return Vector(x, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, GetForward = function() return Vector(1, 0, 0) end } end
+        local function body(x, z) return { GetPos = function() return Vector(x, 0, z or 0) end, EyePos = function() return Vector(x, 0, (z or 0) + 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end } end
         function N.alive() return true end
         function N.disp() return 1 end
         function N.nearest_player() end
@@ -1856,9 +1857,9 @@ fn weapons_have_a_maximum_range() {
         function GUN:RemoveEffects() end
         function GUN:Clip1() return 6 end
         SHOTGUN = { t = "shotgun", range = 500 }
-        function CONDS(dist, maxrange)
-            local en = body(dist)
-            local st = { e = body(0), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, fovdot = 0.5, maxrange = maxrange, prof_forced = true }
+        function CONDS(dist, maxrange, height)
+            local en = body(dist, height)
+            local st = { e = body(0), maxs = Vector(16, 16, 72), idx = 5, class = "npc_combine_s", enemy = en, prev_enemy = en, mem = { [en] = { last = 0 } }, def = {}, fovdot = 0.5, maxrange = maxrange, prof_forced = true }
             E.npc_hold(st, GUN, SHOTGUN)
             AI.gather(st, 0)
             for _, c in ipairs({ "CAN_RANGE_ATTACK1", "TOO_FAR_TO_ATTACK", "ENEMY_TOO_FAR" }) do if st.conds["COND_" .. c] then return c end end
@@ -1880,6 +1881,9 @@ fn weapons_have_a_maximum_range() {
         (600, "nil", "TOO_FAR_TO_ATTACK"),
     ] {
         assert_eq!(e.run::<String>(&format!("return CONDS({dist}, {maxrange})")), want, "{dist} units, range of the flag: {maxrange}");
+    }
+    for (dist, height, want) in [(500, 30, "CAN_RANGE_ATTACK1"), (500, -30, "CAN_RANGE_ATTACK1"), (490, 222, "TOO_FAR_TO_ATTACK"), (490, -222, "TOO_FAR_TO_ATTACK")] {
+        assert_eq!(e.run::<String>(&format!("return CONDS({dist}, nil, {height})")), want, "{dist} units, {height} above");
     }
     // A citizen that finds no way there shoots from where it is, sometimes.
     assert_eq!(e.run::<String>("return FAIL('SCHED_MOVE_TO_WEAPON_RANGE', { COND_SEE_ENEMY = true })"), "SCHED_RANGE_ATTACK1 SCHED_STANDOFF");
@@ -1911,7 +1915,7 @@ fn npcs_see_in_front_of_them() {
         -- What an NPC knows of an enemy at this angle, last in line of sight `ago` seconds before, and what it does.
         function LOOK(class, angle, ago)
             local a = math.rad(angle)
-            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, EyePos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 64) end, GetForward = function() return Vector(1, 0, 0) end }
+            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, EyePos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end }
             local e = { GetPos = function() return Vector(0, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end }
             local st = { e = e, idx = 5, class = class, fovdot = E.FOV[class] or 0.5, enemy = en, prev_enemy = en, mem = { [en] = { first = 0, last = -ago } }, def = {}, wdef = { t = "rpg", range = 6000 }, npcstate = 3 }
             local C = AI.gather(st, 0)
@@ -2039,6 +2043,26 @@ fn npcs_remember_their_enemies_like_stock() {
     }
 }
 
+/// A straight way that ends short of the goal, because somebody stands on it, is not a way for the NPCs of stock.
+#[test]
+fn npcs_want_a_way_to_the_very_goal() {
+    let _alone = alone();
+    let e = npc_env("npc_way");
+    e.run::<()>(
+        r#"
+        function AINET.route(p) SHORT = p.closeok return nil end
+        function STOPS_SHORT(more)
+            SHORT = nil
+            N.NAV.build(PUT(NPC, "npc_combine_s", 0, 0, more), Vector(500, 0, 0), 72)
+            return SHORT == true
+        end
+        "#,
+    );
+    for (more, want) in [("{}", false), ("{ brain = 'base', scripted = true }", false), ("{ brain = 'manhack' }", true)] {
+        assert_eq!(e.run::<bool>(&format!("return STOPS_SHORT({more})")), want, "{more}");
+    }
+}
+
 /// With no way to its enemy and no place to shoot it from, an NPC that does not see it gives it up. Until then, it looks
 /// for a way every three seconds only.
 #[test]
@@ -2117,7 +2141,7 @@ fn fast_zombies_chase_below_their_shortest_leap() {
         r#"
         function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
         local function body(x)
-            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end }
+            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, OBBMaxs = function() return Vector(16, 16, 72) end }
         end
         function N.alive() return true end
         function N.disp() return 1 end

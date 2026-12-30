@@ -667,9 +667,11 @@ local function no_conds()
 		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false, COND_ZOMBINE_GRENADE = false, COND_HEADCRAB_ILLEGAL_GROUNDENT = false,
 	}
 end
--- How far the enemy is, how well the NPC faces it, how much it looks away from the NPC, and its height above it.
--- On its own so that only these four numbers are alive when AI.gather tests them (see E.trace_result).
-local function geometry(e, en)
+-- How far the enemy is, how well the NPC faces it, how much it looks away from the NPC, its height above it, and how far it
+-- is on the ground. In the first one, the height only counts when one is above the other (CAI_BaseNPC::EnemyDistance).
+-- On its own so that only these five numbers are alive when AI.gather tests them (see E.trace_result).
+local function geometry(st, en)
+	local e = st.e
 	local pos, ep = e:GetPos(), en:GetPos()
 	local dx, dy, dz = ep.x - pos.x, ep.y - pos.y, ep.z - pos.z
 	local flat = dx * dx + dy * dy
@@ -678,7 +680,9 @@ local function geometry(e, en)
 		local l = sqrt(flat * (fwd.x * fwd.x + fwd.y * fwd.y))
 		dot = l > 0 and (dx * fwd.x + dy * fwd.y) / l or 0
 	end
-	return sqrt(flat + dz * dz), dot, dx * efwd.x + dy * efwd.y + dz * efwd.z, dz
+	local over = dz > 0 and max(dz - st.maxs.z, 0) or max(-dz - en:OBBMaxs().z, 0)
+	local l = sqrt(flat + dz * dz)
+	return sqrt(flat + over * over), dot, l > 0 and (dx * efwd.x + dy * efwd.y + dz * efwd.z) / l or 0, dz, sqrt(flat)
 end
 
 -- A fast zombie only leaps when the first half of the way is clear.
@@ -688,11 +692,10 @@ function AI.leap_clear(st, en)
 	return not util.TraceHull({ start = from, endpos = (from + en:WorldSpaceCenter()) * 0.5, mins = V(-16, -16, -16), maxs = V(16, 16, 16), filter = e, mask = MASK_NPCSOLID }).Hit
 end
 
--- MeleeAttack1Conditions of what strikes with a weapon, a foot or a shove. The height only counts when one is above the other.
+-- MeleeAttack1Conditions of what strikes with a weapon, a foot or a shove.
 function AI.swing_conditions(st, C, en, now, dist, dot, dz)
 	local e, md, gun = st.e, st.melee, has_gun(st)
-	local over = dz > 0 and max(dz - st.maxs.z, 0) or max(-dz - en:OBBMaxs().z, 0)
-	local away, front = sqrt(max(dist * dist - dz * dz, 0) + over * over), dot
+	local away, front = dist, dot
 	if md.lead then
 		-- A crowbar or a baton also counts where the enemy will be in a moment.
 		local d, v, t = en:WorldSpaceCenter() - e:WorldSpaceCenter(), en:GetVelocity(), max(I.skill("sk_crowbar_lead_time", 0.9) + random() * 0.5 - 0.3, 0)
@@ -732,7 +735,7 @@ local function ahead(st, en, md)
 end
 
 -- MeleeAttack1Conditions of the zombies, the hunter and the antlions, and MeleeAttack2Conditions of the antlions.
-function AI.claw_conditions(st, C, en, now, dist, dot, dz)
+function AI.claw_conditions(st, C, en, now, dist, dot)
 	if C.COND_ENEMY_DEAD == true then return end
 	local e, md, pounce, close = st.e, st.melee, st.def.pounce, false
 	if pounce and now >= (st.next_pounce or 0) then
@@ -758,11 +761,9 @@ function AI.claw_conditions(st, C, en, now, dist, dot, dz)
 		C.COND_CAN_MELEE_ATTACK1, C.COND_TOO_CLOSE_TO_ATTACK, C.COND_TOO_FAR_TO_ATTACK = true, false, false
 		return
 	end
-	-- The height only counts when one is above the other (CAI_BaseNPC::EnemyDistance).
-	local over = dz > 0 and max(dz - st.maxs.z, 0) or max(-dz - en:OBBMaxs().z, 0)
 	-- A fast zombie has neither of the two conditions that say why it cannot strike: they would interrupt its run.
 	local quiet = st.def.leap ~= nil
-	if dist * dist - dz * dz + over * over > reach * reach then C.COND_TOO_FAR_TO_ATTACK = not quiet return end
+	if dist > reach then C.COND_TOO_FAR_TO_ATTACK = not quiet return end
 	if dot < 0.7 then C.COND_NOT_FACING_ATTACK = not quiet return end
 	-- The claws have to meet the enemy, or another NPC in the way; else the NPC goes on moving.
 	local w, from = st.maxs.x, e:WorldSpaceCenter()
@@ -796,7 +797,7 @@ function AI.gather(st, now)
 	end
 	if IsValid(en) then
 		local m = st.mem[en]
-		local dist, dot, along, dz = geometry(e, en)
+		local dist, dot, along, dz, flat = geometry(st, en)
 		local los = m and (now - m.last) < 0.6
 		-- With an enemy behind it, nothing hides the enemy, but the NPC does not see it.
 		local seen = los and dot >= st.fovdot
@@ -804,12 +805,12 @@ function AI.gather(st, now)
 		if st.prev_enemy ~= en then C.COND_NEW_ENEMY = true end
 		if not I.alive(en) then C.COND_ENEMY_DEAD = true end
 		if seen and I.disp(st, en) == D_FR then C.COND_SEE_FEAR = true end
-		if along < -0.7 * dist then C.COND_ENEMY_FACING_ME = true elseif along > 0.7 * dist then C.COND_BEHIND_ENEMY = true end
+		if along < -0.7 then C.COND_ENEMY_FACING_ME = true elseif along > 0.7 then C.COND_BEHIND_ENEMY = true end
 		if seen then
 			if has_gun(st) then
 				local wd = st.wdef
 				-- A rocket launcher measures on the ground, without the height.
-				local away = wd.rocket and sqrt(max(dist * dist - dz * dz, 0)) or dist
+				local away = wd.rocket and flat or dist
 				-- An empty weapon says nothing else, but its line of fire is still looked at.
 				local empty = C.COND_NO_PRIMARY_AMMO
 				if empty then if AI.test_shoot(st, e:GetPos(), en:EyePos()) or AI.test_shoot(st, e:GetPos(), I.body_target(en, true), C) then C.COND_WEAPON_HAS_LOS = true end
@@ -826,7 +827,7 @@ function AI.gather(st, now)
 				local lp = st.def.leap
 				-- Nearer than its shortest leap, a fast zombie runs on: "too close" would interrupt the chase at every think.
 				if dist > (lp.max or 200) then C.COND_TOO_FAR_TO_ATTACK = true elseif dist < (lp.min or 0) then
-				elseif lp.running then if now >= (st.next_attack or 0) and dot >= 0.8 and st.moving and along < -0.5 * dist and AI.leap_clear(st, en) then C.COND_CAN_RANGE_ATTACK1 = true end
+				elseif lp.running then if now >= (st.next_attack or 0) and dot >= 0.8 and st.moving and along < -0.5 and AI.leap_clear(st, en) then C.COND_CAN_RANGE_ATTACK1 = true end
 				elseif dot < 0.65 then C.COND_NOT_FACING_ATTACK = true elseif now >= (st.next_attack or 0) then C.COND_CAN_RANGE_ATTACK1 = true end
 			elseif st.def.zap then
 				local zp = st.def.zap
@@ -837,7 +838,7 @@ function AI.gather(st, now)
 				else C.COND_CAN_RANGE_ATTACK1 = true end
 			end
 			if st.class == "npc_vortigaunt" or st.class == "npc_hunter" and AI.hero(en) then -- it does not strike
-			elseif innate_melee(st) and st.melee.reach then AI.claw_conditions(st, C, en, now, dist, dot, dz)
+			elseif innate_melee(st) and st.melee.reach then AI.claw_conditions(st, C, en, now, dist, dot)
 			elseif innate_melee(st) and st.melee.within then AI.swing_conditions(st, C, en, now, dist, dot, dz)
 			elseif innate_melee(st) then
 				local reach = (st.melee.range or 50) + (st.radius or 16) + 16
@@ -1791,7 +1792,7 @@ T.TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS = function(st, a)
 	local range = st.wdef and st.wdef.range or st.def.leap and st.def.leap.max or st.def.zap and st.def.zap.range or 2000
 	local most = tonumber(a) or 0
 	if most > 0 then range = min(range, most) end
-	local dist = geometry(st.e, en)
+	local dist = geometry(st, en)
 	if dist <= range then return true end
 	local pos, to = st.e:GetPos(), en:GetPos()
 	local mt = __lemni_ainet.move_limit(AI.p(st), 0, pos.x, pos.y, pos.z, to.x, to.y, to.z, MASK_NPCSOLID, -1)
