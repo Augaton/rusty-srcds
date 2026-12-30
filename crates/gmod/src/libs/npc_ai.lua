@@ -744,7 +744,8 @@ function AI.crab_conditions(st, C, en, now, dist, dot)
 	if dist < lp.min then C.COND_TOO_CLOSE_TO_ATTACK = true return end
 	if dist > lp.max then C.COND_TOO_FAR_TO_ATTACK = true return end
 	local eye, pos = en:EyePos(), e:GetPos()
-	if util.TraceLine({ start = I.eye_of(st), endpos = eye, filter = e, mask = MASK_SOLID }).Entity ~= en then return end
+	-- The line has to meet the box of the enemy: its hitboxes are not always where its eyes are. Nothing meets somebody seated.
+	if util.TraceHull({ start = I.eye_of(st), endpos = eye, mins = V(0, 0, 0), maxs = V(0, 0, 0), filter = e, mask = MASK_SOLID }).Entity ~= en then return end
 	if eye.z - 36 > pos.z then
 		local tr = util.TraceHull({ start = pos + V(0, 0, 1), endpos = pos + (eye - pos):GetNormalized() * 8, mins = st.mins, maxs = st.maxs, filter = e, mask = MASK_NPCSOLID })
 		if tr.Hit and tr.Entity ~= en then C.COND_TOO_CLOSE_TO_ATTACK = true return end
@@ -1099,7 +1100,7 @@ function AI.select_base(st)
 		if has(st, "COND_NOT_FACING_ATTACK") then return "SCHED_COMBAT_FACE" end
 		if has_gun(st) then return "SCHED_MOVE_TO_WEAPON_RANGE" end
 		if has(st, "COND_TOO_FAR_TO_ATTACK") and innate_range(st) then return "SCHED_MOVE_TO_WEAPON_RANGE" end
-		if innate_melee(st) or innate_range(st) then return "SCHED_CHASE_ENEMY" end
+		if innate_melee(st) then return "SCHED_CHASE_ENEMY" end
 		return "SCHED_TAKE_COVER_FROM_ENEMY"
 	end
 	if s == ST_COMBAT then st.npcstate = ST_ALERT st.alert_until = CurTime() + 5 s = ST_ALERT end
@@ -1522,11 +1523,18 @@ function AI.translate_headcrab(st, name)
 	if name == "SCHED_RANGE_ATTACK1" then return st.class == "npc_headcrab_fast" and "SCHED_FAST_HEADCRAB_RANGE_ATTACK1" or "SCHED_HEADCRAB_RANGE_ATTACK1"
 	elseif name == "SCHED_WAKE_ANGRY" then return I.has_act(st, "ACT_HEADCRAB_THREAT_DISPLAY") and "SCHED_HEADCRAB_WAKE_ANGRY" or "SCHED_HEADCRAB_WAKE_ANGRY_NO_DISPLAY"
 	elseif name == "SCHED_FAIL_TAKE_COVER" then
-		if not st.panic or CurTime() <= st.panic then return "SCHED_ALERT_FACE" end
+		-- As measured on stock: it waits for a second, and jumps in the meantime if it can.
+		if not st.panic or CurTime() <= st.panic then return "SCHED_FAIL" end
 		st.panic = nil
 		return "SCHED_CHASE_ENEMY"
-	elseif name == "SCHED_CHASE_ENEMY_FAILED" and IsValid(st.enemy) and has(st, "COND_SEE_ENEMY") then return "SCHED_COMBAT_PATROL" end
+	elseif name == "SCHED_CHASE_ENEMY_FAILED" and IsValid(st.enemy) and has(st, "COND_SEE_ENEMY") then return "SCHED_COMBAT_PATROL"
+	-- A fast one never stands still.
+	elseif name == "SCHED_IDLE_STAND" and st.class == "npc_headcrab_fast" then return "SCHED_PATROL_WALK" end
 	return name
+end
+-- One that has no room to back away jumps from where it is.
+function AI.fail_headcrab(st, failed, task)
+	return failed == "SCHED_BACK_AWAY_FROM_ENEMY" and task == "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION" and has(st, "COND_SEE_ENEMY") and "SCHED_RANGE_ATTACK1" or nil
 end
 
 -- The hunters that fight the enemy of this one hold their fire for a time between these two.
@@ -1686,7 +1694,7 @@ AI.CLASS.npc_zombie.fail = function(st, failed, task)
 	return failed == "SCHED_ZOMBIE_WANDER_MEDIUM" and "SCHED_ZOMBIE_WANDER_FAIL" or nil
 end
 AI.CLASS.npc_zombie_torso.fail = AI.CLASS.npc_zombie.fail
-for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_headcrab, translate = AI.translate_headcrab } end
+for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_headcrab, translate = AI.translate_headcrab, fail = AI.fail_headcrab } end
 AI.CLASS.npc_antlion = { select = AI.select_antlion }
 for _, c in ipairs({ "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
 AI.CLASS.npc_hunter = { select = AI.select_hunter, translate = AI.translate_hunter }
@@ -2380,9 +2388,12 @@ function AI.run_task(st, name, a, now)
 	end
 	if ts.leap then
 		local at = st.attack
+		-- A fast headcrab turns to its enemy as it flies.
+		if st.class == "npc_headcrab_fast" and IsValid(st.enemy) then I.face(st, st.enemy:GetPos()) end
 		if at and I.leap_think(st, at, now) then
-			-- A headcrab that bit its enemy may jump again at once.
-			st.attack, st.next_attack, st.next_melee = nil, now + (at.bit and 0 or at.md.cooldown or 1), now + (at.md.melee_after or 0)
+			-- A headcrab only waits when something else than its enemy stopped it in the air.
+			local rest = at.md.crab and (at.bit or not at.failed) and 0 or at.md.cooldown or 1
+			st.attack, st.next_attack, st.next_melee = nil, now + rest, now + (at.md.melee_after or 0)
 			return true
 		end
 		if not at or now > at.done then st.attack = nil st.leap = nil return true end

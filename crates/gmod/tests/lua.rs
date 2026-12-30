@@ -1898,7 +1898,9 @@ fn blows_have_the_reach_of_stock() {
     e.run::<()>(
         r#"
         function util.TraceLine() return { Entity = A, Hit = true } end
-        function util.TraceHull() return { Hit = false, Entity = NULL } end
+        -- A headcrab asks for a line first, to the box of its enemy.
+        function util.TraceHull(t) return { Hit = false, Entity = t.maxs == Vector(0, 0, 0) and t.mask == MASK_SOLID and MET or NULL } end
+        MET = A
         -- What an NPC can do at a distance from its enemy, in front of it or beside it.
         function CAN(class, dist, dot, weapon)
             PUT(A, "npc_citizen", dist)
@@ -1918,6 +1920,68 @@ fn blows_have_the_reach_of_stock() {
         ("'npc_headcrab', 257", far), ("'npc_headcrab', 100, 0.6", turn),
     ] {
         assert_eq!(e.run::<String>(&format!("return CAN({code})")), want, "{code}");
+    }
+    assert_eq!(e.run::<String>("MET = B return CAN('npc_headcrab', 100)"), "", "somebody in the way");
+}
+
+/// A headcrab that bites from an angle slides along its enemy and lands beside it. It only waits before its next jump when
+/// something else stopped it in the air. With no room to back away, it jumps from where it is.
+#[test]
+fn headcrabs_slide_along_what_they_hit() {
+    let _alone = alone();
+    let e = npc_env("npc_slide");
+    e.run::<()>(
+        r#"
+        I.E.trace_fill, I.E.trace_run = nil, nil
+        I.E.setvec = function(_, _, x, y, z) POS[NPC] = Vector(x, y, z) end
+        I.E.bite, I.E.make_dmg, N.disp = function() BITES = BITES + 1 end, function() end, function() return D_LI end
+        __lemni_metas.Entity.EmitSound = function() end
+        __lemni_newdmg = function() return DamageInfo() end
+        -- A wide front at x = 28, up to y = 40, and the floor.
+        I.E.slow_run = function()
+            local T = I.E.SLOWT
+            local ax, ay, az, bx, by, bz = T[0], T[1], T[2], T[3], T[4], T[5]
+            for k = 16, 32 do T[k] = 0 end
+            local f, on, n = 1, -1, 0
+            if ax >= 28 and bx < 28 and ay < 40 then f, on, n = (ax - 28) / (ax - bx), FRONT, 20
+            elseif bz < 0 then f, on, n = az / (az - bz), 0, 22 end
+            T[17], T[18], T[19] = ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f
+            if n > 0 then T[n] = 1 end
+            return f, on
+        end
+        -- Where an NPC that leaps from (60, 0) lands, how often it bites, and whether it has to wait.
+        function LEAP(class, front, vx, vy, vz)
+            FRONT, BITES = front, 0
+            PUT(A, "npc_citizen", 0)
+            local st = PUT(NPC, class, 60, 0, { enemy = A, onground = false, entrel = { [A] = { D_HT, 0 } }, attack = { md = { crab = N.DEFS[class].leap.crab } } })
+            st.leap = { vel = Vector(vx, vy, vz), t0 = 0, hit = not N.DEFS[class].leap.crab }
+            local now = 0
+            while st.leap and now < 3 do now = now + 0.015 I.E.leap_tick(st, now, 0.015) end
+            return math.floor(POS[NPC].x + 0.5), math.floor(POS[NPC].y / 10 + 0.5) * 10, BITES, st.attack.failed == true
+        end
+        function AFTER(failed, task, sees)
+            local st = PUT(NPC, "npc_headcrab", 40, 0, { enemy = A, conds = { COND_SEE_ENEMY = sees } })
+            return AI.CLASS.npc_headcrab.fail(st, failed, task) or ""
+        end
+        "#,
+    );
+    // (what it meets, its speed) and (where it lands, bites, wait). The first two: from the front, then from an angle.
+    for (code, want) in [
+        ("'npc_headcrab', 206, -300, 0, 250", (28, 0, 1, false)),
+        ("'npc_headcrab', 206, -300, 40, 250", (28, 30, 1, false)),
+        ("'npc_headcrab', 0, -300, 40, 250", (28, 30, 0, true)),
+        ("'npc_headcrab', 206, 300, 0, 250", (314, 0, 0, false)),
+        ("'npc_fastzombie', 206, -300, 40, 250", (28, 0, 0, false)),
+    ] {
+        assert_eq!(e.run::<(i64, i64, i64, bool)>(&format!("return LEAP({code})")), want, "{code}");
+    }
+    for (code, want) in [
+        ("'SCHED_BACK_AWAY_FROM_ENEMY', 'TASK_FIND_BACKAWAY_FROM_SAVEPOSITION', true", "SCHED_RANGE_ATTACK1"),
+        ("'SCHED_BACK_AWAY_FROM_ENEMY', 'TASK_FIND_BACKAWAY_FROM_SAVEPOSITION', false", ""),
+        ("'SCHED_BACK_AWAY_FROM_ENEMY', 'TASK_WAIT_FOR_MOVEMENT', true", ""),
+        ("'SCHED_CHASE_ENEMY', 'TASK_GET_CHASE_PATH_TO_ENEMY', true", ""),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return AFTER({code})")), want, "{code}");
     }
 }
 
@@ -1942,6 +2006,8 @@ fn npcs_turn_before_they_walk() {
         ("'npc_zombie', { COND_SEE_ENEMY = true, COND_CAN_MELEE_ATTACK1 = true }", "SCHED_MELEE_ATTACK1"), ("'npc_metropolice', {}, { undrawn = B, weapon = B }", "SCHED_METROPOLICE_DRAW_PISTOL"),
         ("'npc_metropolice', {}, { undrawn = B, weapon = A }", "SCHED_CHASE_ENEMY"),
         ("'npc_metropolice', {}", "SCHED_CHASE_ENEMY"), ("'npc_hunter', { COND_SEE_ENEMY = true }", "SCHED_HUNTER_CHANGE_POSITION"),
+        ("'npc_headcrab', { COND_SEE_ENEMY = true }", "SCHED_TAKE_COVER_FROM_ENEMY"), ("'npc_headcrab', { COND_SEE_ENEMY = true, COND_TOO_FAR_TO_ATTACK = true }", "SCHED_MOVE_TO_WEAPON_RANGE"),
+        ("'npc_headcrab', { COND_SEE_ENEMY = true, COND_TOO_CLOSE_TO_ATTACK = true }", "SCHED_BACK_AWAY_FROM_ENEMY"),
         ("'npc_hunter', { COND_SEE_ENEMY = true, COND_CAN_RANGE_ATTACK1 = true }", "SCHED_HUNTER_RANGE_ATTACK2"), ("'npc_hunter', { COND_SEE_ENEMY = true, COND_TOO_FAR_TO_ATTACK = true }", "SCHED_HUNTER_CHASE_ENEMY"),
     ] {
         assert_eq!(e.run::<String>(&format!("return CHOOSE({code})")), want, "{code}");

@@ -1840,7 +1840,7 @@ local function leap_tick(st, now, dt)
 	local np = pos + L.vel * dt
 	L.vel.z = L.vel.z - cvnum("sv_gravity", 600) * dt
 	local tr = trace_hull(st, pos, np)
-	local ent = tr.Entity
+	local ent, crab = tr.Entity, st.def.leap and st.def.leap.crab
 	if not L.hit and IsValid(ent) and ent ~= game.GetWorld() then
 		local d = disp(st, ent)
 		if d == D_HT then
@@ -1864,8 +1864,13 @@ local function leap_tick(st, now, dt)
 				emit(st, a.hit)
 				if IsValid(ent) and ent:IsPlayer() then E.shove(st, ent, "LEAP") end
 			end
-			L.vel.x, L.vel.y = L.vel.x * 0.1, L.vel.y * 0.1
+			if not crab then L.vel.x, L.vel.y = L.vel.x * 0.1, L.vel.y * 0.1 end
 		end
+	end
+	-- A headcrab that meets something else in the air waits before its next jump. After half a second, it no longer bites either.
+	if crab and not L.hit and tr.Fraction < 1 and tr.HitNormal.z < 0.7 then
+		if st.attack then st.attack.failed = true end
+		L.hit = now - L.t0 >= 0.5
 	end
 	if tr.StartSolid then
 		st.leap = nil
@@ -1878,12 +1883,17 @@ local function leap_tick(st, now, dt)
 			st.leap = nil
 			st.onground, st.stand = true, ent
 			st.vz = 0
+		elseif crab then
+			-- It keeps its speed along what it meets: it passes beside its enemy and lands behind, far enough to jump again.
+			local into = L.vel:Dot(tr.HitNormal)
+			if into < 0 then L.vel = L.vel - tr.HitNormal * into end
 		else
 			L.vel.x, L.vel.y = 0, 0
 		end
 	end
 	if now - L.t0 > 3 then st.leap = nil st.onground = false end
 end
+E.leap_tick = leap_tick
 
 function E.make_dmg(st, amount, dtype, pos, force, inflictor)
 	local d = __lemni_newdmg()
