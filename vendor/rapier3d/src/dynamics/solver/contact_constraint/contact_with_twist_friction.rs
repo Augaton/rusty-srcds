@@ -5,6 +5,7 @@ use super::{
 #[cfg(feature = "block-solver")]
 use crate::dynamics::solver::contact_constraint::BLOCK_SOLVER_MIN_CONDITION;
 use crate::dynamics::solver::manifold_store::ManifoldStore;
+use crate::dynamics::solver::SolverVel;
 use crate::dynamics::solver::solver_body::SolverBodies;
 use crate::dynamics::solver::solver_contact_graph::ContactRef;
 use crate::dynamics::{IntegrationParameters, MultibodyJointSet, RigidBodySet};
@@ -599,6 +600,31 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                 SimdReal::zero(),
             );
         }
+        if num > 1 {
+            let mut rhs = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
+            let mut bouncing = SimdReal::splat(1.0);
+            for k in 0..num {
+                let part = &constraint.normal_part[k];
+                rhs[k] = self.infos[k].restitution_seed;
+                bouncing = bouncing.select(
+                    part.r.simd_le(SimdReal::zero())
+                        | (rhs[k].simd_lt(SimdReal::zero())
+                            & (part.total_impulse().simd_gt(SimdReal::zero())
+                                | touching[k].simd_gt(SimdReal::zero()))),
+                    SimdReal::zero(),
+                );
+            }
+            solve_face(
+                &mut constraint.normal_part[..num],
+                rhs,
+                bouncing.simd_gt(SimdReal::zero()),
+                &constraint.dir1,
+                &constraint.im1,
+                &constraint.im2,
+                &mut solver_vel1,
+                &mut solver_vel2,
+            );
+        }
         for _ in 0..super::RESTITUTION_LOCAL_ITERATIONS {
             for ((info, normal_part), touch) in self.infos[..num]
                 .iter()
@@ -619,6 +645,121 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
 
         bodies.scatter_vels(constraint.solver_vel1, solver_vel1);
         bodies.scatter_vels(constraint.solver_vel2, solver_vel2);
+    }
+}
+
+/// Solves all the normal constraints of a face at once, on the `lanes` asked for; the lanes
+/// where no solution is found are left untouched.
+///
+/// The sweep point by point that follows gives most of an impact to the first point it meets,
+/// and one pass is not enough for the others to share it: a body that lands flat left the
+/// ground spinning. From the exact solution, the sweep has nothing left to correct.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn solve_face(
+    parts: &mut [ContactConstraintNormalPartSlim<SimdReal>],
+    rhs: [SimdReal; MAX_MANIFOLD_POINTS],
+    lanes: <SimdReal as SimdValue>::SimdBool,
+    dir1: &<SimdReal as ScalarType>::Vector,
+    im1: &<SimdReal as ScalarType>::Vector,
+    im2: &<SimdReal as ScalarType>::Vector,
+    solver_vel1: &mut SolverVel<SimdReal>,
+    solver_vel2: &mut SolverVel<SimdReal>,
+) {
+    /// Four points of a plane only have three degrees of freedom: this share of the diagonal
+    /// makes the system invertible, and spreads the load evenly between the points.
+    const REGULARIZATION: Real = 1.0e-3;
+    /// Rounds that drop the points found to pull instead of push.
+    const ROUNDS: usize = 3;
+
+    let zero = SimdReal::zero();
+    let one = SimdReal::splat(1.0);
+    let n = parts.len();
+    let inv_mass = dir1.gdot((*im1 + *im2).component_mul(dir1));
+    let dvel_lin = dir1.gdot(solver_vel1.linear) - dir1.gdot(solver_vel2.linear);
+
+    // `(K + C) impulse = b`, where `C` is the compliance that the softness of each point
+    // (`cfm_factor`) stands for, and `b` the velocity to correct without the current impulses.
+    let mut k = [[zero; MAX_MANIFOLD_POINTS]; MAX_MANIFOLD_POINTS];
+    let mut b = [zero; MAX_MANIFOLD_POINTS];
+    let mut diagonal = [one; MAX_MANIFOLD_POINTS];
+    // The unused slots of a lane have no effective mass.
+    let mut pushing = [zero; MAX_MANIFOLD_POINTS];
+    for i in 0..n {
+        let part = &parts[i];
+        let k_ii = utils::simd_inv(part.r);
+        pushing[i] = one.select(part.r.simd_gt(zero), zero);
+        diagonal[i] = k_ii * (SimdReal::splat(REGULARIZATION) + one / part.cfm_factor);
+        b[i] += k_ii * part.impulse
+            - (dvel_lin
+                + part.torque_dir1.gdot(solver_vel1.angular)
+                + part.torque_dir2.gdot(solver_vel2.angular)
+                + rhs[i]);
+        for j in 0..i {
+            let k_ij = inv_mass
+                + part.torque_dir1.gdot(parts[j].ii_torque_dir1)
+                + part.torque_dir2.gdot(parts[j].ii_torque_dir2);
+            k[i][j] = k_ij;
+            // An unused slot has a zero impulse.
+            b[i] += k_ij * parts[j].impulse;
+            b[j] += k_ij * part.impulse;
+        }
+    }
+
+    let mut x = [zero; MAX_MANIFOLD_POINTS];
+    let mut solved = zero;
+    for _ in 0..ROUNDS {
+        // Factorization `L D L^T` over the points that push; the others get a zero impulse.
+        let mut l = [[zero; MAX_MANIFOLD_POINTS]; MAX_MANIFOLD_POINTS];
+        let mut inv_d = [zero; MAX_MANIFOLD_POINTS];
+        for i in 0..n {
+            let kept = pushing[i].simd_gt(zero);
+            let mut d = diagonal[i].select(kept, one);
+            let mut x_i = b[i].select(kept, zero);
+            for j in 0..i {
+                let mut a = k[i][j] * pushing[i] * pushing[j];
+                for m in 0..j {
+                    a -= l[i][m] * l[j][m];
+                }
+                // Holds `l * d` until the row is over.
+                l[i][j] = a;
+            }
+            for j in 0..i {
+                let l_ij = l[i][j] * inv_d[j];
+                d -= l[i][j] * l_ij;
+                x_i -= l_ij * x[j];
+                l[i][j] = l_ij;
+            }
+            inv_d[i] = one / d;
+            x[i] = x_i;
+        }
+        for i in (0..n).rev() {
+            x[i] *= inv_d[i];
+            for j in i + 1..n {
+                let l_ji = l[j][i];
+                x[i] = x[i] - l_ji * x[j];
+            }
+        }
+
+        solved = one;
+        for i in 0..n {
+            let pulls = x[i].simd_lt(zero);
+            solved = zero.select(pulls, solved);
+            pushing[i] = zero.select(pulls, pushing[i]);
+        }
+        if solved.simd_ge(one).all() {
+            break;
+        }
+    }
+
+    let accepted = lanes & solved.simd_gt(zero);
+    for (part, impulse) in parts.iter_mut().zip(x.iter()) {
+        let dlambda = (*impulse - part.impulse).select(accepted, zero);
+        part.impulse += dlambda;
+        solver_vel1.linear += dir1.component_mul(im1) * dlambda;
+        solver_vel1.angular += part.ii_torque_dir1 * dlambda;
+        solver_vel2.linear += dir1.component_mul(im2) * -dlambda;
+        solver_vel2.angular += part.ii_torque_dir2 * dlambda;
     }
 }
 
@@ -743,6 +884,23 @@ impl ContactWithTwistFriction<SimdReal> {
                         &mut solver_vel2,
                     );
                 }
+            }
+            #[cfg(not(feature = "block-solver"))]
+            if normal_parts.len() > 1 {
+                let mut rhs = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
+                for (rhs, part) in rhs.iter_mut().zip(normal_parts.iter()) {
+                    *rhs = part.rhs;
+                }
+                solve_face(
+                    normal_parts,
+                    rhs,
+                    SimdReal::zero().simd_ge(SimdReal::zero()),
+                    &self.dir1,
+                    &self.im1,
+                    &self.im2,
+                    &mut solver_vel1,
+                    &mut solver_vel2,
+                );
             }
             #[cfg(not(feature = "block-solver"))]
             for normal_part in normal_parts.iter_mut() {

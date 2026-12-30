@@ -871,6 +871,65 @@ fn default_material_barely_bounces() {
     assert!(up < 60.0, "rebound speed {up}");
 }
 
+/// An object dropped upright started to spin at the first touch, for four reasons: the contacts
+/// of its base were solved one after the other, a face near the ground kept a single point, and
+/// the points of a wide base were lost far from the middle of a map or on a prop made of parts.
+#[test]
+fn an_upright_object_lands_without_spinning() {
+    // A ground like the one of gm_flatgrass: two triangles, 400 meters wide, 325 below the origin.
+    let (r, z) = (8192.0, -12800.0);
+    let ground = physics::BrushModel {
+        hulls: vec![physics::BrushHull::Box { mins: [-r, -r, z - 16.0], maxs: [r, r, z] }],
+        faces: vec![vec![[-r, -r, z], [r, -r, z], [r, r, z], [-r, r, z]]],
+        face_tex: vec![-1],
+        face_normal: vec![[0.0, 0.0, 1.0]],
+        face_hull: vec![0],
+        ..Default::default()
+    };
+    let map = BspCollision { models: vec![ground], ..Default::default() };
+    let prism = |sides: usize, radius: f32, low: f32, high: f32| -> Vec<[f32; 3]> {
+        (0..sides * 2).map(|i| {
+            let (sin, cos) = (std::f32::consts::TAU * (i / 2) as f32 / sides as f32).sin_cos();
+            [cos * radius, sin * radius, if i % 2 == 0 { low } else { high }]
+        }).collect()
+    };
+    let mut cone = prism(12, 1.8, -4.75, 4.8);
+    cone.push([0.0, 0.0, -4.8]);
+    let shapes = [
+        ("4 sides", vec![prism(4, 2.2, -4.8, 4.8)]),
+        ("6 sides", vec![prism(6, 2.2, -4.8, 4.8)]),
+        ("12 sides", vec![prism(12, 2.2, -4.8, 4.8)]),
+        ("conical base", vec![cone]),
+        ("two parts", vec![prism(8, 2.0, -4.8, 0.0), prism(8, 3.0, 0.0, 4.8)]),
+    ];
+    let mut failures = Vec::new();
+    for (name, hulls) in shapes {
+        let shape = CollisionShape::convex_hulls(hulls);
+        for elasticity in [0.0, 0.25, 0.5] {
+            for height in [3.0, 6.0, 10.0, 20.0, 40.0] {
+                // Far from the middle, then across the edge of the two triangles.
+                for at in [[4137.0, -6863.0], [100.0, 100.0]] {
+                    let mut w = PhysWorld::new();
+                    w.load_bsp_collision(map.clone());
+                    let b = w.add_body(&shape, 1.0, [at[0], at[1], z + height + 4.8], [0.0; 3], 5).unwrap();
+                    w.set_material(b, physics::Material { friction: 0.8, elasticity });
+                    let mut spin = 0.0f32;
+                    for _ in 0..66 * 3 {
+                        w.step(DT);
+                        spin = spin.max(w.get_angular_velocity(b).unwrap().iter().map(|v| v * v).sum::<f32>().sqrt());
+                    }
+                    let up = w.get_pos(b).unwrap()[2] - z - 4.8;
+                    // The conical one may rock on its tip. It spun at 600 degrees per second.
+                    if spin > 50.0 || !(-0.1..0.7).contains(&up) {
+                        failures.push(format!("{name}, elasticity {elasticity}, from {height} at {at:?}: spin {spin:.0}, {up:.2} above the ground"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} of 150:\n{}", failures.len(), failures.join("\n"));
+}
+
 #[test]
 fn prop_rebound_follows_motion_state_and_both_materials() {
     for (frozen, top_elasticity, lower_elasticity, top_vz, lower_vz) in [

@@ -26,11 +26,11 @@ use parry::utils::PoseOpt;
 #[cfg(feature = "dim3")]
 use crate::geometry::ContactManifold;
 #[cfg(feature = "dim3")]
-use crate::math::Pose;
+use crate::math::{Pose, Vector};
 #[cfg(feature = "dim3")]
-use parry::query::{PointQuery, TrackedContact};
+use parry::query::TrackedContact;
 #[cfg(feature = "dim3")]
-use parry::shape::{ConvexPolyhedron, PackedFeatureId, TriMesh};
+use parry::shape::{PackedFeatureId, Shape, TriMesh, Triangle};
 
 /// Raw pointer to the per-pair solver hints, shared across parallel update workers.
 /// Safety: only sound if each thread accesses a disjoint set of hint slots.
@@ -72,14 +72,26 @@ pub(super) const OUTCOME_FULL_COMPOSITE: u8 = 5;
 // incremental reconcile needs, so the graph must be rebuilt from scratch (rare).
 pub(super) const OUTCOME_CLEARED_IN_GRAPH: u8 = 6;
 
+/// Is this point of the plane of the triangle inside it? Projecting the point on the triangle
+/// loses millimeters on the ground of a map, whose triangles are hundreds of meters wide: the
+/// distance to each side only depends on the vectors from the point.
+#[cfg(feature = "dim3")]
+fn is_above_triangle(point: Vector, triangle: &Triangle, normal: Vector) -> bool {
+    const TOLERANCE: Real = 1.0e-4;
+    let [a, b, c] = [triangle.a - point, triangle.b - point, triangle.c - point];
+    [(a, b), (b, c), (c, a)]
+        .iter()
+        .all(|(p, q)| p.cross(*q).dot(normal) >= -TOLERANCE * (*q - *p).length())
+}
+
 #[cfg(feature = "dim3")]
 fn supplement_mesh_face_contacts(
     mesh: &TriMesh,
-    convex: &ConvexPolyhedron,
-    convex_to_mesh: &Pose,
+    // A convex polyhedron, or a compound of them.
+    shape: &dyn Shape,
+    shape_to_mesh: &Pose,
     mesh_first: bool,
-    distance_limit: Real,
-    convex_pose: &Pose,
+    shape_pose: &Pose,
     convex_body: &crate::dynamics::RigidBody,
     skin: Real,
     dt: Real,
@@ -92,41 +104,57 @@ fn supplement_mesh_face_contacts(
             continue;
         }
         let first = &manifold.points[0];
-        let (triangle_id, mesh_normal, convex_normal, point) = if mesh_first {
-            (manifold.subshape1, manifold.local_n1, manifold.local_n2, first.local_p2)
+        let (triangle_id, part_id, mesh_normal, convex_normal, point) = if mesh_first {
+            (manifold.subshape1, manifold.subshape2, manifold.local_n1, manifold.local_n2, first.local_p2)
         } else {
-            (manifold.subshape2, manifold.local_n2, manifold.local_n1, first.local_p1)
+            (manifold.subshape2, manifold.subshape1, manifold.local_n2, manifold.local_n1, first.local_p1)
         };
-        let velocity = convex_body.velocity_at_point(*convex_pose * point);
+        let part = match (shape.as_convex_polyhedron(), shape.as_compound()) {
+            (Some(convex), _) => Some((Pose::IDENTITY, convex)),
+            (None, Some(compound)) => compound
+                .shapes()
+                .get(part_id as usize)
+                .and_then(|(pose, part)| Some((*pose, part.as_convex_polyhedron()?))),
+            _ => None,
+        };
+        let Some((part_pose, convex)) = part else { continue };
+        let convex_to_mesh = *shape_to_mesh * part_pose;
+        let convex_pose = *shape_pose * part_pose;
+        let velocity = convex_body.velocity_at_point(convex_pose * point);
         let normal = convex_pose.rotation * convex_normal;
         let tangential = velocity - normal * velocity.dot(normal);
         if tangential.length_squared() * dt * dt > skin * skin {
             continue;
         }
-        let Some(face) = convex.faces().iter().find(|face| {
-            face.num_vertices_or_edges > 4 && face.normal.dot(convex_normal) >= PARALLEL_NORMALS
-        }) else { continue };
         let triangle = mesh.triangle(triangle_id);
         let Some(triangle_normal) = triangle.normal() else { continue };
         if triangle_normal.dot(mesh_normal).abs() < PARALLEL_NORMALS {
             continue;
         }
-        let start = face.first_vertex_or_edge as usize;
-        let end = start + face.num_vertices_or_edges as usize;
-        for &index in &convex.vertices_adj_to_face()[start..end] {
-            let vertex = convex.points()[index as usize];
-            let in_mesh = *convex_to_mesh * vertex;
+        // The point where the shapes are the closest is somewhere on the face, and its distance is
+        // less exact than those of the vertices: it would be taken for the deepest one and replace
+        // a corner. It only stays when the vertices are not enough.
+        let closest = manifold.points.iter().position(|point| {
+            point.fid1 == PackedFeatureId::UNKNOWN && point.fid2 == PackedFeatureId::UNKNOWN
+        });
+        let closest = closest.map(|index| manifold.points.swap_remove(index));
+        // Every vertex about as low as the lowest one, and not only those of one face: the base of
+        // a grenade is a very flat cone, made of several faces. Each has its own distance anyway.
+        let lowest = convex.points().iter().map(|p| p.dot(convex_normal)).fold(-Real::MAX, Real::max);
+        for (index, &vertex) in convex.points().iter().enumerate() {
+            if vertex.dot(convex_normal) < lowest - skin {
+                continue;
+            }
+            let in_mesh = convex_to_mesh * vertex;
             let projected = in_mesh - triangle_normal * (in_mesh - triangle.a).dot(triangle_normal);
             let distance = (in_mesh - projected).dot(mesh_normal);
-            if distance > distance_limit
-                || (triangle.project_local_point(projected, true).point - projected).length_squared() > SAME_POINT_SQUARED
-            {
+            if !is_above_triangle(projected, &triangle, triangle_normal) {
                 continue;
             }
             let (p1, p2, id1, id2) = if mesh_first {
-                (projected, vertex, PackedFeatureId::UNKNOWN, PackedFeatureId::vertex(index))
+                (projected, vertex, PackedFeatureId::UNKNOWN, PackedFeatureId::vertex(index as u32))
             } else {
-                (vertex, projected, PackedFeatureId::vertex(index), PackedFeatureId::UNKNOWN)
+                (vertex, projected, PackedFeatureId::vertex(index as u32), PackedFeatureId::UNKNOWN)
             };
             if manifold.points.iter().any(|point| {
                 (point.local_p1 - p1).length_squared() <= SAME_POINT_SQUARED
@@ -135,6 +163,9 @@ fn supplement_mesh_face_contacts(
                 continue;
             }
             manifold.points.push(TrackedContact::new(p1, p2, id1, id2, distance));
+        }
+        if manifold.points.len() < 3 {
+            manifold.points.extend(closest);
         }
     }
 }
@@ -523,14 +554,12 @@ pub(super) fn process_pair(
         #[cfg(feature = "dim3")]
         if !rigid.manifolds.is_empty() {
             if rb_type1 == RigidBodyType::Fixed && rb_type2 == RigidBodyType::Dynamic {
-                if let (Some(mesh), Some(convex), Some(body)) = (co1.shape.as_trimesh(), co2.shape.as_convex_polyhedron(), rb2) {
-                    supplement_mesh_face_contacts(mesh, convex, &pos12, true, effective_prediction_distance,
-                        &co2.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
+                if let (Some(mesh), Some(body)) = (co1.shape.as_trimesh(), rb2) {
+                    supplement_mesh_face_contacts(mesh, &*co2.shape, &pos12, true, &co2.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
                 }
             } else if rb_type2 == RigidBodyType::Fixed && rb_type1 == RigidBodyType::Dynamic {
-                if let (Some(mesh), Some(convex), Some(body)) = (co2.shape.as_trimesh(), co1.shape.as_convex_polyhedron(), rb1) {
-                    supplement_mesh_face_contacts(mesh, convex, &pos12.inverse(), false, effective_prediction_distance,
-                        &co1.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
+                if let (Some(mesh), Some(body)) = (co2.shape.as_trimesh(), rb1) {
+                    supplement_mesh_face_contacts(mesh, &*co1.shape, &pos12.inverse(), false, &co1.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
                 }
             }
         }
@@ -623,6 +652,25 @@ pub(super) fn process_pair(
                 dominance1.effective_group(&rb_type1) - dominance2.effective_group(&rb_type2);
             manifold.data.normal = world_pos1.rotation * manifold.local_n1;
 
+            // The points the solver gets: near enough, or about to be at the end of this step. The
+            // reduction to four points goes by the same rule: with a shorter one, a face that came
+            // down flat kept a single point, and the body tipped over it.
+            let normal = manifold.data.normal;
+            let will_touch = |contact: &crate::geometry::Contact| {
+                let effective_contact_dist = contact.dist - contact_skin_sum;
+                effective_contact_dist < prediction_distance + soft_body_prediction || {
+                    let world_pt1 = world_pos1 * contact.local_p1;
+                    let world_pt2 = world_pos2 * contact.local_p2;
+                    let vel1 = rb1
+                        .map(|rb| rb.velocity_at_point(world_pt1))
+                        .unwrap_or_default();
+                    let vel2 = rb2
+                        .map(|rb| rb.velocity_at_point(world_pt2))
+                        .unwrap_or_default();
+                    effective_contact_dist + (vel2 - vel1).dot(normal) * dt < prediction_distance
+                }
+            };
+
             // Generate solver contacts.
             #[allow(unused_mut)] // Mut not needed in 2D.
             let mut selected = [0, 1, 2, 3];
@@ -631,20 +679,11 @@ pub(super) fn process_pair(
 
             #[cfg(feature = "dim3")]
             {
-                let ordinary_contact_limit = prediction_distance + contact_skin_sum;
-                let reduction_distance = if effective_prediction_distance > ordinary_contact_limit
-                    && manifold.points.len() > MAX_MANIFOLD_POINTS
-                    && manifold.points.iter().all(|point| point.dist > ordinary_contact_limit)
-                {
-                    effective_prediction_distance
-                } else {
-                    prediction_distance
-                };
                 crate::geometry::manifold_reduction::reduce_manifold_naive(
                     manifold,
                     &mut selected,
                     &mut num_selected,
-                    reduction_distance,
+                    will_touch,
                 );
             }
 
@@ -680,23 +719,9 @@ pub(super) fn process_pair(
             for contact_id in &selected[..num_selected] {
                 //     // manifold.points.iter().enumerate() {
                 let contact = &manifold.points[*contact_id];
-                let effective_contact_dist = contact.dist - co1.contact_skin() - co2.contact_skin();
+                let effective_contact_dist = contact.dist - contact_skin_sum;
 
-                let keep_solver_contact =
-                    effective_contact_dist < prediction_distance + soft_body_prediction || {
-                        let world_pt1 = world_pos1 * contact.local_p1;
-                        let world_pt2 = world_pos2 * contact.local_p2;
-                        let vel1 = rb1
-                            .map(|rb| rb.velocity_at_point(world_pt1))
-                            .unwrap_or_default();
-                        let vel2 = rb2
-                            .map(|rb| rb.velocity_at_point(world_pt2))
-                            .unwrap_or_default();
-                        effective_contact_dist + (vel2 - vel1).dot(manifold.data.normal) * dt
-                            < prediction_distance
-                    };
-
-                if keep_solver_contact {
+                if will_touch(contact) {
                     // The anchors hold world-space points until the localization pass
                     // below, so the contact-modification hook sees fresh world data.
                     let world_pt1 = world_pos1 * contact.local_p1;
