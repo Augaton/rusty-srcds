@@ -2128,7 +2128,7 @@ local function slam_start_detonate(W)
 	S.ns = W.t + cur_dur(W)
 end
 local function slam_spawn(W, kind, pos, ang, vel)
-	local e = ents.Create(kind)
+	local e = I.own_projectile(kind)
 	if not IsValid(e) then return end
 	e:SetModel("models/weapons/w_slam.mdl")
 	e:SetPos(pos)
@@ -2136,6 +2136,7 @@ local function slam_spawn(W, kind, pos, ang, vel)
 	e:SetOwner(W.ply)
 	e:Spawn()
 	if kind == "npc_satchel" then
+		e:SetSaveValue("m_flDamage", 150)
 		CHARGES[e] = { ply = W.ply, satchel = true, live = true }
 		__lemni_hl2_proj_add(e, { kind = "satchel", vel = vel, ply = W.ply, grav = vel and 1 or nil, die = math.huge })
 	else

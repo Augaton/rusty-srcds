@@ -46,7 +46,7 @@ impl Server {
             g.tables.tables.get(TABLE_NETWORKSTRING).and_then(|t| t.get(id as usize)).map(|e| e.string.to_ascii_lowercase())
         };
         let per_limit = name.as_ref().and_then(|n| self.netguard.ov.iter().find(|(o, _)| o == n).map(|(_, l)| *l));
-        let tick = self.tick;
+        let tick = self.real_tick();
         let window = (self.cfg.tickrate as u64).max(1);
         let st = self.netguard.players.entry(slot).or_default();
         if tick >= st.win + window {

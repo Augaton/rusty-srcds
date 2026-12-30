@@ -66,7 +66,7 @@ impl Server {
         if self.cvars.float("sv_voiceenable") < 0.5 || data.bits == 0 || data.bits > VOICE_MAX_BITS {
             return;
         }
-        let tick = self.tick;
+        let tick = self.real_tick();
         let max_bytes_per_sec = (self.cvars.float("sv_voice_maxrate").max(1000.0)) as usize;
         {
             let b = self.voice.budget.entry(talker).or_insert((tick, 0));

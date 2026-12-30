@@ -465,7 +465,8 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "crossbow_bolt" => "CCrossbowBolt",
         "hunter_flechette" => "CPhysicsProp",
         "rpg_missile" => "CRpgRocket",
-        "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" => "CBaseGrenade",
+        "apc_missile" => "CBaseCombatCharacter",
+        "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" | "npc_contactgrenade" | "grenade_helicopter" => "CBaseGrenade",
         "env_laserdot" => "CLaserDot",
         "env_flare" => "CFlare",
         "env_smoketrail" => "SmokeTrail",
@@ -507,7 +508,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "npc_barney" => "CNPC_Barney",
         "npc_puppet" => "CNPC_Puppet",
         "npc_rocket_turret" => "CNPC_RocketTurret",
-        "gib" | "raggib" | "helicopter_chunk" | "prop_thumper" | "combine_mine" | "grenade_helicopter" => "CBaseAnimating",
+        "gib" | "raggib" | "helicopter_chunk" | "prop_thumper" | "combine_mine" => "CBaseAnimating",
         _ if classname.starts_with("npc_") && !classname.starts_with("npc_maker") && classname != "npc_template_maker" && classname != "npc_bullseye" => "CAI_BaseNPC",
         _ if classname.starts_with("item_") && classname != "item_dynamic_resupply" => "CBaseAnimating",
         _ => return None,
@@ -616,6 +617,7 @@ pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_p
     }
     if let Some(i) = spawn_with_template(game, "CGMODGameRulesProxy", base) {
         game.classnames.insert(i, "gmod_gamerules".into());
+        game.game_rules = Some(i);
         set(game, i, "m_fTimeScale", Value::Float(1.0));
         set(game, i, "m_iSkillLevel", Value::Int(2));
     }

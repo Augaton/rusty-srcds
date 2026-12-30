@@ -86,7 +86,8 @@ pub struct ExtState {
     pub decals: Vec<(String, Vec<String>)>,
     pub game_events: HashSet<String>,
     pub physenv: PhysEnv,
-    pub timescale: f64,
+    /// `game.SetTimeScale`: how many ticks run in the time of one. Any number, as on a stock server.
+    pub timescale: f32,
     pub map_change_count: u32,
     pub map_load_type: String,
     pub start_spot: Option<String>,
@@ -210,7 +211,7 @@ impl Runtime {
         sh.ext.physenv.last_simulation_time = sim_time;
     }
 
-    pub fn game_timescale(&self) -> f64 {
+    pub fn game_timescale(&self) -> f32 {
         self.shared.lock().ext.timescale
     }
 
@@ -439,7 +440,6 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             ("skill", "1", "Game skill level (1-3)."),
             ("mapcyclefile", "mapcycle.txt", "Name of the .txt file used to cycle the maps on multiplayer servers"),
             ("gmod_language", "en", ""),
-            ("host_timescale", "1.0", "Prescale the clock by this amount."),
             ("phys_timescale", "1", "Scale time for physics"),
             ("phys_pushscale", "1", ""),
         ];
@@ -447,6 +447,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             if !reg.exists(n) {
                 reg.register(n, d, 0, h);
             }
+        }
+        if !reg.exists("host_timescale") {
+            reg.register("host_timescale", "1.0", cvar::flags::REPLICATED | cvar::flags::CHEAT, "Prescale the clock by this amount.");
         }
         let q = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
         let w = std::sync::Arc::downgrade(&q);
@@ -506,7 +509,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     })?)?;
     game.set("GetTimeScale", lua.create_function(|lua, ()| Ok(ctx(lua).shared.lock().ext.timescale))?)?;
     game.set("SetTimeScale", lua.create_function(|lua, s: f64| {
-        ctx(lua).shared.lock().ext.timescale = s.max(0.0);
+        ctx(lua).shared.lock().ext.timescale = s as f32;
         Ok(())
     })?)?;
     game.set("GetGlobalState", lua.create_function(|lua, name: String| Ok(ctx(lua).shared.lock().ext.global_states.get(&name).copied().unwrap_or(2)))?)?;

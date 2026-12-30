@@ -1419,7 +1419,7 @@ fn zombies_that_find_no_way_charge_or_wander() {
     assert_eq!(e.run::<(bool, bool)>("return MOVED(550), MOVED(570)"), (false, true));
 }
 
-/// A frag grenade only counts what blows or burns, and is its own attacker; grenades and makers are not NPCs.
+/// A frag grenade only counts what blows or burns, and is its own attacker unless somebody threw it; grenades and makers are not NPCs.
 #[test]
 fn grenades_answer_to_blasts() {
     let _alone = alone();
@@ -1427,9 +1427,9 @@ fn grenades_answer_to_blasts() {
     e.run::<()>(
         r#"
         local EM = __lemni_metas.Entity
-        TAKE, HP = 2, 1
+        TAKE, HP, THROWER = 2, 1, NULL
         function GetConVar() end
-        EM.GetInternalVariable = function(_, k) return k == "m_takedamage" and TAKE or 75 end
+        EM.GetInternalVariable = function(_, k) if k == "m_hThrower" then return THROWER end return k == "m_takedamage" and TAKE or 75 end
         EM.SetSaveValue, EM.Remove = function() end, function(e) GONE = e end
         EM.SetHealth, EM.Health = function(_, h) HP = h end, function() return HP end
         EM.GetPhysicsObject, EM.GetOwner = function() return NULL end, function() return A end
@@ -1445,6 +1445,7 @@ fn grenades_answer_to_blasts() {
     for (kind, amount, want) in [(2, 50, false), (128, 50, false), (64, 5, true), (8, 5, true)] {
         assert_eq!(e.run::<bool>(&format!("return HURT({kind}, {amount})")), want, "type {kind}");
     }
+    assert!(e.run::<bool>("THROWER = A HURT(64, 5) return BLAST[1] == A and BLAST[2] == B"), "the one that threw it attacks");
     let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
     e.rt.lua.globals().set("WRAP", wrap).unwrap();
     for (k, (class, want)) in [("npc_grenade_frag", false), ("npc_satchel", false), ("npc_maker", false), ("npc_heli_avoidsphere", false), ("npc_zombie", true), ("npc_custom", true)].into_iter().enumerate() {
@@ -3106,6 +3107,150 @@ fn a_barrel_blows_up_once_from_its_middle() {
     assert_eq!(e.run::<Vec<f64>>("return BLAST"), [120.0, 256.0, 22.0, 134217792.0]);
     assert!(e.run::<bool>("return FROM[1] == BARREL and FROM[2] == BARREL and SAVED == 'm_takedamage=0'"));
     assert!(e.run::<bool>("blow(WHO) return FROM[1] == WHO and FROM[2] == BARREL"));
+}
+
+/// Read on the stock server with a real barrel, crate and gas can.
+#[test]
+fn explosive_props_burn_before_they_blow_up() {
+    let _alone = alone();
+    let e = env("prop_fire", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.rt.lua.globals().set("INTERNAL", ienv).unwrap();
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        local MODELS = {
+            barrel = { explosive_damage = "120", fire = { ignite = "halfhealth" } },
+            gascan = { explosive_damage = "25", fire = {} },
+            crate = { fire = {} },
+        }
+        I.propdata = function(model) return MODELS[model] end
+        I.E.serial = function() return 1 end
+        I.E.get = function(_, k) if k == "maxhealth" then return 20 end end
+        math.Rand = function(low) return low end
+        EM.GetModel = function() return MODEL end
+        EM.IsOnFire, EM.Ignite = function() return BURNS end, function(_, t) LIT = t end
+        EM.WorldSpaceCenter = function(e) return Vector(I.IDX[e] == 5 and FAR or 0, 0, 0) end
+        local prop, bomb = __lemni_ent(4, 1, "prop_physics"), __lemni_ent(5, 1, "prop_physics")
+        -- The health that is left, and for how long it burns at least.
+        function hit(model, kind, damage, health, far)
+            MODEL, FAR, LIT = model, far or 0, 0
+            local d = DamageInfo()
+            d:SetDamageType(kind) d:SetInflictor(bomb)
+            return { INTERNAL.__lemni_prop_burns(prop, d, health, health - damage), LIT }
+        end
+        "#,
+    );
+    let hit = |call: &str| e.run::<Vec<f64>>(&format!("return hit({call})"));
+    assert_eq!(hit("'barrel', DMG_BLAST, 500, 20, 20"), [1.0, 10.0], "near a deadly blast");
+    assert_eq!(hit("'barrel', DMG_BLAST, 500, 20, 128"), [13.0, 10.0]);
+    assert_eq!(hit("'gascan', DMG_BLAST, 500, 20, 900"), [20.0, 10.0], "never more than its health");
+    assert_eq!(hit("'crate', DMG_BLAST, 500, 30, 128"), [-470.0, 0.0], "nothing in it blows up");
+    assert_eq!(hit("'crate', DMG_BURN, 1, 30"), [29.0, 10.0]);
+    assert_eq!(hit("'barrel', DMG_BURN, 20, 20"), [0.0, 0.0], "flames do break it");
+    assert_eq!(hit("'barrel', DMG_BULLET, 10, 20"), [10.0, 10.0]);
+    assert_eq!(hit("'barrel', DMG_BULLET, 9, 20"), [11.0, 0.0], "more than half of its health");
+    assert_eq!(hit("'gascan', DMG_BULLET, 15, 20"), [5.0, 0.0]);
+    assert_eq!(hit("'barrel', DMG_CLUB, 15, 20"), [5.0, 0.0]);
+    assert_eq!(e.run::<f64>("BURNS = true return hit('barrel', DMG_BLAST, 5, 20)[2]"), 0.0, "it burns already");
+}
+
+/// Read on the stock server, with the entities as `ents.Create` gives them.
+#[test]
+fn bombs_that_addons_create_go_off_like_stock() {
+    let _alone = alone();
+    let e = env("addon_bombs", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_mapapi"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM, MC = __lemni_int, __lemni_metas.Entity, __lemni_mapapi.MC
+        local time, n = 0, 3
+        CurTime, math.Rand = function() return time end, function(low) return low end
+        I.E.serial = function() return 1 end
+        I.E.get, I.E.setint, I.E.setnum, I.E.setvec, I.E.setstr = function() end, function() end, function() end, function() end, function() end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        GetConVar = function() end
+        local health, saved, skin
+        EM.Health, EM.SetHealth = function() return health end, function(_, v) health = v end
+        EM.GetInternalVariable, EM.SetSaveValue = function(_, k) return saved[k] end, function(_, k, v) saved[k] = v end
+        EM.GetSkin, EM.SetSkin = function() return skin end, function(_, v) skin = v BLINKS = BLINKS + 1 end
+        EM.GetPos, EM.GetAngles, EM.GetModel = function() return Vector(0, 0, 0) end, function() return Angle(0, 0, 0) end, function() return "" end
+        EM.GetOwner = function() return OWNER end
+        EM.AddCallback = function(_, _, f) TOUCH = f end
+        EM.Remove = function() GONE = true end
+        for _, k in ipairs({ "SetModel", "SetCollisionBounds", "EmitSound", "StopSound", "SetSolid", "SetGravity", "SetMoveCollide", "SetMoveType", "SetCollisionGroup", "SetAngles", "PhysicsInit", "CallOnRemove", "DeleteOnRemove", "SetPos" }) do EM[k] = function() end end
+        EM.GetPhysicsObject = function() return NULL end
+        OWNER = { who = "owner" }
+        ents.Create = function(class) if class == "env_sprite" then return NULL end return { who = class, SetPos = function() end, Remove = function() end } end
+        I.explode = function(_, who, with, damage, radius) BOOM[#BOOM + 1] = (who == BOMB and "itself" or who.who) .. " " .. damage .. " " .. radius end
+        local function make(class)
+            n, health, saved, skin, BOOM, GONE, TOUCH, BLINKS, time = n + 1, 0, {}, 0, {}, false, nil, 0, 0
+            BOMB = __lemni_ent(n, 1, class)
+            state = I.state(BOMB)
+            state.fly = {}
+            MC[class].init(BOMB, state)
+            return MC[class]
+        end
+        -- What explodes when it is hit.
+        function shot(class, kind, damage, set)
+            local c, d = make(class), DamageInfo()
+            for k, v in pairs(set or {}) do saved[k] = v end
+            d:SetDamageType(kind) d:SetDamage(damage)
+            c.damage(BOMB, state, d)
+            return table.concat(BOOM, ", ")
+        end
+        function input(class, name, set)
+            local c = make(class)
+            for k, v in pairs(set or {}) do saved[k] = v end
+            c.input[name](BOMB, state, nil)
+            return table.concat(BOOM, ", ")
+        end
+        -- When a bomb that touches `what` after a second explodes, and how.
+        function falls(what)
+            local c = make("grenade_helicopter")
+            for k = 1, 700 do
+                time = k * 0.015
+                if k == 67 then TOUCH(BOMB, { HitEntity = what }) end
+                c.cont(BOMB, state, time)
+                if GONE then return math.floor(time * 10) / 10 .. " s: " .. table.concat(BOOM, ", ") end
+            end
+        end
+        function thing(player, npc, move) return { IsPlayer = function() return player end, IsNPC = function() return npc end, GetMoveType = function() return move end } end
+        "#,
+    );
+    let s = |code: &str| e.run::<String>(&format!("return {code}"));
+    assert_eq!(s("shot('npc_contactgrenade', DMG_BULLET, 0.5)"), "itself 150 100");
+    assert_eq!(s("shot('npc_contactgrenade', DMG_BLAST, 5, { m_flDamage = 40, m_DmgRadius = 300, m_hThrower = { who = 'thrower' } })"), "thrower 40 300");
+    assert_eq!(s("shot('grenade_helicopter', DMG_CLUB, 5)"), "itself 30 100");
+    assert_eq!(s("shot('grenade_helicopter', DMG_BLAST, 500)"), "", "a blast only pushes it");
+    assert_eq!(s("falls(NULL)"), "6 s: itself 30 275", "five seconds after the ground");
+    assert!(e.run::<bool>("return BLINKS > 10"), "its light warns");
+    for (who, what) in [("thing(true, false, 2)", "a player"), ("thing(false, true, 3)", "an NPC"), ("thing(false, false, 6)", "a prop")] {
+        assert_eq!(s(&format!("falls({who})")), "1 s: itself 30 275", "{what}");
+    }
+    assert_eq!(s("falls(thing(false, false, 0))"), "6 s: itself 30 275", "a prop_dynamic is like the ground");
+    assert_eq!(s("input('npc_satchel', 'explode')"), "owner 150 200");
+    assert_eq!(s("input('npc_satchel', 'explode', { m_flDamage = 40, m_DmgRadius = 60 })"), "owner 40 200, itself 40 60");
+    assert_eq!(s("shot('npc_satchel', DMG_BULLET, 5)"), "itself 150 0", "without a radius, a shot wastes it");
+    e.run::<()>("OWNER = NULL");
+    assert_eq!(s("input('npc_satchel', 'explode')"), "env_explosion 150 200");
+}
+
+/// The value that comes back is the one of a 32-bit number, as on stock, and nothing bounds it.
+#[test]
+fn the_time_scale_takes_any_number() {
+    let _alone = alone();
+    let e = env("time_scale", cvar::Registry::new());
+    assert_eq!(e.run::<f64>("return game.GetTimeScale()"), 1.0);
+    assert_eq!(e.run::<f64>("game.SetTimeScale(0.01) return game.GetTimeScale()"), 0.01_f32 as f64);
+    assert_eq!(e.run::<f64>("game.SetTimeScale(-1) return game.GetTimeScale()"), -1.0);
+    assert_eq!(e.rt.game_timescale(), -1.0);
 }
 
 /// Read on the stock server: props go through a nextbot until an addon gives it a body.

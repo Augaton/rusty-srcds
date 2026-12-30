@@ -277,6 +277,7 @@ impl Server {
             g.prevent_transmit.clear();
             g.see_past.clear();
             g.player_resource = None;
+            g.game_rules = None;
             g.outbox.clear();
             g.pending_created.clear();
             g.pending_sound_stops.clear();

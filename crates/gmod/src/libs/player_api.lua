@@ -338,16 +338,19 @@ function PlayerMeta:DetonateTripmines()
 		for _, e in ipairs(ents.FindByClass(cls)) do
 			if IsValid(e) and (e:GetOwner() == self or e:GetInternalVariable("m_hThrower") == self) then
 				e:Fire("Explode", "", 0, self, self)
-				local d = __lemni_newdmg()
-				d:SetDamage(150)
-				d:SetDamageType(DMG_BLAST or 64)
-				d:SetAttacker(self)
-				d:SetInflictor(e)
-				util.BlastDamageInfo(d, e:GetPos(), 200)
-				local ed = EffectData()
-				ed:SetOrigin(e:GetPos())
-				util.Effect("Explosion", ed)
-				e:Remove()
+				-- The input of a satchel is enough.
+				if cls == "npc_tripmine" then
+					local d = __lemni_newdmg()
+					d:SetDamage(150)
+					d:SetDamageType(DMG_BLAST or 64)
+					d:SetAttacker(self)
+					d:SetInflictor(e)
+					util.BlastDamageInfo(d, e:GetPos(), 200)
+					local ed = EffectData()
+					ed:SetOrigin(e:GetPos())
+					util.Effect("Explosion", ed)
+					e:Remove()
+				end
 			end
 		end
 	end

@@ -23,12 +23,17 @@ pub struct CmdBudget {
 }
 
 impl CmdBudget {
-    /// Real time counts as well as ticks, so honest players are not slowed down while the server lags.
+    /// Real time counts as well as ticks, so honest players are not slowed down while the server lags. `interval` is
+    /// the real time between two ticks. Several packets may come during one tick, and only the first gains something.
     pub fn refill(&mut self, max: i32, tick: i32, now: std::time::Instant, interval: f32) {
-        let gained = match self.last.replace((tick, now)) {
+        let gained = match self.last {
+            Some((t, _)) if t == tick => 0.0,
             Some((t, at)) => (tick.wrapping_sub(t) as f32).max(now.duration_since(at).as_secs_f32() / interval),
             None => f32::INFINITY,
         };
+        if gained != 0.0 {
+            self.last = Some((tick, now));
+        }
         self.left = if max <= 0 { f32::INFINITY } else { (self.left + gained.max(0.0)).min(max as f32) };
     }
 
@@ -114,6 +119,7 @@ pub struct Game {
     pub spawns: Vec<([f32; 3], f32)>,
     pub stamp: u64,
     pub player_resource: Option<usize>,
+    pub game_rules: Option<usize>,
     pub curtime: f64,
     pub creation_id: i32,
     pub next_user_id: i32,
@@ -205,6 +211,7 @@ impl Game {
             spawns: Vec::new(),
             stamp: 1,
             player_resource: None,
+            game_rules: None,
             curtime: 0.0,
             creation_id: 0,
             next_user_id: 2,
@@ -268,6 +275,13 @@ impl Game {
             lag: Default::default(),
             ent_fields: Default::default(),
             ent_pos: Default::default(),
+        }
+    }
+
+    /// Clients run at the speed that the game rules announce.
+    pub fn announce_time_scale(&mut self, scale: f32) {
+        if let Some(i) = self.game_rules {
+            self.world.set(i, "m_fTimeScale", Value::Float(scale));
         }
     }
 
@@ -2689,7 +2703,11 @@ mod tests {
         assert_eq!((0..100).filter(|_| b.take()).count(), 1, "then one command for each tick");
         b.refill(24, 102, t0 + Duration::from_millis(151), 0.015);
         assert_eq!((0..100).filter(|_| b.take()).count(), 10, "a server that lags does not slow players down");
-        b.refill(0, 103, t0, 0.015);
+        for half in 0..20 {
+            b.refill(24, 103 + half / 2, t0 + Duration::from_millis(151 + 15 * (half as u64 + 1)), 0.03);
+        }
+        assert_eq!((0..100).filter(|_| b.take()).count(), 10, "in slow motion, two packets in one tick count once");
+        b.refill(0, 113, t0, 0.015);
         assert_eq!((0..1000).filter(|_| b.take()).count(), 1000, "0 turns the limit off");
     }
 

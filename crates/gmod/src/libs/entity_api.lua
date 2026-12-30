@@ -2265,6 +2265,7 @@ local function propdata(model)
 	local m = minfo(model)
 	local out = false
 	if m and m.keyvalues and m.keyvalues ~= "" and I.kv_parse then
+		local fire = {}
 		for _, root in ipairs(I.kv_parse(m.keyvalues)) do
 			if type(root[2]) == "table" then
 				for _, blk in ipairs(root[2]) do
@@ -2284,10 +2285,13 @@ local function propdata(model)
 						end
 						for k = #chain, 1, -1 do for kk, vv in pairs(chain[k]) do res[kk] = vv end end
 						out = res
+					elseif string.lower(blk[1]) == "fire_interactions" and type(blk[2]) == "table" then
+						for _, x in ipairs(blk[2]) do if type(x[2]) == "string" then fire[string.lower(x[1])] = string.lower(x[2]) end end
 					end
 				end
 			end
 		end
+		if out then out.fire = fire end
 	end
 	PROPDATA_CACHE[model] = out
 	return out or nil
@@ -2409,6 +2413,27 @@ function __lemni_prop_dmgscale(ent, dmg, amount)
 	if band(t, DMG_BLAST or 64) ~= 0 then amount = amount * (tonumber(pd["dmg.explosive"] or "") or 1) end
 	if band(t, DMG_SLASH or 4) ~= 0 and band(t, DMG_CRUSH or 1) ~= 0 then amount = amount * 3 end
 	return amount
+end
+
+-- What a hit that leaves `left` of the `health` of a prop does to it, as measured on stock: the health it really has left.
+-- Flames and explosions light all that can break, bullets some of the props that have lost half of their health. An explosion does
+-- not break an explosive prop: it burns, then blows up in its turn, sooner when it was near.
+function __lemni_prop_burns(ent, dmg, health, left)
+	if not PROP_CLASSES[CLASSES[ent] or ""] then return left end
+	local t = dmg:GetDamageType()
+	local blast = band(t, DMG_BLAST or 64) ~= 0
+	local lit = blast or band(t, DMG_BURN or 8) ~= 0
+	if not lit and (left <= 0 or band(t, DMG_BULLET or 2) == 0) then return left end
+	local pd = I.propdata(ent:GetModel()) or {}
+	local fire = pd.fire or {}
+	if blast and left <= 0 and ((tonumber(pd.explosive_damage or "") or 0) > 0 or fire.explosive_resist == "yes") then
+		local by = dmg:GetInflictor()
+		local far = by and by ~= NULL and by:WorldSpaceCenter():Distance(ent:WorldSpaceCenter()) or 256
+		left = min(health, far < 32 and 1 or floor(1 + 25 * min(far, 256) / 256 + math.Rand(0, 2.5)))
+	end
+	lit = lit or fire.ignite == "halfhealth" and left <= num(ent, "maxhealth", 0) / 2
+	if lit and left > 0 and not ent:IsOnFire() then ent:Ignite(math.Rand(10, 15)) end
+	return left
 end
 
 local raw_remove = EntityMeta.Remove

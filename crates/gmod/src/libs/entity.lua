@@ -3401,7 +3401,8 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if s and s.spawn_tick == engine.TickCount() and (crate or c:sub(1, 12) == "prop_physics" or c:sub(1, 12) == "prop_dynamic") then return true end
 	local amount = dmg:GetDamage()
 	if __lemni_prop_dmgscale then amount = __lemni_prop_dmgscale(self, dmg, amount) end
-	hp = hp - math.floor(amount)
+	local left = hp - math.floor(amount)
+	hp = __lemni_prop_burns and __lemni_prop_burns(self, dmg, hp, left) or left
 	E.setint(i, "health", hp)
 	local prop = crate or c:sub(1, 5) == "prop_"
 	if prop and s and s.def then

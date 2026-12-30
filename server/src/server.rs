@@ -643,9 +643,10 @@ impl Server {
 
     pub fn handle_netchan(&mut self, from: SocketAddr, data: &[u8]) {
         let Some(slot) = self.clients.iter().position(|c| c.as_ref().is_some_and(|c| c.addr == from)) else { return };
+        let real_tick = self.real_tick();
         let convars = {
             let c = self.clients[slot].as_mut().unwrap();
-            if c.reading_too_long(self.tick) {
+            if c.reading_too_long(real_tick) {
                 return;
             }
             self.serving = Some(c.user_id);
@@ -677,8 +678,9 @@ impl Server {
     fn run_events(&mut self, slot: usize) {
         let Some(user) = self.clients[slot].as_ref().map(|c| c.user_id) else { return };
         self.serving = Some(user);
+        let real_tick = self.real_tick();
         // A message may disconnect the player: the rest must not run on an empty slot, or on somebody else.
-        while let Some(ev) = self.clients[slot].as_mut().filter(|c| c.user_id == user).and_then(|c| c.next_event(self.tick)) {
+        while let Some(ev) = self.clients[slot].as_mut().filter(|c| c.user_id == user).and_then(|c| c.next_event(real_tick)) {
             let t = Instant::now();
             // The freeze watchdog blames the Lua that runs when its time is over. Many messages in a row are not
             // a loop in the hook that handles one of them.
@@ -693,7 +695,7 @@ impl Server {
     /// `sv_quota_stringcmdspersecond`, as on stock: the commands beyond it are ignored.
     fn command_allowed(&mut self, slot: usize) -> bool {
         let limit = self.cvars.int("sv_quota_stringcmdspersecond").max(0) as u32;
-        let (tick, window) = (self.tick, (self.cfg.tickrate as u64).max(1));
+        let (tick, window) = (self.real_tick(), (self.cfg.tickrate as u64).max(1));
         let Some(c) = self.clients[slot].as_mut() else { return false };
         if tick >= c.commands.0 + window {
             c.commands = (tick, 0);
@@ -1549,10 +1551,11 @@ Server Number: {}
         {
             let tick = self.net_tick as i32;
             let corr = cc.corr;
+            let real_tick = tick_wait(Duration::from_secs_f32(ft), self.time_scale()).as_secs_f32();
             let mut g = self.game.lock();
             g.load_duck_params(slot);
             if let Some(Some(p)) = g.players.get_mut(slot) {
-                p.cmd_budget.refill(cc.max_cmds, tick, Instant::now(), ft);
+                p.cmd_budget.refill(cc.max_cmds, tick, Instant::now(), real_tick);
                 let sim = cmds.iter().filter(|c| c.command_number > p.last_cmd).count() as i32;
                 if sim > 0 {
                     let ideal = tick + corr;
@@ -3470,6 +3473,22 @@ Server Number: {}
         }
     }
 
+    /// Real time, in ticks at normal speed. What a player may send does not depend on the time scale.
+    pub fn real_tick(&self) -> u64 {
+        (self.start.elapsed().as_secs_f64() * self.cfg.tickrate as f64) as u64
+    }
+
+    fn game_time_scale(&self) -> f32 {
+        self.lua.as_ref().map_or(1.0, |rt| rt.game_timescale())
+    }
+
+    /// `game.SetTimeScale`, times `host_timescale` when cheats are on.
+    fn time_scale(&self) -> f32 {
+        let game = self.game_time_scale();
+        let host = self.cvars.float("host_timescale");
+        if host > 0.0 && self.cvars.bool("sv_cheats") { game * host } else { game }
+    }
+
     fn run_loop(&mut self) {
         crate::set_ftz_daz();
         #[cfg(windows)]
@@ -3477,7 +3496,7 @@ Server Number: {}
             windows_sys::Win32::Media::timeBeginPeriod(1);
         }
         let tick_interval = Duration::from_secs_f64(1.0 / self.cfg.tickrate as f64);
-        let mut next = Instant::now();
+        let mut last = Instant::now();
         while !self.quit && !crate::watchdog::close_requested() {
             crate::luawatch::beat();
             crate::steam::frame(self);
@@ -3507,7 +3526,10 @@ Server Number: {}
                 let out = crate::console::end_capture();
                 let _ = req.reply.send(out);
             }
-            wait_until(next);
+            let wait = tick_wait(tick_interval, self.time_scale());
+            let next = last + wait;
+            // In slow motion, packets and the console do not wait for the next tick.
+            wait_until(next.min(Instant::now() + tick_interval));
             if self.hibernation.asleep() {
                 self.nap();
             }
@@ -3535,17 +3557,14 @@ Server Number: {}
             self.serving = None;
             // Reading what the players sent is not the work of the Lua that runs next.
             crate::luawatch::beat();
-            if self.eng.killed {
-                next += tick_interval;
-                if next < Instant::now() {
-                    next = Instant::now();
-                }
+            if self.eng.killed || self.hibernate() {
+                last = Instant::now();
                 continue;
             }
-            if self.hibernate() {
-                next = Instant::now() + tick_interval;
+            if Instant::now() < next {
                 continue;
             }
+            last = next;
             let work_start = Instant::now();
             self.tick += 1;
             self.net_tick += 1;
@@ -3624,7 +3643,9 @@ Server Number: {}
             gmod::native::api::run_ticks();
             lap(8, &mut pd);
             {
+                let scale = self.game_time_scale();
                 let mut g = self.game.lock();
+                g.announce_time_scale(scale);
                 g.observer_think();
                 g.update_area_bits();
             }
@@ -3729,7 +3750,7 @@ Server Number: {}
                     if trimmed { " (memory trim)" } else { "" }
                 );
             }
-            self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / tick_interval.as_secs_f64()).min(1.0);
+            self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / wait.as_secs_f64()).min(1.0);
             gmod::set_net_listeners(self.clients.iter().any(|c| c.is_some()) || self.game.lock().players.iter().flatten().any(|p| !p.data.bot));
             {
                 let now = Instant::now();
@@ -3791,9 +3812,8 @@ Server Number: {}
                 self.phase = [0.0; 4];
                 self.fphase = [0.0; 4];
             }
-            next += tick_interval;
-            if Instant::now() > next + tick_interval * 8 {
-                next = Instant::now();
+            if Instant::now() > last + wait + tick_interval * 8 {
+                last = Instant::now() - wait;
             }
         }
     }
@@ -3891,6 +3911,16 @@ fn precise_sleep(d: Duration) -> bool {
     true
 }
 
+/// Real time between two ticks. A time scale changes how often the server ticks, not how long a tick lasts in the
+/// game. As on a stock server, it speeds the game up five times at most, and even at zero a tick still runs every
+/// second.
+fn tick_wait(interval: Duration, scale: f32) -> Duration {
+    const SLOWEST: f64 = 1.0;
+    let interval = interval.as_secs_f64();
+    let wait = if scale > 0.0 { interval / scale as f64 } else { SLOWEST };
+    Duration::from_secs_f64(wait.clamp(interval / 5.0, SLOWEST.max(interval)))
+}
+
 fn wait_until(deadline: Instant) {
     let now = Instant::now();
     if deadline <= now {
@@ -3904,4 +3934,18 @@ fn wait_until(deadline: Instant) {
         }
     }
     std::thread::sleep(rem);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tick_wait;
+    use std::time::Duration;
+
+    #[test]
+    fn a_time_scale_changes_how_often_the_server_ticks() {
+        let wait = |scale: f32| (tick_wait(Duration::from_micros(15_000), scale).as_secs_f64() * 1e6).round() as u64;
+        assert_eq!([1.0, 0.5, 0.1, 2.0].map(wait), [15_000, 30_000, 150_000, 7_500]);
+        assert_eq!([5.0, 50.0, f32::INFINITY].map(wait), [3_000; 3], "five times faster at most, as on stock");
+        assert_eq!([0.001, 0.0, -1.0, f32::NAN].map(wait), [1_000_000; 4], "it never stops for good");
+    }
 }

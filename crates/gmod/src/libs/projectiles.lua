@@ -24,31 +24,40 @@ local function fly(e, s, gravity, hit)
 	e:SetGravity(gravity)
 	s.fly.hit = hit
 end
-local function explode(e)
+local function thrower(e)
+	local t = e:GetInternalVariable("m_hThrower")
+	return IsValid(t) and t or nil
+end
+-- Damage and radius are those of the entity, which an addon may set, unless the class has its own.
+local function explode(e, damage, radius)
 	local s, o = state(e), e:GetOwner()
-	local attacker, radius = s.itself and e or IsValid(o) and o or e, tonumber(s.radius) or setting(s.radius, 250)
-	local dmg = e:GetInternalVariable("m_flDamage")
+	local attacker = s.itself and (thrower(e) or e) or IsValid(o) and o or e
+	damage = damage or e:GetInternalVariable("m_flDamage")
+	radius = radius or tonumber(s.radius) or s.radius and setting(s.radius, 250) or e:GetInternalVariable("m_DmgRadius")
 	local pos = e:GetPos()
 	e:SetSaveValue("m_takedamage", 0)
 	-- The blast of a rocket is an entity of its own, which is said to attack when the rocket has no owner.
-	local blast = attacker == e and s.lights_up and ents.Create("env_explosion") or nil
+	local blast = s.lights_up and (attacker == e or s.by_blast) and ents.Create("env_explosion") or nil
 	if IsValid(blast) then
 		blast:SetPos(pos)
-		attacker = blast
+		e:SetSolid(0) -- or it shelters from its own blast what is in front of it
+		if attacker == e then attacker = blast end
 	end
-	I.explode(pos, attacker, e, tonumber(dmg) or 0, radius)
+	I.explode(pos, attacker, s.by_blast and IsValid(blast) and blast or e, tonumber(damage) or 0, tonumber(radius) or 0)
 	if IsValid(blast) then blast:Remove() end
 	e:Remove()
 end
--- Only the damage of the types in `only` counts, the other pushes it.
-local function hurt(only)
+-- Only the damage of the types in `only` counts, and never that of the types in `never`: it pushes the projectile.
+local function hurt(only, never)
 	return function(e, s, d)
 		if s.weapon_moves or e:GetInternalVariable("m_takedamage") ~= 2 then return end
-		if only and bit.band(d:GetDamageType(), only) == 0 then
+		local kind = d:GetDamageType()
+		if only and bit.band(kind, only) == 0 or never and bit.band(kind, never) ~= 0 then
 			local ph = e:GetPhysicsObject()
 			if IsValid(ph) then ph:ApplyForceOffset(d:GetDamageForce(), d:GetDamagePosition()) end
 			return true
 		end
+		if d:GetDamage() <= 0 then return true end
 		e:SetHealth(e:Health() - math.floor(d:GetDamage()))
 		if e:Health() <= 0 then explode(e) end
 		return true
@@ -172,15 +181,15 @@ MC.rpg_missile = { brushphys = false,
 	init = function(e, s)
 		if s.weapon_moves then return end
 		prepare(e, "models/weapons/w_missile_launch.mdl", 4)
-		fly(e, s, 1, function(_, tr) e:StopSound("Missile.Ignite") if tr.HitSky then e:Remove() else explode(e) end end)
+		fly(e, s, 1, function(_, tr) e:StopSound("Missile.Ignite") if tr.HitSky then e:Remove() else s.bursts(e) end end)
 		e:SetHealth(100)
 		e:SetSaveValue("m_takedamage", 2)
-		s.radius, s.lights_up, s.lights_at = 200, true, CurTime() + 0.3
+		s.bursts, s.radius, s.lights_up, s.lights_at = explode, 200, true, CurTime() + 0.3
 		CONT[e] = true
 	end,
 	damage = function(e, s, d)
 		if s.weapon_moves then return end
-		if bit.band(d:GetDamageType(), 0x6000000) == 0 then return true end -- DMG_AIRBOAT, DMG_MISSILEDEFENSE
+		if bit.band(d:GetDamageType(), 0x82000000) == 0 then return true end -- DMG_AIRBOAT, DMG_MISSILEDEFENSE
 		e:SetHealth(e:Health() - math.floor(d:GetDamage()))
 		if e:Health() <= 80 and not s.falls then
 			s.falls, s.turns_at = CurTime() + 1.5, 0
@@ -193,7 +202,7 @@ MC.rpg_missile = { brushphys = false,
 	cont = function(e, s, now)
 		local r = s.fly
 		if s.falls then
-			if now > s.falls then explode(e) return end
+			if now > s.falls then s.bursts(e) return end
 			if now < s.turns_at then return end
 			s.turns_at = now + 0.05
 			e:SetAngles(e:GetAngles() + Angle(math.Rand(-1, 8), math.Rand(-20, 20), 0))
@@ -208,16 +217,109 @@ MC.rpg_missile = { brushphys = false,
 			I.missile_smoke(e)
 			r.vel = e:GetForward() * 1500
 		else
-			local at = laser_target(e)
+			local at = not s.straight and laser_target(e)
 			if not at then return end
 			local speed = r.vel:Length()
-			if speed == 0 then explode(e) return end
+			if speed == 0 then s.bursts(e) return end
 			local dir = r.vel * (0.875 / speed) + (at - e:GetPos()):GetNormalized() * 0.125
 			dir:Normalize()
 			e:SetAngles(dir:Angle())
 			r.vel = dir * speed
 		end
 	end,
+}
+-- The same rocket, but no laser steers it, and no addon decides of its damage.
+MC.apc_missile = { brushphys = false, damage = MC.rpg_missile.damage, cont = MC.rpg_missile.cont, init = function(e, s)
+	MC.rpg_missile.init(e, s)
+	s.straight, s.by_blast = true, true
+	s.bursts = function() explode(e, setting("sk_apc_missile_damage", 50), 100) end
+end }
+
+local function grenade(e, s, health, damage, radius)
+	e:SetCollisionGroup(13)
+	e:SetHealth(health)
+	e:SetSaveValue("m_takedamage", 2)
+	e:SetSaveValue("m_flDamage", damage)
+	e:SetSaveValue("m_DmgRadius", radius)
+	s.itself = true
+end
+-- It tumbles, and goes off at the first contact or shot.
+MC.npc_contactgrenade = { brushphys = false, damage = hurt(), init = function(e, s)
+	prepare(e, "models/weapons/w_grenade.mdl", 0)
+	fly(e, s, 400 / 600, function(_, tr) if tr.HitSky then e:Remove() else explode(e) end end)
+	e:SetMoveCollide(1)
+	e:SetAngles(Angle(90, e:GetAngles().y, 0))
+	e:SetLocalAngularVelocity(Angle(math.Rand(-500, -100), 0, 0))
+	grenade(e, s, 0, 150, 100)
+end }
+
+-- The bomb of a helicopter goes off at once against a player, an NPC or what moves with physics, five seconds after its first
+-- contact with anything else, and at any damage but a blast, which pushes it.
+local HUM = "npc/attack_helicopter/aheli_mine_seek_loop1.wav"
+local function bomb_starts(e, s, delay)
+	if not s.boom then
+		e:EmitSound(HUM)
+		e:CallOnRemove("lemni_hum", function() e:StopSound(HUM) end)
+	end
+	s.boom, s.blinks = CurTime() + delay, 0
+end
+MC.grenade_helicopter = { brushphys = false, damage = hurt(nil, 64), -- DMG_BLAST
+	init = function(e, s)
+		prepare(e, "models/combine_helicopter/helicopter_bomb01.mdl", 16)
+		e:PhysicsInit(6)
+		grenade(e, s, 0, setting("sk_helicopter_grenadedamage", 30), 100)
+		local ph = e:GetPhysicsObject()
+		if IsValid(ph) then ph:Wake() end
+		-- It explodes in the next tick: an entity may not go while the physics engine reports what it hit.
+		e:AddCallback("PhysicsCollide", function(_, data)
+			local o = data.HitEntity
+			if IsValid(o) and (o:IsPlayer() or o:IsNPC() or o:GetMoveType() == 6) then s.struck = true
+			elseif not s.boom then s.lands = true end
+		end)
+		CONT[e] = true
+	end,
+	input = { explodein = function(e, s, p) bomb_starts(e, s, tonumber(p) or 0) end },
+	cont = function(e, s, now)
+		if s.lands and not s.boom then bomb_starts(e, s, 5) end
+		if s.struck or s.boom and now >= s.boom then
+			explode(e, setting("sk_helicopter_grenadedamage", 30), setting("sk_helicopter_grenaderadius", 275))
+		elseif s.boom and now >= s.blinks and s.boom - now <= 2 then
+			e:SetSkin(1 - e:GetSkin())
+			s.blinks = now + (s.boom - now < 1 and 0.1 or 0.2)
+		end
+	end,
+}
+
+-- A satchel waits for its input Explode, or for a shot: that blast has the radius of the entity, 0 unless an addon sets it.
+MC.npc_satchel = { brushphys = false, damage = hurt(),
+	init = function(e, s)
+		if s.weapon_moves then return end
+		prepare(e, "models/weapons/w_slam.mdl", 6)
+		e:PhysicsInit(6)
+		e:SetSolid(BBOX)
+		e:SetCollisionBounds(V(-6, -6, -2), V(6, 6, 2))
+		grenade(e, s, 1, 150, 0)
+		e:SetCollisionGroup(WEAPON_GROUP)
+		local ph = e:GetPhysicsObject()
+		if IsValid(ph) then ph:Wake() end
+		local glow = ents.Create("env_sprite")
+		if not IsValid(glow) then return end
+		for k, v in pairs({ model = "sprites/redglow1.vmt", scale = "0.2", rendermode = "5", rendercolor = "255 255 255", renderamt = "255", renderfx = "10" }) do glow:SetKeyValue(k, v) end
+		glow:SetPos(e:GetPos())
+		glow:SetParent(e)
+		glow:Spawn()
+		e:DeleteOnRemove(glow)
+	end,
+	input = { explode = function(e, s)
+		local o = e:GetOwner()
+		local blast = ents.Create("env_explosion")
+		blast:SetPos(e:GetPos())
+		local own = tonumber((e:GetInternalVariable("m_DmgRadius"))) or 0
+		I.explode(e:GetPos(), thrower(e) or IsValid(o) and o or blast, e, tonumber((e:GetInternalVariable("m_flDamage"))) or 0, 200)
+		blast:Remove()
+		if not IsValid(e) then return end
+		if own > 0 then explode(e) else e:Remove() end
+	end },
 }
 -- The end of a laser that an addon places is lit from the start.
 MC.env_laserdot = { init = function(e) e:SetSaveValue("m_bIsOn", true) end }
