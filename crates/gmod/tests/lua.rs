@@ -964,6 +964,33 @@ fn grigori_backs_away_from_an_enemy() {
     assert!(e.run::<bool>("return AI.T.TASK_RELOAD({ class = 'npc_monk', clip = 1, wdef = { clip = 45 } }, 0, 100)"));
 }
 
+/// An NPC runs straight away from a danger, on a way that is never longer than the longest one that a path takes. It may shoot as it
+/// flees, and on its next runs.
+#[test]
+fn npcs_flee_straight_from_a_danger() {
+    let _alone = alone();
+    let e = npc_env("npc_flee");
+    e.run::<()>(
+        r#"
+        function AINET.move_limit(_, _, x, y, z, tx, ty) return { ok = true, x = tx, y = ty, z = z, obstructed = 0 } end
+        function N.move_to(st, pos) st.goal = pos return true end
+        function FLEE(yaw)
+            local st = PUT(NPC, "npc_metropolice", 0, 0, { sound = { x = 50 * math.cos(math.rad(yaw)), y = 50 * math.sin(math.rad(yaw)), z = 0, type = 8, volume = 400 } })
+            local found, far = AI.T.TASK_GET_PATH_AWAY_FROM_BEST_SOUND(st, 600, 100), st.goal:Length2D()
+            -- How far from the opposite side of the danger it goes.
+            local aside = math.abs(math.sin(math.rad(yaw)) * st.goal.x - math.cos(math.rad(yaw)) * st.goal.y)
+            return found and AI.T.TASK_RUN_PATH_FLEE(st, 100, 100) == nil and not st.flee, far, aside
+        end
+        function SHORT(x) return AI.T.TASK_RUN_PATH_FLEE(PUT(NPC, "npc_metropolice", 0, 0, { goal = Vector(x, 0, 0) }), 100, 100) end
+        "#,
+    );
+    for yaw in (0..360).step_by(7) {
+        let (runs, far, aside): (bool, f64, f64) = e.run(&format!("return FLEE({yaw})"));
+        assert!(runs && far > 599.0 && far < 600.0 && aside < 0.1, "{yaw}: {runs} {far} {aside}");
+    }
+    assert_eq!((e.run::<Option<bool>>("return SHORT(-100)"), e.run::<Option<bool>>("return SHORT(-101)")), (Some(false), None), "too short a flight fails");
+}
+
 /// An NPC that backs into a wall goes on along it, and stays where it is when that leads nowhere.
 #[test]
 fn npcs_back_away_along_a_wall() {

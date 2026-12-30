@@ -2023,20 +2023,16 @@ T.TASK_MOVE_AWAY_PATH = function(st, a)
 end
 -- Straight away from the sound, then to the sides.
 T.TASK_GET_PATH_AWAY_FROM_BEST_SOUND = function(st, a)
-	if not st.sound then return false end
-	local pos, dist = st.e:GetPos(), tonumber(a) or 600
-	local yaw = math.deg(math.atan2(st.sound.y - pos.y, st.sound.x - pos.x))
-	for _, turn in ipairs({ 180, 91, 271 }) do
-		local r = math.rad(yaw + turn)
-		local mt = __lemni_ainet.move_limit(AI.p(st), 0, pos.x, pos.y, pos.z, pos.x + math.cos(r) * dist, pos.y + math.sin(r) * dist, pos.z, MASK_NPCSOLID, -1)
-		if mt.ok or mt.total - mt.obstructed >= 120 then return set_path(st, V(mt.x, mt.y, mt.z)) end
-	end
-	return false
+	local h = st.sound
+	if not h then return false end
+	I.face(st, V(h.x, h.y, h.z))
+	-- It asks for 600 units, the longest straight way that a path may take: without this margin, rounding would refuse it now and then.
+	return T.TASK_MOVE_AWAY_PATH(st, (tonumber(a) or 600) - 0.1)
 end
 T.TASK_FIND_COVER_FROM_BEST_SOUND = function(st)
 	local h = st.sound
 	if not h then return false end
-	local at = V(h.x, h.y, h.z)
+	local at = AI.sound_source(h)
 	local pos = AI.find_cover_node(st, st.e:GetPos(), at, at, min(h.volume, 120), 1024) or AI.find_lateral_cover(st, at, min(h.volume, 60))
 	return pos ~= nil and set_path(st, pos)
 end
@@ -2069,7 +2065,13 @@ local function run_task(run) return function(st) if not st.route and not st.movi
 	if st.def.norun or st.class == "npc_zombine" and CurTime() >= (st.sprint_until or 0) then st.run = false end return true end end
 T.TASK_RUN_PATH = run_task(true)
 T.TASK_WALK_PATH = run_task(false)
-T.TASK_RUN_PATH_FLEE = function(st, a) st.run = true st.flee = true st.ts = { within = tonumber(a) or 100 } return nil end
+T.TASK_RUN_PATH_FLEE = function(st, a)
+	local near = tonumber(a) or 100
+	if not st.goal or st.goal:Distance(st.e:GetPos()) <= near then return false end
+	st.run = true
+	st.ts = { within = near }
+	return nil
+end
 T.TASK_STRAFE_PATH = run_task(true)
 T.TASK_RUN_PATH_TIMED = function(st, a, now) st.run = true st.ts = { until_t = now + (tonumber(a) or 1), path = true } return nil end
 T.TASK_WALK_PATH_TIMED = function(st, a, now) st.run = false st.ts = { until_t = now + (tonumber(a) or 1), path = true } return nil end
