@@ -57,6 +57,7 @@ pub struct ShapeInfo {
     pub shape: Arc<CollisionShape>,
     pub surfaceprop: String,
     pub params: BodyParams,
+    pub first_mass: f32,
     pub volume: f32,
     pub area: f32,
 }
@@ -323,7 +324,7 @@ impl Game {
             if volume <= 0.0 {
                 volume = phy.params.iter().map(|p| p.volume).sum::<f32>();
             }
-            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, volume, area })
+            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, first_mass: first.map_or(mass, |p| p.mass), volume, area })
         })();
         if let Some(p) = self.phys.as_mut() {
             p.shapes.insert(key, info.clone());
@@ -610,10 +611,13 @@ impl Game {
         }
         let pos = getv(self, idx, "m_vecOrigin");
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
-        let p = self.phys.as_mut().unwrap();
         let shape = Arc::new(CollisionShape::cuboid(a, b));
-        let params = BodyParams { mass: 85.0, ..Default::default() };
+        // The shadow of an entity that is not an NPC weighs as much as the first solid of its model.
+        let mass = self.model_name(idx).and_then(|m| self.phys_shape(&m)).map_or(85.0, |s| s.first_mass);
+        let p = self.phys.as_mut().unwrap();
+        let params = BodyParams { mass, ..Default::default() };
         let Some(body) = p.world.add_body_with(&shape, MotionType::Kinematic, &params, pos, [0.0; 3], idx as u32) else { return false };
+        p.world.set_character(body);
         p.bodies.insert(idx, (body, serial));
         p.shadows.insert(idx);
         true
@@ -950,7 +954,7 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         "phys_surfaceindex" => EVal::Int(body.map(|b| p.world.surface_of(b) as i64).unwrap_or(0)),
         "phys_gravity" => EVal::Bool(body.is_some_and(|b| p.world.is_player_shadow(b) || p.world.is_gravity_enabled(b))),
         "phys_collide" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_collision_enabled(b)).unwrap_or(false)),
-        "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_motion_enabled(b)).unwrap_or(false)),
+        "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.shadows.contains(&idx) || p.world.is_motion_enabled(b)).unwrap_or(false)),
         "phys_asleep" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_asleep(b)).unwrap_or(true)),
         "phys_mass" => EVal::Float(body.and_then(|b| p.world.get_mass(b)).unwrap_or(0.0) as f64),
         "phys_surfaceprop" => match body {

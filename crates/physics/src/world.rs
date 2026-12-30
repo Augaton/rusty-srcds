@@ -213,6 +213,8 @@ struct BodyExtra {
     damp_lin: f32,
     damp_ang: f32,
     sound: Pose,
+    /// The box of an NPC or of a nextbot. It follows its owner here, but takes blows with the mass it has on stock.
+    character: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1306,6 +1308,11 @@ impl PhysWorld {
             b.recompute_mass_properties_from_colliders(&self.world.colliders);
             b.wake_up(true);
         }
+    }
+
+    /// Makes the body take blows as the box of an NPC does on stock.
+    pub fn set_character(&mut self, id: BodyId) {
+        self.extra_mut(id.0).character = true;
     }
 
     pub fn set_inertia(&mut self, id: BodyId, inertia: [f32; 3]) {
@@ -2526,6 +2533,8 @@ impl PhysWorld {
                     let (l1, a1) = pre(h1, b1);
                     let (l2, a2) = pre(h2, b2);
                     let (com1, com2) = (b1.center_of_mass(), b2.center_of_mass());
+                    // The points of a shape made of several parts are given in the frame of the part.
+                    let place = |m: &ContactManifold| m.subshape_pos1().map_or(*co1.position(), |part| *co1.position() * part);
                     let mut best = 0.0f32;
                     let mut best_p = Vector::ZERO;
                     let mut best_n = Vector::ZERO;
@@ -2539,7 +2548,7 @@ impl PhysWorld {
                             n = co1.rotation() * m.local_n1;
                         }
                         for pt in &m.points {
-                            let p = co1.position() * pt.local_p1;
+                            let p = place(m) * pt.local_p1;
                             let v1 = l1 + a1.cross(p - com1);
                             let v2 = l2 + a2.cross(p - com2);
                             let rel = v1 - v2;
@@ -2568,7 +2577,7 @@ impl PhysWorld {
                     let ua = states.get(&h1).map(|s| s.user_data).unwrap_or(b1.user_data as u32);
                     let ub = states.get(&h2).map(|s| s.user_data).unwrap_or(b2.user_data as u32);
                     let local_deg = |body: &RigidBody, w: Vector| deg3(body.rotation().inverse() * w);
-                    contacts.push(ContactEvent {
+                    let event = ContactEvent {
                         a: BodyId(h1),
                         b: BodyId(h2),
                         user_a: ua,
@@ -2588,7 +2597,71 @@ impl PhysWorld {
                         contact_speed: from_m(best_rel),
                         pos_a: from_m(b1.translation()),
                         pos_b: from_m(b2.translation()),
-                    });
+                    };
+                    let character = |hh: RigidBodyHandle| players.contains_key(&hh) || extra.get(hidx(hh)).is_some_and(|e| e.character);
+                    let (c1, c2) = (character(h1), character(h2));
+                    if c1 == c2 || !(if c1 { b2 } else { b1 }).is_dynamic() {
+                        contacts.push(event);
+                        continue;
+                    }
+                    // The step has already turned the bodies: the blow happened where they were when they met.
+                    let nearest = |m: &ContactManifold| m.points.iter().map(|pt| pt.dist).fold(f32::MAX, f32::min);
+                    let travel = (rigid.manifolds.iter().map(nearest).fold(f32::MAX, f32::min) / best).clamp(0.0, dt);
+                    let meeting = |hh: RigidBodyHandle, body: &RigidBody, lin: Vector| {
+                        let mut pose = extra.get(hidx(hh)).filter(|e| body.is_dynamic() && e.pre_stamp == step).map_or(*body.position(), |e| e.sound);
+                        pose.translation += lin * travel;
+                        pose
+                    };
+                    let (pose1, pose2) = (meeting(h1, b1, l1), meeting(h2, b2, l2));
+                    let striker = |hh: RigidBodyHandle, body: &RigidBody, pose: &Pose, lin: Vector, ang: Vector| {
+                        let props = &body.mass_properties().local_mprops;
+                        let com = *pose * props.local_com;
+                        if character(hh) {
+                            let mass = states.get(&hh).map_or(85.0, |s| s.mass);
+                            return blow::Striker { inv_mass: mass.recip(), inv_inertia: AngularInertia::zero(), com, lin, ang: Vector::ZERO };
+                        }
+                        blow::Striker { inv_mass: props.inv_mass, inv_inertia: props.world_inv_inertia(&pose.rotation), com, lin, ang }
+                    };
+                    let strikers = [striker(h1, b1, &pose1, l1, a1), striker(h2, b2, &pose2, l2, a2)];
+                    let on_body = |pose: &Pose, co: &Collider| co.position_wrt_parent().map_or(*pose, |local| *pose * *local);
+                    let (place1, place2) = (on_body(&pose1, co1), on_body(&pose2, co2));
+                    let hull = if c1 { co1.shape().compute_aabb(&place1) } else { co2.shape().compute_aabb(&place2) };
+                    let reach = best * dt + 0.01 + co1.contact_skin() + co2.contact_skin();
+                    let mut touches = Vec::new();
+                    for m in rigid.manifolds.iter().filter(|m| nearest(m) <= reach) {
+                        let n = if m.data.normal.length_squared() < 0.25 { co1.rotation() * m.local_n1 } else { m.data.normal };
+                        let part1 = m.subshape_pos1().map_or(place1, |part| place1 * part);
+                        let (whole, id, pose, out) = if c1 {
+                            (co2.shape(), m.subshape2, m.subshape_pos2().map_or(place2, |part| place2 * part), -n)
+                        } else {
+                            (co1.shape(), m.subshape1, part1, n)
+                        };
+                        let part = whole.as_compound().and_then(|c| c.shapes().get(id as usize)).map_or(whole, |s| &*s.1);
+                        let flat = blow::corners(part, &pose, hull.mins, hull.maxs, out, nearest(m));
+                        if flat.is_empty() {
+                            touches.extend(m.points.iter().filter(|pt| pt.dist <= reach).map(|pt| blow::Touch { p: part1 * pt.local_p1, n, gap: pt.dist }));
+                        } else {
+                            touches.extend(flat.into_iter().map(|(p, gap)| blow::Touch { p, n, gap }));
+                        }
+                    }
+                    let friction = if c1 { co2.friction() } else { co1.friction() } * if players.contains_key(if c1 { &h1 } else { &h2 }) { blow::PLAYER_FRICTION } else { blow::NPC_FRICTION };
+                    for (i, blow) in blow::blows(strikers, &touches, friction, dt, min_speed).into_iter().enumerate() {
+                        let ([a, b], [after_a, after_b]) = (blow.before, blow.after);
+                        contacts.push(ContactEvent {
+                            speed: blow.speed * METERS_TO_INCHES,
+                            pos: from_m(blow.touch.p),
+                            normal: blow.touch.n.to_array(),
+                            delta_time: if i == 0 { delta } else { 0.0 },
+                            pre_vel_a: from_m(a.lin),
+                            pre_vel_b: from_m(b.lin),
+                            pre_angvel_a: local_deg(b1, a.ang),
+                            pre_angvel_b: local_deg(b2, b.ang),
+                            post_vel_a: from_m(after_a.lin),
+                            post_vel_b: from_m(after_b.lin),
+                            contact_speed: from_m(a.at(blow.touch.p) - b.at(blow.touch.p)),
+                            ..event
+                        });
+                    }
                     if contacts.len() >= max_events {
                         return;
                     }
@@ -2996,6 +3069,7 @@ fn axis_frame(origin: Vector, axis: Vector) -> Pose {
     Pose::from_parts(origin, Rotation::from_rotation_arc(Vector::X, a))
 }
 
+mod blow;
 mod player;
 mod ragdoll;
 mod sat;

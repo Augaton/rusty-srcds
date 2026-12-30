@@ -5,13 +5,12 @@ local EntityMeta = metas.Entity
 local sqrt, abs, max, min = math.sqrt, math.abs, math.max, math.min
 
 local DMG_CRUSH, DMG_SLASH, DMG_VEHICLE = 1, 4, 16
-local NPC_SHADOW_MASS = 85
 local VPHYSICS_LARGE_OBJECT_MASS = 500
 
 local NPC_TABLE = {
 	linear = { { 150 * 150, 5 }, { 250 * 250, 10 }, { 350 * 350, 50 }, { 500 * 500, 100 }, { 1000 * 1000, 500 } },
 	angular = { { 100 * 100, 10 }, { 150 * 150, 25 }, { 200 * 200, 50 }, { 250 * 250, 500 } },
-	minSpeedSqr = 24 * 24, minRotSpeedSqr = 360 * 360, minMass = 2,
+	minSpeedSqr = 24 * 24, minMass = 2,
 	smallMassMax = 5, smallMassCap = 5, smallMassMinSpeedSqr = 36 * 36,
 	largeMassMin = VPHYSICS_LARGE_OBJECT_MASS, largeMassScale = 4, largeMassFallingScale = 5, myMinVelocity = 0,
 }
@@ -19,13 +18,13 @@ local NPC_TABLE = {
 local PLAYER_TABLE = {
 	linear = { { 150 * 150, 5 }, { 250 * 250, 10 }, { 450 * 450, 20 }, { 550 * 550, 50 }, { 700 * 700, 100 }, { 1000 * 1000, 500 } },
 	angular = { { 100 * 100, 10 }, { 150 * 150, 20 }, { 200 * 200, 50 }, { 300 * 300, 500 } },
-	minSpeedSqr = 24 * 24, minRotSpeedSqr = 360 * 360, minMass = 2,
+	minSpeedSqr = 24 * 24, minMass = 2,
 	smallMassMax = 5, smallMassCap = 5, smallMassMinSpeedSqr = 36 * 36,
 	largeMassMin = VPHYSICS_LARGE_OBJECT_MASS, largeMassScale = 4, largeMassFallingScale = 5, myMinVelocity = 0,
 }
 local PROP_TABLE = NPC_TABLE
 local PLAYER_MASS = 85
-local PLAYER_IMPACT_SCALE = 1.3
+local PLAYER_IMPACT_SCALE = 4
 local HELD = setmetatable({}, { __mode = "k" })
 local ATTACKER = setmetatable({}, { __mode = "k" })
 local SHADOWED = {}
@@ -67,44 +66,6 @@ end
 local function is_floating(npc)
 	local mt = npc:GetMoveType()
 	return mt == (MOVETYPE_FLY or 4) or mt == (MOVETYPE_FLYGRAVITY or 5)
-end
-
-local function impact_damage(npc, other, pre_my, post_my, pre_ot, post_ot, angvel_ot)
-	if npc == other then return 0, DMG_CRUSH end
-	local dtype = DMG_CRUSH
-	local po = other:GetPhysicsObject()
-	if not valid(po) then return 0, dtype end
-	if HELD[other] then return 0, dtype end
-	if not po:IsMotionEnabled() then return 0, dtype end
-	local scale = energy_scale(npc)
-	if scale <= 0 then return 0, dtype end
-	local t = NPC_TABLE
-	local otherSpeedSqr = pre_ot[1] * pre_ot[1] + pre_ot[2] * pre_ot[2] + pre_ot[3] * pre_ot[3]
-	local otherAngSqr = 0
-	local otherMass = po:GetMass()
-	if otherMass < t.minMass then return 0, dtype end
-	if otherMass < t.smallMassMax and otherSpeedSqr < t.smallMassMinSpeedSqr then return 0, dtype end
-	if otherSpeedSqr < t.minSpeedSqr and otherAngSqr < t.minRotSpeedSqr then return 0, dtype end
-	if is_floating(npc) and not other:IsWorld() and scale < 3 then scale = 3 end
-	local damage = 0
-	local dv = len(pre_my[1], pre_my[2], pre_my[3]) - len(post_my[1], post_my[2], post_my[3])
-	if dv > 0 and dv < t.myMinVelocity then dv = 0 end
-	local eliminated = dv * dv * NPC_SHADOW_MASS
-	dv = len(pre_ot[1], pre_ot[2], pre_ot[3]) - len(post_ot[1], post_ot[2], post_ot[3])
-	local otherElim = dv * dv * otherMass
-	if otherMass >= t.largeMassMin then
-		otherElim = otherElim * t.largeMassScale
-		local dz = pre_ot[3] - post_ot[3]
-		if dv > 0 and dz < 0 and pre_ot[3] < 0 then
-			local factor = abs(dz / dv)
-			otherElim = otherElim * (1 + factor * (t.largeMassFallingScale - 1))
-		end
-	end
-	eliminated = eliminated + otherElim
-	eliminated = eliminated * (1 / NPC_SHADOW_MASS) * scale
-	damage = damage + read_table(t.linear, eliminated)
-	if otherMass < t.smallMassMax and t.smallMassCap > 0 then damage = math.Clamp(damage, 0, t.smallMassCap) end
-	return damage, dtype
 end
 
 local function calc_impact(t, my_mass, my_held, other, other_static, pre_my, post_my, pre_ot, post_ot, scale, allow_static)
@@ -158,12 +119,6 @@ local function player_shadow_collision(ply, other, px, py, pz, pre_my, post_my, 
 	if ply == physics_attacker(other, 0) then return end
 	local po = other:GetPhysicsObject()
 	if not valid(po) or not po:IsMotionEnabled() then return end
-	local pl = len(pre_ot[1], pre_ot[2], pre_ot[3])
-	if pl > 0 then
-		local dx, dy, dz = pre_ot[1] / pl, pre_ot[2] / pl, pre_ot[3] / pl
-		local f = post_ot[1] * dx + post_ot[2] * dy + post_ot[3] * dz
-		if f > 0 then post_ot = { post_ot[1] - dx * f, post_ot[2] - dy * f, post_ot[3] - dz * f } end
-	end
 	local damage = calc_impact(PLAYER_TABLE, PLAYER_MASS, false, other, false, pre_my, post_my, pre_ot, post_ot, PLAYER_IMPACT_SCALE, false)
 	if damage <= 0 then return end
 	local fs = (GetConVarNumber and GetConVarNumber("phys_impactforcescale")) or 1
@@ -220,15 +175,20 @@ local function is_combat_char(e)
 	return valid(e) and (e:IsNPC() or (e.IsNextBot and e:IsNextBot())) and SHADOWED[IDX[e] or -1] == e
 end
 
-local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot, angvel_ot)
+local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot)
 	if not valid(other) or other:IsWorld() then return end
 	if npc:Health() <= 0 then return end
 	if other:GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then return end
 	if npc:GetGroundEntity() == other then return end
 	if npc == physics_attacker(other, 0) then return end
-	local damage, dtype = impact_damage(npc, other, pre_my, post_my, pre_ot, post_ot, angvel_ot)
+	local po = other:GetPhysicsObject()
+	if not valid(po) or not po:IsMotionEnabled() then return end
+	local scale = energy_scale(npc)
+	if scale > 0 and scale < 3 and is_floating(npc) then scale = 3 end
+	local mass, dtype = npc:GetPhysicsObject():GetMass(), DMG_CRUSH
+	local damage = calc_impact(NPC_TABLE, mass, false, other, false, pre_my, post_my, pre_ot, post_ot, scale, false)
 	if damage <= 0 then return end
-	local force = Vector(post_my[1], post_my[2], post_my[3]) * NPC_SHADOW_MASS * ((GetConVarNumber and GetConVarNumber("phys_impactforcescale")) or 1)
+	local force = Vector(post_my[1], post_my[2], post_my[3]) * mass * ((GetConVarNumber and GetConVarNumber("phys_impactforcescale")) or 1)
 	if other:IsVehicle() and valid(other:GetDriver()) then
 		dtype = bit.bor(dtype, DMG_VEHICLE)
 		local l = force:Length()
@@ -250,34 +210,37 @@ local function player_or_breakable(i, dt)
 	if i <= 0 then return false end
 	return i <= game.MaxPlayers() or dt > 0.05 and BREAKABLE_PROPS[CLASSES[wrap(i)] or ""] ~= nil
 end
-local function phys_extra(a, b, dt, px, py, pz, va, vb, pa, pb)
+-- `along_a` and `along_b` are the speeds of both along the normal, which goes from the first to the second. A character that runs into
+-- a prop, or after the one it pushes, does not hurt itself: only what comes at it does.
+local function phys_extra(a, b, dt, px, py, pz, va, vb, pa, pb, along_a, along_b)
 	if a == b then return end
 	local maxp = game.MaxPlayers()
 	local ea = a > 0 and wrap(a) or nil
 	local eb = b > 0 and wrap(b) or nil
 	if a > 0 and a <= maxp and valid(ea) and ea:IsPlayer() then
-		pcall(player_shadow_collision, ea, eb, px, py, pz, va, pa, vb, pb)
+		if along_b < 0 then pcall(player_shadow_collision, ea, eb, px, py, pz, va, pa, vb, pb) end
 	elseif valid(ea) and BREAKABLE_PROPS[CLASSES[ea] or ""] and dt > 0.05 then
 		pcall(prop_collision, ea, eb, b, px, py, pz, va, pa, vb, pb)
 	end
 	if b > 0 and b <= maxp and valid(eb) and eb:IsPlayer() then
-		pcall(player_shadow_collision, eb, ea, px, py, pz, vb, pb, va, pa)
+		if along_a > 0 then pcall(player_shadow_collision, eb, ea, px, py, pz, vb, pb, va, pa) end
 	elseif valid(eb) and BREAKABLE_PROPS[CLASSES[eb] or ""] and dt > 0.05 then
 		pcall(prop_collision, eb, ea, a, px, py, pz, vb, pb, va, pa)
 	end
 end
 function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
-	if player_or_breakable(a, dt) or player_or_breakable(b, dt) then phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz }) end
+	local along_a, along_b = avx * nx + avy * ny + avz * nz, bvx * nx + bvy * ny + bvz * nz
+	if player_or_breakable(a, dt) or player_or_breakable(b, dt) then phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz }, along_a, along_b) end
 	local ea = a > 0 and SHADOWED[a]
 	local eb = b > 0 and SHADOWED[b]
 	if ea and valid(ea) and IDX[ea] == a and a ~= b then
 		local o = wrap(b)
-		pcall(shadow_collision, ea, o, px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { bax, bay, baz })
+		if along_b < 0 then pcall(shadow_collision, ea, o, px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz }) end
 		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 1)
 	end
 	if eb and valid(eb) and IDX[eb] == b and a ~= b then
 		local o = wrap(a)
-		pcall(shadow_collision, eb, o, px, py, pz, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { avx, avy, avz }, { apx, apy, apz }, { aax, aay, aaz })
+		if along_a > 0 then pcall(shadow_collision, eb, o, px, py, pz, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { avx, avy, avz }, { apx, apy, apz }) end
 		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 2)
 	end
 	return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
@@ -287,7 +250,12 @@ local function make_shadow(e)
 	local i = IDX[e]
 	if not i or i <= 0 or not valid(e) then return end
 	-- One that made its own box in Initialize keeps it.
-	if E.get(i, "phys_valid") == true or E.setint(i, "physinit_shadow", 1) then SHADOWED[i] = e end
+	if E.get(i, "phys_valid") == true then SHADOWED[i] = e return end
+	if not E.setint(i, "physinit_shadow", 1) then return end
+	SHADOWED[i] = e
+	-- An NPC weighs what its model says (CAI_BaseNPC::SetupVPhysicsHull).
+	local model = __lemni_model_info(e:GetModel() or "")
+	if model and model.mass > 0 then e:GetPhysicsObject():SetMass(model.mass) end
 end
 __lemni_make_shadow = make_shadow
 
@@ -342,4 +310,4 @@ do
 	end
 end
 
-__lemni_npcfx = { impact_damage = impact_damage, table = NPC_TABLE, shadows = SHADOWED }
+__lemni_npcfx = { shadows = SHADOWED }

@@ -1151,6 +1151,35 @@ fn shadows_do_not_report_their_contacts() {
     assert!(!seen.contains(&(1, 2)), "the player and the NPC: {seen:?}");
 }
 
+/// On stock, `wood_crate001a` thrown flat at 500 at a citizen of 70 kg hits with one corner and keeps 344, turns, then hits with the
+/// opposite one and keeps 125. The citizen gets 67, then 161.
+#[test]
+fn a_flat_box_hits_a_character_twice() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let hull = CollisionShape::cuboid([-13.0, -13.0, 0.0], [13.0, 13.0, 72.0]);
+    let npc = world.add_body_with(&hull, physics::MotionType::Kinematic, &physics::BodyParams { mass: 70.0, ..Default::default() }, [0.0; 3], [0.0; 3], 1).unwrap();
+    world.set_character(npc);
+    let crate_ = world.add_body(&CollisionShape::cuboid([-20.0; 3], [20.0; 3]), 30.0, [60.0, 0.0, 36.0], [0.0; 3], 2).unwrap();
+    world.set_inertia(crate_, [3.6; 3]);
+    world.set_velocity(crate_, [-500.0, 0.0, 0.0]);
+    let mut blows = Vec::new();
+    for _ in 0..10 {
+        world.step(DT);
+        blows.extend(world.contacts_started().iter().map(|c| {
+            assert!(c.pos[1].abs() < 13.5 && (15.5..56.5).contains(&c.pos[2]), "a corner of the area where they meet: {:?}", c.pos);
+            let (npc, before, after) = if c.user_a == 1 { (c.post_vel_a, c.pre_vel_b, c.post_vel_b) } else { (c.post_vel_b, c.pre_vel_a, c.post_vel_a) };
+            (c.delta_time, -npc[0], -before[0], -after[0])
+        }));
+    }
+    assert_eq!(blows.len(), 2, "{blows:?}");
+    // It has slowed down a little on its way.
+    let thrown = blows[0].2 / 500.0;
+    let near = |i: usize, npc: f32, prop: f32| (blows[i].1 / thrown - npc).abs() < 12.0 && (blows[i].3 / thrown - prop).abs() < 30.0;
+    assert!(near(0, 66.9, 343.8) && near(1, 160.6, 125.2), "{blows:?}");
+    assert_eq!((blows[1].0, blows[1].2), (0.0, blows[0].3), "the second follows the first at once");
+}
+
 #[test]
 fn a_body_put_to_sleep_keeps_its_joints_while_the_others_move() {
     let mut w = PhysWorld::new();

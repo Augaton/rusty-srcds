@@ -3117,10 +3117,12 @@ fn a_nextbot_has_no_body_of_its_own() {
     for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_npcfx"] {
         e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
     }
+    e.rt.lua.globals().set("INTERNAL", ienv).unwrap();
     e.run::<()>(
         r#"
         local I, EM = __lemni_int, __lemni_metas.Entity
         local HURT, body, later = __lemni_npcfx.shadows, {}, {}
+        INTERNAL.__lemni_model_info = function() return { mass = 70 } end
         I.E.serial = function() return 1 end
         I.E.get = function(i, k) if k == "phys_valid" then return body[i] ~= nil end end
         I.E.setint = function(i, k) if k == "physinit_shadow" then body[i] = 85 end return true end
@@ -3145,7 +3147,56 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("4"), [0.0, 0.0]);
     assert_eq!(character("5, {}"), [50000.0, 0.0], "a body that nothing moves");
     assert_eq!(character("6, { true, false }"), [85.0, 1.0]);
-    assert_eq!(character("7"), [85.0, 1.0], "an NPC");
+    assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
+}
+
+/// The speeds and the damage are those of the stock server, for `wood_crate001a`.
+#[test]
+fn a_thrown_crate_hurts_like_stock() {
+    let _alone = alone();
+    let e = env("thrown_crate", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_npcfx", "__lemni_phys_collide"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        I.E.serial = function() return 1 end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        game.MaxPlayers = function() return 1 end
+        EM.IsPlayer, EM.IsNPC, EM.IsVehicle = function(e) return I.IDX[e] == 1 end, function(e) return I.IDX[e] == 7 end, function() return false end
+        EM.Health, EM.GetMoveType, EM.IsWorld = function() return 100 end, function() return 6 end, function() return false end
+        EM.GetGroundEntity, EM.GetPhysicsAttacker, EM.GetPhysicsObjectCount = function() return NULL end, function() return NULL end, function() return 1 end
+        local PM = __lemni_metas.Player
+        PM.Alive, PM.InVehicle, PM.IsPlayer = function() return true end, function() return false end, function() return true end
+        EM.GetPhysicsObject = function(e)
+            local mass = I.IDX[e] == 7 and WEIGHT or 30
+            return { GetMass = function() return mass end, IsMotionEnabled = function() return true end, IsValid = function() return true end }
+        end
+        EM.TakeDamageInfo = function(_, d) HURT = HURT + d:GetDamage() end
+        PM.TakeDamageInfo = EM.TakeDamageInfo
+        NPC, CRATE, PLAYER = __lemni_ent(7, 1, "npc_citizen"), __lemni_ent(9, 1, "prop_physics"), __lemni_ent(1, 1, "player")
+        __lemni_npcfx.shadows[7] = NPC
+        -- The speeds of the crate, then of the character, before and after one blow. The normal goes from the crate to the character.
+        function blow(who, crate, crate_after, own, own_after)
+            HURT = 0
+            local a, b, c, d = crate, own, crate_after, own_after
+            __lemni_phys_collide(9, who, 500, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, a[1], a[2], a[3], b[1], b[2], b[3], 0, 0, 0, 0, 0, 0, c[1], c[2], c[3], d[1], d[2], d[3], 0, 0, 0)
+            return HURT
+        end
+        "#,
+    );
+    let hurt = |blow: &str| e.run::<f64>(&format!("return blow({blow})"));
+    e.run::<()>("WEIGHT = 70");
+    assert_eq!(hurt("7, { 500, 0, 0 }, { 343.8, -36.5, -56.6 }, { 0, 0, 0 }, { 66.9, 15.7, 24.3 }"), 0.0, "the first corner");
+    assert_eq!(hurt("7, { 343.8, -36.5, -56.6 }, { 125.2, -8.2, -12.8 }, { 66.9, 15.7, 24.3 }, { 160.6, 3.5, 5.5 }"), 5.0, "the second");
+    e.run::<()>("WEIGHT = 90");
+    assert_eq!(hurt("7, { 700, 0, 0 }, { 178.9, 64.1, -107.5 }, { 0, 0, 0 }, { 173.7, -21.4, 35.8 }"), 10.0);
+    assert_eq!(hurt("1, { 400, 0, 0 }, { 220.8, -51.7, 13.1 }, { 0, 0, 0 }, { 63.3, 18.2, -4.6 }"), 5.0, "a player");
+    assert_eq!(hurt("1, { 600, 0, 0 }, { 169.2, -26, 117.8 }, { 0, 0, 0 }, { 152, 9.2, -41.6 }"), 50.0, "a player");
+    let runs = "{ 0, 0, 0 }, { -300, 0, 0 }, { -900, 0, 0 }, { -400, 0, 0 }";
+    assert_eq!(hurt(&format!("7, {runs}")) + hurt(&format!("1, {runs}")), 0.0, "one that runs into it");
 }
 
 /// The speeds are those of the stock server: a fifth is left, reflected by the hitbox.
