@@ -399,6 +399,8 @@ function E.reload_event(st, ev)
 	end
 	if both or id == 3018 then E.fill_clip(st) end
 end
+-- The steps that other NPCs hear, and how far: those of zombies and antlions only.
+E.STEPS = { AE_ZOMBIE_STEP_LEFT = 180, AE_ZOMBIE_STEP_RIGHT = 180, AE_ZOMBIE_SCUFF_LEFT = 180, AE_ZOMBIE_SCUFF_RIGHT = 180, AE_ZOMBIE_STARTSWAT = 180, AE_ZOMBIE_GET_UP = 180, AE_ANTLION_WALK_FOOTSTEP = 240 }
 local function seq_events(st, si, a, b, wrapped)
 	local evs = si.events
 	if not evs then return end
@@ -417,6 +419,8 @@ local function seq_events(st, si, a, b, wrapped)
 			if r ~= true and st.wdef then E.reload_event(st, ev) end
 			local own = r ~= true and E.EVENTS[st.class]
 			if own then own(st, ev) end
+			local loud = r ~= true and E.STEPS[ev.name]
+			if loud then __lemni_int.add_hint(1, E.npc_eye(e, st.idx) or e:EyePos(), loud, ev.name == "AE_ZOMBIE_GET_UP" and 3 or 0.5, e, 7) end -- SOUNDENT_CHANNEL_NPC_FOOTSTEP
 			if r ~= true and ev.options ~= "" then
 				if ev.event == 1100 then
 					local inp, prm = string.match(ev.options, "^(%S+)%s*(.*)$")
@@ -1948,6 +1952,7 @@ local function do_melee_hit(st, a)
 			if IsValid(v) then v:TakeDamageInfo(make_dmg(st, amt, cop and DMG_SLASH or md.dmgtype, target_pos(v), force, cop and st.weapon)) end
 			if not IsValid(v) then goto next end
 			if ply then E.shove(st, v, hand) end
+			if ply or v:IsNPC() then __lemni_int.add_hint(1, target_pos(v), 200, 0.2, e) end -- SOUND_COMBAT
 			local ph = v:GetPhysicsObject()
 			if IsValid(ph) and not v:IsPlayer() and not v:IsNPC() then ph:ApplyForceCenter(force) end
 		end
@@ -2307,6 +2312,7 @@ end
 -- A soldier that stands, and anyone with a shotgun, starts its animation again with each shot and lets it end (TASK_RANGE_ATTACK1
 -- in the code of Valve).
 function E.whole_shots(st) return st.class == "npc_combine_s" or st.wdef ~= nil and st.wdef.t == "shotgun" and st.brain == "sched" end
+E.GUNFIRE = { weapon_pistol = true, weapon_smg1 = true, weapon_ar2 = true }
 local function fire_tick(st, now)
 	local t = st.firetarget
 	if not IsValid(t) or not alive(t) or st.dead then st.firing = false return end
@@ -2318,6 +2324,8 @@ local function fire_tick(st, now)
 	local wd = st.wdef
 	if not wd then st.firing = false return end
 	shoot_once(st, t, now)
+	-- As on stock, a shotgun is only heard where its bullets land.
+	if E.GUNFIRE[IsValid(st.weapon) and st.weapon:GetClass()] then __lemni_int.add_hint(0x200001, st.e:GetPos(), 1500, 0.2, st.e, 4, t) end -- SOUND_COMBAT and SOUND_CONTEXT_GUNFIRE
 	if not st.movefire then st.attacked = now
 	else
 		local g = _G[PROF.GESTURE[wd.t] or ""]
@@ -3071,6 +3079,7 @@ local function npc_damage(st, dmg)
 	if whole <= 0 then return false end
 	local hp = e:Health() - whole
 	E.setint(st.idx, "health", hp)
+	__lemni_int.add_hint(1, e:GetPos(), 1024, 0.5, e, 5) -- SOUND_COMBAT, SOUNDENT_CHANNEL_INJURY
 	if IsValid(attacker) and (attacker:IsNPC() or attacker:IsPlayer()) then st.last_dmg = CurTime() end
 	-- A wound shows at once, and AI.gather keeps it for the next think.
 	local light, heavy = E.wound(st, dmg, amt)
@@ -4390,7 +4399,6 @@ function NPCMeta:GetExpression() return "" end
 function NPCMeta:SetExpression(s) return 0 end
 function NPCMeta:ClearExpression() end
 function NPCMeta:ExitScriptedSequence() end
-function NPCMeta:GetBestSoundHint() return nil end
 function NPCMeta:IsCrouching() local st = npc_st(self) return st ~= nil and st.crouching == true end
 function NPCMeta:SetForceCrouch(on) local st = npc_st(self) if st then st.force_low = on and true or nil E.posture(st, on) end end
 function NPCMeta:GetViewOffset() return V(0, 0, num(self, "viewoffset_z", 64)) end

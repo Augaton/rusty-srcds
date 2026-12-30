@@ -419,6 +419,7 @@ local function wsound(W, key, all)
 	local ply = W.ply
 	if not IsValid(ply) then return end
 	if all then ply:EmitSound(name) else ply:EmitSound(name, nil, nil, nil, nil, nil, nil, others_filter(ply)) end
+	if key == "empty" then I.add_hint(1, ply:GetPos(), 500, 0.2, ply) end -- SOUND_COMBAT
 end
 local function esound(ply, name, all)
 	if not IsValid(ply) then return end
@@ -2471,8 +2472,10 @@ end
 function I.grenade_flies(p, e, vel, t)
 	if t < (p.warn_at or 0) then return end
 	p.warn_at, p.warn_radius = t + 0.05, min((p.warn_radius or 100) + 15, 310)
-	I.add_hint(8, e:GetPos() + (vel or e:GetVelocity()) * 0.5, p.warn_radius, 0.2, e, true)
+	I.add_hint(8, e:GetPos() + (vel or e:GetVelocity()) * 0.5, p.warn_radius, 0.2, e, 2) -- SOUNDENT_CHANNEL_REPEATED_DANGER
 end
+-- Grenades and charges are heard for longer than the other explosions.
+function I.grenade_heard(pos) I.add_hint(1, pos, 1024, 3) end -- SOUND_COMBAT
 -- The red light of a grenade and its trail.
 function I.grenade_glow(g)
 	local fuse = g:LookupAttachment("fuse")
@@ -2489,6 +2492,7 @@ end
 STEP.frag = function(p, dt, t)
 	I.grenade_lies(p, p.e, p.fuse, t)
 	if t >= p.fuse then
+		I.grenade_heard(p.e:GetPos())
 		proj_explode(p, p.e:GetPos(), p.dmg, p.radius)
 		return false
 	end
@@ -2621,6 +2625,7 @@ STEP.satchel = function(p, dt, t)
 	local d = CHARGES[e]
 	if d and d.detonate and t >= d.detonate then
 		CHARGES[e] = nil
+		I.grenade_heard(e:GetPos())
 		proj_explode(p, e:GetPos(), 150, 250)
 		return false
 	end
@@ -2649,6 +2654,7 @@ STEP.tripmine = function(p, dt, t)
 	local hitlive = IsValid(tr.Entity) and (tr.Entity:IsPlayer() or tr.Entity:IsNPC())
 	if hitlive or abs(tr.Fraction - p.len) > 0.001 then
 		CHARGES[e] = nil
+		I.grenade_heard(src)
 		proj_explode(p, src + p.dir * 8, 150, 200)
 		return false
 	end

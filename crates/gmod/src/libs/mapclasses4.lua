@@ -79,6 +79,16 @@ local function strip_player(act, suit)
 	p:RemoveAllAmmo()
 	if suit then p:RemoveSuit() end
 end
+-- A sound for NPCs only, which a map makes with an input.
+local function ai_sound(e, s, kind, volume)
+	local kv = s.lkv
+	local at = find_by_name(ks(kv, "locationproxy", ""))[1]
+	I.add_hint(kind, isvalid(at) and at:GetPos() or e:GetPos(), volume, kn(kv, "duration", 0), e)
+end
+MC.ai_sound = { input = {
+	insertsound = function(e, s, p) ai_sound(e, s, kn(s.lkv, "soundtype", 0), tonumber(p) or 0) end,
+	emitaisound = function(e, s) ai_sound(e, s, bor(kn(s.lkv, "soundtype", 0), kn(s.lkv, "soundcontext", 0)), kn(s.lkv, "volume", 0)) end,
+} }
 MC.player_weaponstrip = { input = {
 	strip = function(e, s, p, act) strip_player(act) end,
 	stripweaponsandsuit = function(e, s, p, act) strip_player(act, true) end,

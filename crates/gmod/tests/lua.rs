@@ -969,10 +969,12 @@ fn npcs_run_from_what_explodes() {
     let e = npc_env("npc_danger");
     e.run::<()>(
         r#"
-        function CurTime() return 100 end
+        NOW = 100
+        function CurTime() return NOW end
+        HINTS = select(2, I.hints())
         function N.nearest_player() end
         HIDDEN = nil
-        function CLEAR() for k = #I.HINTS, 1, -1 do I.HINTS[k] = nil end end
+        function CLEAR() for k = #HINTS, 1, -1 do HINTS[k] = nil end end
         I.E.sight_block = function(_, _, _, but) return HIDDEN and but ~= HIDDEN and HIDDEN or nil end
         function HEARS(class, dist, more)
             CLEAR()
@@ -994,7 +996,137 @@ fn npcs_run_from_what_explodes() {
     let hint = |code: &str| e.run::<Option<f64>>(&format!("local h = sound.GetLoudestSoundHint({code}) return h and h.origin.x"));
     e.run::<()>("CLEAR() sound.EmitHint(8, Vector(300, 0, 0), 400, 1, A) sound.EmitHint(8, Vector(50, 0, 0), 100, 1, B) sound.EmitHint(1, Vector(1, 0, 0), 900, 1, B)");
     assert_eq!((hint("8, Vector(0, 0, 0)"), hint("8, Vector(160, 0, 0)"), hint("8, Vector(-200, 0, 0)")), (Some(50.0), Some(300.0), None));
-    assert_eq!(e.run::<Option<f64>>("local valid = IsValid function IsValid(e) return e ~= B and valid(e) end local h = I.nearest_hint(8, Vector(0, 0, 0)) IsValid = valid return h and h.origin.x"), Some(300.0), "without its owner, a hint is gone");
+    assert_eq!(e.run::<Option<f64>>("local valid = IsValid function IsValid(e) return e ~= B and valid(e) end NOW = 100.2 local h = I.nearest_hint(8, Vector(0, 0, 0)) IsValid = valid return h and h.x"), Some(300.0), "without its owner, a hint is gone");
+}
+
+/// Each class listens to its own types of sounds. A fight wakes an idle NPC up, which turns to where the shot came from.
+#[test]
+fn npcs_hear_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_hearing");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        HINTS = select(2, I.hints())
+        function N.nearest_player() end
+        I.E.sight_block = function(_, _, _, but) return HIDDEN and but ~= HIDDEN and HIDDEN or nil end
+        function CLEAR() for k = #HINTS, 1, -1 do HINTS[k] = nil end end
+        -- What an idle NPC becomes and does when it hears this, 100 units ahead of it.
+        function HEARS(class, kind, more, owner, channel)
+            CLEAR()
+            local st = PUT(NPC, class, 0, 0, { npcstate = 1 })
+            for k, v in pairs(more or {}) do st[k] = v end
+            I.add_hint(kind, Vector(100, 0, 0), 400, 1, owner, channel)
+            st.conds = AI.gather(st, NOW)
+            return st.npcstate, AI.heard(st) and AI.select_base(st) or ""
+        end
+        "#,
+    );
+    let hears = |code: &str| e.run::<(i64, String)>(&format!("return HEARS({code})"));
+    let face = "SCHED_ALERT_FACE_BESTSOUND";
+    for (code, state, does) in [
+        // A fight, an explosion, a shot and the impact of a bullet; what a map makes heard and a vehicle do not alarm.
+        ("'npc_zombie', 1", 2, face), ("'npc_zombie', 0x2000001", 2, face), ("'npc_combine_s', 0x200001", 2, face), ("'npc_citizen', 16", 2, face),
+        ("'npc_zombie', 2", 1, face), ("'npc_zombie', 4", 1, face), ("'npc_zombie', 8192", 1, face),
+        // Not every class minds every sound.
+        ("'npc_combine_s', 8192", 1, ""), ("'npc_monk', 16", 1, ""), ("'npc_monk', 1", 2, face), ("'npc_kleiner', 1", 1, ""), ("'npc_zombie', 8", 1, ""), ("'npc_antlion', 8", 2, face),
+        // An alert headcrab does not turn to the impacts of bullets.
+        ("'npc_headcrab', 16", 2, ""), ("'npc_headcrab', 1", 2, face),
+        // Its own noise, the steps of its kind and a sound of a script leave it alone; those of another kind do not.
+        ("'npc_zombie', 1, nil, NPC", 1, ""), ("'npc_test', 1, nil, B, 7", 1, ""), ("'npc_zombie', 1, nil, B, 7", 2, face), ("'npc_zombie', 1, { npcstate = 4 }", 4, ""),
+        // For the soldiers only, and for all but them.
+        ("'npc_zombie', 0x800001", 1, ""), ("'npc_combine_s', 0x800001", 2, face), ("'npc_combine_s', 0x4000001", 1, ""), ("'npc_zombie', 0x4000001", 2, face),
+    ] {
+        assert_eq!(hears(code), (state, does.into()), "{code}");
+    }
+    e.run::<()>("HIDDEN = 0");
+    assert_eq!((hears("'npc_zombie', 4"), hears("'npc_zombie', 4, { npcstate = 2 }").1, hears("'npc_zombie', 1").0), ((1, String::new()), face.into(), 2), "through a wall, an idle NPC hears a fight but not the steps of a player");
+    e.run::<()>("HIDDEN = nil");
+    // A danger comes before an explosion, which comes before a fight; then the nearest counts.
+    let best = |ears: &str| e.run::<Option<f64>>(&format!("local h = NPC:GetBestSoundHint({ears}) return h and h.origin.x"));
+    e.run::<()>("CLEAR() PUT(NPC, 'npc_combine_s', 0, 0) for _, h in ipairs({ { 8, 90 }, { 0x2000001, 60 }, { 1, 50 }, { 1, 40 }, { 16, 10 } }) do I.add_hint(h[1], Vector(h[2], 0, 0), 400, 1) end");
+    assert_eq!((best("8 + 1 + 16"), best("1 + 16"), best("16"), best("2")), (Some(90.0), Some(60.0), Some(10.0), None));
+    // It turns to the shooter, not to the hole of the bullet.
+    e.run::<()>("CLEAR() POS[B] = Vector(0, 700, 0) I.add_hint(16, Vector(100, 0, 0), 200, 1, B) local st = PUT(NPC, 'npc_citizen', 0, 0, { npcstate = 1 }) AI.gather(st, NOW)");
+    assert_eq!(e.run::<(f64, f64)>("local p = AI.sound_source(N.NPCS[205].sound) return p.x, p.y"), (0.0, 700.0));
+}
+
+/// A soldier that only heard something stays where it is; in a squad, the nearest to a fight goes and looks, once.
+#[test]
+fn one_soldier_of_a_squad_looks_for_the_fight() {
+    let _alone = alone();
+    let e = npc_env("npc_investigate");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        local HINTS = select(2, I.hints())
+        function N.nearest_player() end
+        I.E.sight_block = function() end
+        function LOOKS(class, x, mate)
+            for k = #HINTS, 1, -1 do HINTS[k] = nil end
+            local squad = class .. x -- each time a new one, with all its slots free
+            N.SQUADS[squad] = { [NPC] = true, [B] = true }
+            local other = PUT(B, class, mate, 0, { npcstate = 1, squad = squad })
+            local st = PUT(NPC, class, x, 0, { npcstate = 1, squad = squad })
+            I.add_hint(1, Vector(500, 0, 0), 900, 1)
+            local out = {}
+            for k, s in ipairs({ st, other }) do
+                s.conds = AI.gather(s, 100)
+                out[k] = (class == "npc_metropolice" and AI.select_police or AI.select_combine)(s)
+            end
+            return out[1], out[2]
+        end
+        "#,
+    );
+    let looks = |code: &str| e.run::<(String, String)>(&format!("return LOOKS({code})"));
+    let (go, face) = ("SCHED_INVESTIGATE_SOUND".to_string(), "SCHED_ALERT_FACE_BESTSOUND".to_string());
+    assert_eq!(looks("'npc_combine_s', 300, 0"), (go.clone(), face.clone()));
+    assert_eq!(looks("'npc_combine_s', 0, 300"), (face.clone(), go));
+    assert_eq!(looks("'npc_metropolice', 0, 300"), ("SCHED_METROPOLICE_INVESTIGATE_SOUND".into(), face), "the first one of the police");
+    let patrol = |by_ear: bool| e.run::<Option<String>>(&format!("local st = PUT(NPC, 'npc_combine_s', 0, 0, {{ npcstate = 2, by_ear = {by_ear} or nil }}) st.conds = {{}} return AI.translate_combine(st, 'SCHED_ALERT_STAND')"));
+    assert_ne!(patrol(true).as_deref(), Some("SCHED_COMBINE_PATROL"));
+    assert_eq!(patrol(false).as_deref(), Some("SCHED_COMBINE_PATROL"));
+}
+
+/// The list holds 32 sounds, a channel holds one sound of an owner, and the noise of a player fades by 250 units a second.
+#[test]
+fn the_list_of_sounds_is_that_of_stock() {
+    let _alone = alone();
+    let e = npc_env("sound_list");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        HINTS = select(2, I.hints())
+        function X(h) return h and h.x or nil end
+        "#,
+    );
+    let near = |code: &str| e.run::<Option<f64>>(&format!("return X(I.nearest_hint({code}, Vector(0, 0, 0)))"));
+    e.run::<()>("I.add_hint(1, Vector(10, 0, 0), 100, 1, A, 4) I.add_hint(1, Vector(20, 0, 0), 100, 1, A, 4) I.add_hint(1, Vector(30, 0, 0), 100, 1, B, 4)");
+    assert_eq!((e.run::<i64>("return #HINTS"), near("1"), near("0x200001"), near("3")), (2, Some(20.0), None, None), "one on a channel, and exactly this type");
+    e.run::<()>("for k = 1, 40 do I.add_hint(16, Vector(k, 0, 0), 100, 0.5) end");
+    assert_eq!(e.run::<i64>("return #HINTS"), 32);
+    e.run::<()>("NOW = 100.6 I.add_hint(2, Vector(5, 0, 0), 100, 1)");
+    assert_eq!((e.run::<i64>("return #HINTS"), near("16"), near("2"), near("1")), (3, None, Some(5.0), Some(20.0)), "what ended makes room");
+    // A player that runs, then stands, jumps, or is not a target.
+    e.run::<()>(
+        r#"
+        SPEED, KEYS, FLAGS = 300, 0, 0
+        local P = {}
+        function P:IsFlagSet(f) return bit.band(FLAGS, f) ~= 0 end
+        function P:KeyDown(k) return bit.band(KEYS, k) ~= 0 end
+        function P:Alive() return true end
+        function P:InVehicle() return false end
+        function P:IsOnGround() return true end
+        function P:GetVelocity() return Vector(SPEED, 0, 0) end
+        function P:GetPos() return Vector(7, 0, 0) end
+        player.GetAll = function() return { P } end
+        function LOUD(after) NOW = NOW + after local feet = I.hints() return feet[1].volume end
+        "#,
+    );
+    assert_eq!(e.run::<(i64, i64, i64)>("NOW = 110 local a = LOUD(1) SPEED = 0 local b = LOUD(0.5) KEYS = 2 return a, b, LOUD(4)"), (300, 175, 100));
+    assert_eq!(e.run::<(i64, i64)>("KEYS, SPEED = 0, 900 local a = LOUD(1) FLAGS = 65536 return a, LOUD(1)"), (512, 0));
 }
 
 /// A frag grenade only counts what blows or burns, and is its own attacker; grenades and makers are not NPCs.
@@ -1152,7 +1284,7 @@ fn soldiers_throw_their_grenades_like_stock() {
     assert_eq!(does(&format!("{sees}, {{ next_gren = 101 }}, {{ 0, 1 }}")), cover, "too soon");
     assert_eq!(does(&format!("{sees}, {{}}, {{ 0, 1, 10 }}")), cover, "another one throws");
     assert_eq!(does(&format!("{sees}, {{}}, {{ 0, 1 }}, 700")), cover, "its squad is there");
-    assert_eq!(e.run::<f64>("return HINT"), 4096.0, "and is told to make room");
+    assert_eq!(e.run::<f64>("return HINT"), 8392704.0, "and is told to make room");
     assert_eq!(does("'COND_ENEMY_OCCLUDED', {}"), "SCHED_COMBINE_RANGE_ATTACK2", "it has just hidden");
     assert_ne!(does("'COND_ENEMY_OCCLUDED', { mem = { [A] = { first = 90, last = 96, pos = Vector(800, 0, 0), seen = Vector(800, 0, 0) } } }"), "SCHED_COMBINE_RANGE_ATTACK2");
     // Its animation throws the grenade.

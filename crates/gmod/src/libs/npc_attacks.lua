@@ -271,7 +271,7 @@ end
 ZOMBINE.before = function(st, now)
 	local e, C, en = st.e, st.conds, st.enemy
 	if holds(st) then
-		I.add_hint(8, e:GetPos() + (st.vel or V(0, 0, 0)) * 0.5, 256, 0.15, e, true) -- SOUND_DANGER
+		I.add_hint(8, e:GetPos() + (st.vel or V(0, 0, 0)) * 0.5, 256, 0.15, e, 9) -- SOUND_DANGER, SOUNDENT_CHANNEL_ZOMBINE_GRENADE
 		-- Near enough to strike it walks, which leaves time to run away from it.
 		if C.COND_CAN_MELEE_ATTACK1 == true and sprints(st) then stop_sprint(st) end
 	end

@@ -3378,6 +3378,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		if bit.band(dt, DMG_FALL_) == 0 then E.hurt_view(self) end
 		if hp > 0 and bit.band(dt, DMG_POISON_) ~= 0 then E.poisoned(self, whole) end
 		__lemni_hrun("PlayerHurt", self, IsValid(attacker) and attacker or game.GetWorld(), hp, taken)
+		if IsValid(attacker) and attacker:IsNPC() then __lemni_int.add_hint(1, self:GetPos(), 512, 0.5, self) end -- SOUND_COMBAT
 		if hp <= 0 then player_die(self, dmg) end
 		return IsValid(attacker) or attacker == game.GetWorld()
 	end
@@ -3682,6 +3683,7 @@ fire_bullets_body = function(self, bullet, suppress)
 			local ok, r = xpcall(bullet.Callback, __lemni_errhandler, attacker, tr, dmg)
 			if ok then cbres = r end
 		end
+		if tr.Hit then __lemni_int.add_hint(16, tr.HitPos, 200, 0.5, self) end -- SOUND_BULLET_IMPACT
 		local ent = tr.Entity
 		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) and E.trace_hooks(ent, dmg, tr.Normal, tr) then
 			if ent == hurt then
@@ -3742,6 +3744,8 @@ do
 	function util.BlastDamageInfo(dmg, pos, radius)
 		radius = tonumber(radius) or 0
 		local base = dmg:GetDamage()
+		-- Even the smallest explosion is heard (SOUND_COMBAT and SOUND_CONTEXT_EXPLOSION).
+		if bit.band(dmg:GetDamageType(), DMG_BLAST or 64) ~= 0 then __lemni_int.add_hint(0x2000001, pos, math.max(128, radius * 1.5), 0.25, dmg:GetInflictor()) end
 		if radius < 0 or base <= 0 then return end
 		local falloff = radius > 0 and base / radius or 1
 		local inflictor = dmg:GetInflictor()

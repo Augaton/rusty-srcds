@@ -334,39 +334,100 @@ function sound.AddSoundOverrides(path)
 		end
 	end
 end
--- The sounds that NPCs hear.
-local HINTS = {}
-I.HINTS = HINTS
--- With `again`, the sound replaces the last one of its owner.
-function I.add_hint(kind, pos, volume, duration, owner, again)
-	local h = { type = kind, origin = V(pos.x, pos.y, pos.z), volume = volume, expiration = CurTime() + duration, owner = owner, owned = IsValid(owner), again = again }
-	if again then
-		for k = 1, #HINTS do if HINTS[k].again and HINTS[k].owner == owner then HINTS[k] = h return end end
-	end
-	HINTS[#HINTS + 1] = h
-end
--- The nearest sound of this type that reaches `pos` and does not come from `but`. A sound goes with its owner.
-function I.nearest_hint(kind, pos, but)
-	local now = CurTime()
-	local best, bd
-	for k = #HINTS, 1, -1 do
+-- The sounds that NPCs hear (CSoundEnt in the code of Valve): the oldest first, 32 at most as on stock, besides the steps
+-- of the players.
+local HINTS, STEPS, NO_END = {}, {}, 3.4028234663853e+38
+local swept, stepped = -1000, -1000
+-- A sound ends with its time or with its owner, but only every 0.1 s: each NPC has the time to hear the shortest ones.
+local function sweep(now)
+	if now >= swept and now - swept < 0.1 then return end
+	swept = now
+	local n = 0
+	for k = 1, #HINTS do
 		local h = HINTS[k]
-		if h.expiration < now or h.owned and not IsValid(h.owner) then
-			table.remove(HINTS, k)
-		elseif h.type == kind and (not but or h.owner ~= but) then
-			local d = h.origin:Distance(pos)
-			if d <= h.volume and (not bd or d < bd) then best, bd = h, d end
+		HINTS[k] = nil
+		if h.expiration > now and (not h.owned or IsValid(h.owner)) then n = n + 1 HINTS[n] = h end
+	end
+end
+-- On a `channel` other than 0, a sound replaces the last one of its owner. When there is no room left, nobody hears it.
+function I.add_hint(kind, pos, volume, duration, owner, channel, target)
+	local now, at = CurTime(), #HINTS + 1
+	channel = channel or 0
+	if channel ~= 0 then
+		for k = 1, #HINTS do if HINTS[k].channel == channel and HINTS[k].owner == owner then at = k break end end
+	end
+	if at > 32 then
+		sweep(now)
+		at = #HINTS + 1
+		if at > 32 then return end
+	end
+	HINTS[at] = { type = kind, x = pos.x, y = pos.y, z = pos.z, volume = volume, expiration = now + duration, expires = true, owner = owner or NULL, owned = IsValid(owner), class = IsValid(owner) and owner:GetClass() or nil, channel = channel, target = target or NULL }
+end
+-- The noise that each player makes as it moves: its speed on the ground, and a jump. It fades by 250 units a second
+-- (CBasePlayer::UpdatePlayerSound).
+local function steps(now)
+	if now >= stepped and now - stepped < 0.1 then return end -- as often as an NPC thinks
+	stepped = now
+	local n = 0
+	for _, p in ipairs(player.GetAll()) do
+		n = n + 1
+		local s = STEPS[n]
+		if not s or s.player ~= p then
+			s = { player = p, type = 4, x = 0, y = 0, z = 0, volume = 0, t = now, expiration = NO_END, expires = false, owner = NULL, channel = 0, target = NULL }
+			STEPS[n] = s
+		end
+		if p:IsFlagSet(65536) then s.volume = 0 -- FL_NOTARGET
+		else
+			local loud = 0
+			if p:Alive() and not p:InVehicle() then
+				if p:IsOnGround() then
+					local v = p:GetVelocity()
+					loud = min(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 512)
+				end
+				if p:KeyDown(2) then loud = loud + 100 end -- IN_JUMP
+			end
+			s.volume = floor(max(loud, s.volume - 250 * (now - s.t)))
+			local at = p:GetPos()
+			s.x, s.y, s.z = at.x, at.y, at.z
+		end
+		s.t = now
+	end
+	for k = #STEPS, n + 1, -1 do STEPS[k] = nil end
+end
+-- The steps of the players, then the other sounds, for whoever listens now.
+function I.hints()
+	local now = CurTime()
+	sweep(now)
+	steps(now)
+	return STEPS, HINTS
+end
+-- The nearest sound of exactly this type that reaches `pos`.
+function I.nearest_hint(kind, pos)
+	local best, bd
+	local function look(list)
+		for k = 1, #list do
+			local h = list[k]
+			if h.type == kind then
+				local x, y, z = h.x - pos.x, h.y - pos.y, h.z - pos.z
+				local d = x * x + y * y + z * z
+				if d <= h.volume * h.volume and (not bd or d < bd) then best, bd = h, d end
+			end
 		end
 	end
+	local feet, others = I.hints()
+	look(feet)
+	look(others)
 	return best
+end
+-- A sound as addons read it.
+function I.hint_info(h)
+	return h and { type = h.type, origin = V(h.x, h.y, h.z), volume = h.volume, expiration = h.expiration, expires = h.expires, channel = h.channel, owner = h.owner, target = h.target } or nil
 end
 function sound.EmitHint(hint, pos, volume, duration, owner)
 	I.add_hint(floor(tonumber(hint) or 0), pos, tonumber(volume) or 0, tonumber(duration) or 0, IsValid(owner) and owner or NULL)
 end
 function sound.GetLoudestSoundHint(types, pos)
-	local best = I.nearest_hint(floor(tonumber(types) or 0), pos)
-	if not best then return nil end
-	return { type = best.type, origin = best.origin, volume = best.volume, expiration = best.expiration, expires = true, channel = 0, owner = best.owner, target = NULL }
+	return I.hint_info(I.nearest_hint(floor(tonumber(types) or 0), pos))
 end
 function util.PrecacheSound(s) end
 

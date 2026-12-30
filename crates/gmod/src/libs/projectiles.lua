@@ -82,7 +82,11 @@ MC.npc_grenade_frag = { brushphys = false, damage = hurt(64 + 8), -- DMG_BLAST, 
 	cont = function(e, s, now)
 		if not s.boom then return end
 		I.grenade_lies(s, e, s.boom, now)
-		if now >= s.boom then s.boom = nil explode(e) end
+		if now >= s.boom then
+			s.boom = nil
+			I.grenade_heard(e:GetPos())
+			explode(e)
+		end
 	end,
 }
 

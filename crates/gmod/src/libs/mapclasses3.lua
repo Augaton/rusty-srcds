@@ -207,6 +207,10 @@ local function pdoor_step(e, s, dt)
 	e:SetAngles(na)
 	if done then s.goal = nil pdoor_rot_done(e, s) end
 end
+-- NPCs hear the doors that a player moves, except the silent ones (SF_DOOR_SILENT, SF_DOOR_SILENT_TO_NPCS).
+local function door_heard(e, s)
+	if isvalid(s.activator) and s.activator:IsPlayer() and not hasf(s, 4096) and not hasf(s, 524288) then I.add_hint(4, e:GetPos(), 512, 0.5, e) end -- SOUND_PLAYER
+end
 local function pdoor_open(e, s, away)
 	if s.doorstate == DOOR_OPEN or s.doorstate == DOOR_OPENING then return end
 	local goal = s.openfwd
@@ -223,6 +227,7 @@ local function pdoor_open(e, s, away)
 	pdoor_state(e, s, DOOR_OPENING)
 	esound(e, s.snd_open)
 	esound(e, s.snd_move)
+	door_heard(e, s)
 	s.goal = goal
 	s.closeat = nil
 	M.CONT[e] = true
@@ -233,6 +238,7 @@ pdoor_close = function(e, s)
 	pdoor_state(e, s, DOOR_CLOSING)
 	esound(e, s.snd_close)
 	esound(e, s.snd_move)
+	door_heard(e, s)
 	s.goal = s.closed
 	s.closeat = nil
 	M.CONT[e] = true

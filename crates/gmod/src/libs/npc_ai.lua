@@ -251,6 +251,7 @@ local SCHED_DEFS = {
 	SCHED_VORTIGAUNT_RUN_TO_PLAYER = { t = { { "TASK_TARGET_PLAYER", "0" }, { "TASK_GET_PATH_TO_TARGET", "0" }, { "TASK_MOVE_TO_TARGET_RANGE", "350" } }, i = { "COND_HEAVY_DAMAGE" } },
 	SCHED_VORTIGAUNT_DISPEL_ANTLIONS = { t = { { "TASK_VORTIGAUNT_DISPEL_ANTLIONS", "0" } }, i = { "COND_NO_CUSTOM_INTERRUPTS" } },
 	SCHED_VORT_FLEE_FROM_BEST_SOUND = { t = { { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_COWER" }, { "TASK_GET_PATH_AWAY_FROM_BEST_SOUND", "600" }, { "TASK_RUN_PATH_TIMED", "1.5" }, { "TASK_STOP_MOVING", "0" } }, i = {  } },
+	SCHED_ALYX_ALERT_FACE_BESTSOUND = { t = { { "TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_SAVEPOSITION", "0" } }, i = { "COND_NEW_ENEMY", "COND_SEE_FEAR", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_PROVOKED", "COND_HEAR_DANGER" } },
 	SCHED_VORT_ALERT_FACE_BESTSOUND = { t = { { "TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_SAVEPOSITION", "0" } }, i = { "COND_NEW_ENEMY", "COND_SEE_FEAR", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_PROVOKED", "COND_HEAR_DANGER" } },
 	SCHED_FOLLOWER_MOVE_AWAY_END = { t = { { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_FOLLOWER_MOVE_AWAY_FAIL" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_FOLLOW_TARGET", "0" }, { "TASK_SET_FOLLOW_DELAY", "2" } }, i = { "COND_PLAYER_PUSHING" } },
 	SCHED_FOLLOWER_MOVE_AWAY_FAIL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_FOLLOW_TARGET", "0" }, { "TASK_SET_FOLLOW_DELAY", "2" } }, i = { "COND_PLAYER_PUSHING" } },
@@ -664,6 +665,7 @@ local function no_conds()
 		COND_ENEMY_FACING_ME = false, COND_BEHIND_ENEMY = false, COND_TOO_CLOSE_TO_ATTACK = false, COND_TOO_FAR_TO_ATTACK = false, COND_ENEMY_TOO_FAR = false, COND_NOT_FACING_ATTACK = false,
 		COND_CAN_RANGE_ATTACK1 = false, COND_CAN_RANGE_ATTACK2 = false, COND_CAN_MELEE_ATTACK1 = false, COND_CAN_MELEE_ATTACK2 = false, COND_WEAPON_HAS_LOS = false, COND_WEAPON_SIGHT_OCCLUDED = false, COND_WEAPON_BLOCKED_BY_FRIEND = false, COND_WEAPON_PLAYER_IN_SPREAD = false, COND_ENEMY_UNREACHABLE = false,
 		COND_LOST_ENEMY = false, COND_NO_PRIMARY_AMMO = false, COND_LOW_PRIMARY_AMMO = false, COND_HEAVY_DAMAGE = false, COND_LIGHT_DAMAGE = false,
+		COND_HEAR_DANGER = false, COND_HEAR_COMBAT = false, COND_HEAR_WORLD = false, COND_HEAR_PLAYER = false, COND_HEAR_BULLET_IMPACT = false, COND_HEAR_MOVE_AWAY = false,
 		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false, COND_ZOMBINE_GRENADE = false, COND_HEADCRAB_ILLEGAL_GROUNDENT = false,
 	}
 end
@@ -783,9 +785,85 @@ function AI.on_somebody(st)
 	return false
 end
 
--- Those that run from danger: the others do not listen to it.
 local COMPANION = { npc_citizen = true, npc_alyx = true, npc_barney = true, npc_monk = true, npc_kleiner = true, npc_eli = true, npc_mossman = true, npc_magnusson = true, npc_fisherman = true, npc_vortigaunt = true, npc_breen = true }
-AI.HEARS_DANGER = { npc_combine_s = true, npc_metropolice = true, npc_citizen = true, npc_alyx = true, npc_barney = true, npc_vortigaunt = true }
+-- The types of sounds that each class listens to (GetSoundInterests), checked on stock. The others listen to 8215: the fights,
+-- the players and their vehicles, the impacts of bullets, and what a map makes them hear (SOUND_WORLD).
+AI.EARS = {
+	npc_combine_s = 5151, npc_metropolice = 13343, npc_hunter = 13343, npc_citizen = 4127, npc_alyx = 4127, npc_barney = 4127, npc_vortigaunt = 4127,
+	npc_monk = 15, npc_antlionguard = 15, npc_crow = 15, npc_antlion = 10015, npc_antlion_worker = 10015, npc_headcrab_black = 8223, npc_headcrab_poison = 8223,
+	npc_kleiner = 0, npc_eli = 0, npc_mossman = 0, npc_magnusson = 0, npc_breen = 0, npc_gman = 0,
+}
+AI.HEARD = {
+	[1] = "COND_HEAR_COMBAT", [2] = "COND_HEAR_WORLD", [4] = "COND_HEAR_PLAYER", [8] = "COND_HEAR_DANGER", [16] = "COND_HEAR_BULLET_IMPACT", [256] = "COND_HEAR_THUMPER",
+	[512] = "COND_HEAR_BUGBAIT", [1024] = "COND_HEAR_PHYSICS_DANGER", [4096] = "COND_HEAR_MOVE_AWAY", [8192] = "COND_HEAR_PLAYER",
+}
+-- The sound that matters most to an NPC among those it hears now: a danger, then an explosion, then a fight, and the nearest of
+-- these (CAI_Senses::Listen, CAI_BaseNPC::QueryHearSound and GetBestSound). It fills the conditions `C`. `only` restricts the types.
+function AI.best_sound(st, C, only)
+	local ears = AI.EARS[st.class] or 8215
+	if ears == 0 or st.npcstate == ST_SCRIPT then return nil end
+	local e, feet, others = st.e, __lemni_int.hints()
+	local eye, ex, ey, ez, best, bp, bd
+	for pass = 1, 2 do
+		local list = pass == 1 and feet or others
+		for k = 1, #list do
+			local h = list[k]
+			local volume, kind = h.volume, h.type % 0x100000
+			if volume > 0 and bit.band(ears, kind) ~= 0 and (not only or bit.band(only, kind) ~= 0) and h.owner ~= e then
+				if not eye then
+					eye = I.eye_of(st)
+					ex, ey, ez = eye.x, eye.y, eye.z
+				end
+				local x, y, z = h.x - ex, h.y - ey, h.z - ez
+				local d = x * x + y * y + z * z
+				if d <= volume * volume and AI.minds(st, h, kind, eye) then
+					if not best and e:HasSpawnFlags(1) then return nil end -- SF_NPC_WAIT_TILL_SEEN
+					local cond = C and AI.HEARD[kind]
+					if cond then C[cond] = true end
+					local p = kind == 8 and 4 or kind == 1 and (bit.band(h.type, 0x2000000) ~= 0 and 3 or 2) or 1
+					if not best or p > bp or p == bp and d < bd then best, bp, bd = h, p, d end
+				end
+			end
+		end
+	end
+	return best
+end
+-- Whether an NPC minds a sound that is loud enough for it.
+function AI.minds(st, h, kind, eye)
+	local class, context = st.class, h.type - kind
+	if context ~= 0 then
+		if bit.band(context, 0x800000) ~= 0 and class ~= "npc_combine_s" then return false end -- SOUND_CONTEXT_COMBINE_ONLY
+		if bit.band(context, 0x4000000) ~= 0 and (class == "npc_combine_s" or class == "npc_hunter") then return false end -- SOUND_CONTEXT_EXCLUDE_COMBINE
+		if bit.band(context, 0x10000000) ~= 0 and not COMPANION[class] then return false end -- SOUND_CONTEXT_ALLIES_ONLY
+	end
+	-- The steps of its own kind do not alarm it.
+	if kind == 1 and h.channel == 7 and h.class == class then return false end
+	-- An idle NPC only minds the players whose feet it could see, and the companions the dangers they could see.
+	if kind == 4 and st.npcstate == ST_IDLE or kind == 8 and COMPANION[class] then
+		return not __lemni_int.E.sight_block(eye, V(h.x, h.y, h.z), st.idx, h.owned and AIX(h.owner) or -1)
+	end
+	return true
+end
+-- Where the sound came from: the shooter rather than the impact of its bullet (CSound::GetSoundReactOrigin).
+function AI.sound_source(h)
+	local kind = h.type % 0x100000
+	if h.owned and IsValid(h.owner) and (kind == 16 or kind == 1024 or bit.band(h.type, 0x1000000) ~= 0 or kind == 8 and bit.band(h.type, 0x100000) ~= 0) then return h.owner:GetPos() end
+	return V(h.x, h.y, h.z)
+end
+-- A fight, a danger or a bullet wakes an idle NPC up. It then stays alert until it has stood still for 20 seconds.
+function AI.listen(st, C, now)
+	local h = AI.best_sound(st, C)
+	if not h then return end
+	st.sound = h
+	if IsValid(st.enemy) then return end
+	if C.COND_HEAR_COMBAT or C.COND_HEAR_DANGER or C.COND_HEAR_BULLET_IMPACT then
+		if st.npcstate == ST_IDLE and st.brain == "sched" and bit.band(h.type, 25) ~= 0 then st.npcstate, st.roused, st.by_ear = ST_ALERT, true, true end
+		__lemni_fire_output(st.e, "OnHearCombat", st.e)
+	end
+	if st.npcstate == ST_ALERT then st.alert_until = max(st.alert_until or 0, now + 23) end
+	if C.COND_HEAR_WORLD then __lemni_fire_output(st.e, "OnHearWorld", st.e) end
+	if C.COND_HEAR_PLAYER then __lemni_fire_output(st.e, "OnHearPlayer", st.e) end
+end
 function AI.gather(st, now)
 	local C = no_conds()
 	local en = st.enemy
@@ -867,13 +945,8 @@ function AI.gather(st, now)
 	end
 	if st.task_failed then C.COND_TASK_FAILED = true end
 	if HEADCRAB[st.class] and AI.on_somebody(st) then C.COND_HEADCRAB_ILLEGAL_GROUNDENT = true end
-	if AI.HEARS_DANGER[st.class] and #__lemni_int.HINTS > 0 and st.npcstate ~= ST_SCRIPT then
-		local eye = I.eye_of(st)
-		local h = __lemni_int.nearest_hint(8, eye, e) -- SOUND_DANGER
-		-- Rebels and the like only run from what they see.
-		if h and (not COMPANION[st.class] or not __lemni_int.E.sight_block(eye, h.origin, st.idx, h.owned and AIX(h.owner))) then C.COND_HEAR_DANGER, st.danger = true, h end
-	end
-	if (st.class == "npc_combine_s" or AI.GIVES_ROOM[st.class]) and #__lemni_int.HINTS > 0 and __lemni_int.nearest_hint(4096, e:GetPos(), e) then C.COND_HEAR_MOVE_AWAY = true end
+	if IsValid(en) then st.by_ear = nil end
+	AI.listen(st, C, now)
 	if st.lit and AI.GIVES_ROOM[st.class] and st.e:IsOnFire() then C.COND_PC_HURTBYFIRE = true end
 	-- Only addons set these two, between two thinks.
 	if st.conds then C.COND_NPC_FREEZE, C.COND_NPC_UNFREEZE = st.conds.COND_NPC_FREEZE, st.conds.COND_NPC_UNFREEZE end
@@ -885,6 +958,11 @@ end
 
 local function has(st, c) return st.conds and st.conds[c] == true end
 AI.has = has
+
+-- Whether it heard something it turns to. A headcrab that is alert does not turn to the impacts of bullets.
+function AI.heard(st)
+	return has(st, "COND_HEAR_DANGER") or has(st, "COND_HEAR_COMBAT") or has(st, "COND_HEAR_WORLD") or has(st, "COND_HEAR_PLAYER") or has(st, "COND_HEAR_BULLET_IMPACT") and not (HEADCRAB[st.class] and st.npcstate == ST_ALERT)
+end
 
 local ZOMBIE = { npc_zombie = true, npc_zombie_torso = true, npc_fastzombie = true, npc_fastzombie_torso = true, npc_poisonzombie = true, npc_zombine = true }
 
@@ -992,6 +1070,7 @@ function AI.select_base(st)
 	end
 	if s == ST_COMBAT then st.npcstate = ST_ALERT st.alert_until = CurTime() + 5 s = ST_ALERT end
 	if f then return f end
+	if AI.heard(st) then return "SCHED_ALERT_FACE_BESTSOUND" end
 	if s == ST_ALERT then
 		if CurTime() < (st.alert_until or 0) then
 			local m
@@ -999,7 +1078,7 @@ function AI.select_base(st)
 			if m and CurTime() - m.last < 4 then return "SCHED_ALERT_FACE" end
 			return "SCHED_ALERT_STAND"
 		end
-		st.npcstate = ST_IDLE
+		st.npcstate, st.by_ear = ST_IDLE, nil
 	end
 	if st.route and st.moving then return "SCHED_IDLE_WALK" end
 	if st.wander then return "SCHED_IDLE_WANDER" end
@@ -1060,7 +1139,7 @@ function AI.can_grenade(st, seen)
 		if IsValid(o) and (o:GetPos() - pos):Length2D() <= 250 then
 			-- Its squad makes room for the next one.
 			st.next_gren = now + 1
-			__lemni_int.add_hint(4096, pos, 250, 0.11, NULL) -- SOUND_MOVE_AWAY
+			__lemni_int.add_hint(4096 + 0x800000, pos, 250, 0.1) -- SOUND_MOVE_AWAY and SOUND_CONTEXT_COMBINE_ONLY
 			return false
 		end
 	end
@@ -1233,9 +1312,16 @@ function AI.select_combine(st)
 			return "SCHED_COMBINE_ASSAULT"
 		end
 	end
-	local b = AI.select_base(st)
-	if b == "SCHED_IDLE_STAND" and st.squad and not AI.is_leader(st) then return "SCHED_IDLE_STAND" end
-	return b
+	-- The soldier of the squad that is the nearest to a fight goes and looks.
+	if not IsValid(st.enemy) and has(st, "COND_HEAR_COMBAT") and st.squad and st.sound and st.sound.type % 0x100000 == 1 then
+		local at, best, bd = AI.sound_source(st.sound), nil, nil
+		for _, o in ipairs(I.squad_members(st.squad)) do
+			local d = o:GetPos():DistToSqr(at)
+			if not bd or d < bd then best, bd = o, d end
+		end
+		if best == st.e and AI.occupy(st, SLOT.INVESTIGATE_SOUND) then return "SCHED_INVESTIGATE_SOUND" end
+	end
+	return AI.select_base(st)
 end
 
 -- Has it a weapon that shoots? The teeth of a zombie and the flechettes of a hunter are not weapons.
@@ -1273,7 +1359,8 @@ function AI.translate_combine(st, name)
 	elseif name == "SCHED_VICTORY_DANCE" then return "SCHED_COMBINE_VICTORY_DANCE"
 	elseif name == "SCHED_TAKE_COVER_FROM_BEST_SOUND" and st.class == "npc_combine_s" then return "SCHED_COMBINE_TAKE_COVER_FROM_BEST_SOUND"
 	elseif name == "SCHED_IDLE_STAND" or name == "SCHED_ALERT_STAND" then
-		if st.npcstate == ST_ALERT then return "SCHED_COMBINE_PATROL" end
+		-- It patrols after a fight, but a noise alone leaves it where it is.
+		if st.npcstate == ST_ALERT and not st.by_ear then return "SCHED_COMBINE_PATROL" end
 	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then
 		if not st.crouching and IsValid(st.enemy) and AI.shoots_low(st) then __lemni_int.E.posture(st, true) return "SCHED_COMBAT_FACE" end
 		if not has(st, "COND_SEE_ENEMY") then return IsValid(st.enemy) and I.alive(st.enemy) and "SCHED_COMBINE_PATROL_ENEMY" or "SCHED_COMBINE_PATROL" end
@@ -1298,7 +1385,11 @@ end
 function AI.select_police(st)
 	if st.lit and st.e:IsOnFire() then return AI.BURNS.npc_metropolice end
 	local en = st.enemy
-	if st.npcstate ~= ST_COMBAT or not IsValid(en) or has(st, "COND_ENEMY_DEAD") or I.disp(st, en) == D_FR then return AI.select_base(st) end
+	if st.npcstate ~= ST_COMBAT or not IsValid(en) or has(st, "COND_ENEMY_DEAD") or I.disp(st, en) == D_FR then
+		-- One policeman of a squad goes and looks for the fight or the player that it heard.
+		if not IsValid(en) and st.squad and (has(st, "COND_HEAR_COMBAT") or has(st, "COND_HEAR_PLAYER")) and not has(st, "COND_HEAVY_DAMAGE") and AI.occupy(st, SLOT.INVESTIGATE_SOUND) then return "SCHED_METROPOLICE_INVESTIGATE_SOUND" end
+		return AI.select_base(st)
+	end
 	local f = has(st, "COND_HEAVY_DAMAGE") and AI.flinch(st)
 	if f then return f end
 	local now, gun = CurTime(), has_gun(st)
@@ -1386,6 +1477,8 @@ function AI.select_headcrab(st)
 	-- A fast one jumps as soon as it can, before it shows anything.
 	if st.class == "npc_headcrab_fast" and st.npcstate == ST_COMBAT and has(st, "COND_CAN_RANGE_ATTACK1") and (not st.squad or AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2)) then return "SCHED_RANGE_ATTACK1" end
 	if st.npcstate == ST_ALERT and not IsValid(st.enemy) and not has(st, "COND_LIGHT_DAMAGE") and not has(st, "COND_HEAVY_DAMAGE") then
+		-- Alert, it never stops looking around.
+		st.alert_until = max(st.alert_until or 0, CurTime() + 5)
 		local s = AI.select_base(st)
 		return s == "SCHED_ALERT_STAND" and "SCHED_PATROL_WALK" or s
 	end
@@ -1504,10 +1597,12 @@ function AI.flee_or(select)
 end
 function AI.translate_companion(st, name)
 	if name == "SCHED_TAKE_COVER_FROM_BEST_SOUND" then
-		local o = st.danger and st.danger.owner
+		local o = st.sound and st.sound.owner
 		return IsValid(o) and o:GetClass() == "npc_zombine" and "SCHED_PC_TAKE_COVER_FROM_BEST_SOUND" or "SCHED_PC_MOVE_TOWARDS_COVER_FROM_BEST_SOUND"
 	elseif name == "SCHED_FLEE_FROM_BEST_SOUND" then return "SCHED_PC_FLEE_FROM_BEST_SOUND"
 	elseif name == "SCHED_COWER" then return "SCHED_PC_COWER"
+	elseif name == "SCHED_ALERT_FACE_BESTSOUND" and st.class == "npc_vortigaunt" then return "SCHED_VORT_ALERT_FACE_BESTSOUND"
+	elseif name == "SCHED_ALERT_FACE_BESTSOUND" and st.class == "npc_alyx" then return "SCHED_ALYX_ALERT_FACE_BESTSOUND"
 	elseif name == "SCHED_IDLE_STAND" or name == "SCHED_ALERT_STAND" then
 		-- Out of a fight, those with less than half a clip reload in turn.
 		local size = has_gun(st) and st.wdef.clip or 0
@@ -1846,9 +1941,9 @@ T.TASK_MOVE_AWAY_PATH = function(st, a)
 end
 -- Straight away from the sound, then to the sides.
 T.TASK_GET_PATH_AWAY_FROM_BEST_SOUND = function(st, a)
-	if not st.danger then return false end
+	if not st.sound then return false end
 	local pos, dist = st.e:GetPos(), tonumber(a) or 600
-	local yaw = math.deg(math.atan2(st.danger.origin.y - pos.y, st.danger.origin.x - pos.x))
+	local yaw = math.deg(math.atan2(st.sound.y - pos.y, st.sound.x - pos.x))
 	for _, turn in ipairs({ 180, 91, 271 }) do
 		local r = math.rad(yaw + turn)
 		local mt = __lemni_ainet.move_limit(AI.p(st), 0, pos.x, pos.y, pos.z, pos.x + math.cos(r) * dist, pos.y + math.sin(r) * dist, pos.z, MASK_NPCSOLID, -1)
@@ -1857,16 +1952,35 @@ T.TASK_GET_PATH_AWAY_FROM_BEST_SOUND = function(st, a)
 	return false
 end
 T.TASK_FIND_COVER_FROM_BEST_SOUND = function(st)
-	local h = st.danger
+	local h = st.sound
 	if not h then return false end
-	local pos = AI.find_cover_node(st, st.e:GetPos(), h.origin, h.origin, min(h.volume, 120), 1024) or AI.find_lateral_cover(st, h.origin, min(h.volume, 60))
+	local at = V(h.x, h.y, h.z)
+	local pos = AI.find_cover_node(st, st.e:GetPos(), at, at, min(h.volume, 120), 1024) or AI.find_lateral_cover(st, at, min(h.volume, 60))
 	return pos ~= nil and set_path(st, pos)
 end
-T.TASK_STORE_BESTSOUND_IN_SAVEPOSITION = function(st) if st.danger then st.savepos = st.danger.origin end return true end
-T.TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION = T.TASK_STORE_BESTSOUND_IN_SAVEPOSITION
+-- Where its source will be in two seconds.
+T.TASK_STORE_BESTSOUND_IN_SAVEPOSITION = function(st)
+	local h = st.sound
+	if not h then return false end
+	st.savepos = V(h.x, h.y, h.z)
+	if h.owned and IsValid(h.owner) then st.savepos = st.savepos + h.owner:GetVelocity() * 2 end
+	return true
+end
+T.TASK_STORE_BESTSOUND_REACTORIGIN_IN_SAVEPOSITION = function(st)
+	if not st.sound then return false end
+	st.savepos = AI.sound_source(st.sound)
+	return true
+end
 T.TASK_WAIT_UNTIL_NO_DANGER_SOUND = function(st) st.ts = { danger = true } return nil end
 T.TASK_PC_WAITOUT_MORTAR = T.TASK_WAIT_UNTIL_NO_DANGER_SOUND
-T.TASK_GET_PATH_TO_BESTSOUND = function() return false end
+T.TASK_GET_PATH_TO_BESTSOUND = function(st) return st.sound ~= nil and set_path(st, AI.sound_source(st.sound)) end
+-- A place from which its weapon reaches where the sound came from.
+T.TASK_METROPOLICE_GET_PATH_TO_BESTSOUND_LOS = function(st)
+	if not st.sound then return false end
+	local at, wd = AI.sound_source(st.sound), has_gun(st) and st.wdef
+	local pos = AI.find_los_node(st, at, at, wd and wd.minrange or 0, min(wd and wd.range or 2000, st.lookdist or 2048), 1.0)
+	return pos ~= nil and set_path(st, pos)
+end
 T.TASK_GET_PATH_TO_BESTSCENT = function() return false end
 local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.run = run
 	-- A zombine walks, except when it sprints.
@@ -1919,6 +2033,7 @@ T.TASK_TURN_LEFT = function(st) st.ideal_yaw = st.yaw + 90 start_turn(st) return
 T.TASK_TURN_RIGHT = function(st) st.ideal_yaw = st.yaw - 90 start_turn(st) return nil end
 T.TASK_WAIT = function(st, a, now) st.ts = { until_t = now + (tonumber(a) or 0) } return nil end
 T.TASK_WAIT_PVS = T.TASK_WAIT
+T.TASK_SUGGEST_STATE = function(st) if st.npcstate == ST_ALERT then st.alert_until = 0 end return true end
 T.TASK_WAIT_FACE_ENEMY = function(st, a, now) st.ts = { until_t = now + (tonumber(a) or 0), face_enemy = true } return nil end
 -- The end of those that burn where they stand.
 T.TASK_COMBINE_DIE_INSTANTLY = function(st)
@@ -2188,8 +2303,6 @@ function AI.run_task(st, name, a, now)
 	return true
 end
 
-AI.COVER = {}
-for name in pairs(T) do if name:find("^TASK_FIND_.*COVER") then AI.COVER[name] = true end end
 function AI.maintain(st, now)
 	local cur = st.cur
 	local guard = 0
@@ -2210,7 +2323,7 @@ function AI.maintain(st, now)
 				for c in pairs(def.ints) do list[#list + 1] = c end
 				def.intlist = list
 			end
-			need = AI.gives_room(st, cur)
+			need = AI.gives_room(st, cur) or st.roused
 			for k = 1, #list do
 				local c = list[k]
 				if conds[c] == true and not ((c == "COND_LIGHT_DAMAGE" or c == "COND_HEAVY_DAMAGE") and AI.unshaken(st, cur)) then need = true break end
@@ -2219,14 +2332,14 @@ function AI.maintain(st, now)
 		if need then
 			-- Without a schedule given to it, an NPC leaves its script (NPC_STATE_SCRIPT).
 			if st.npcstate == ST_SCRIPT then st.npcstate, st.alert_until = IsValid(st.enemy) and ST_COMBAT or ST_ALERT, now + 5 end
+			st.roused = nil
 			local cl = AI.CLASS[st.class]
 			local name = cur and cur.failed and (cl and cl.fail and cl.fail(st, cur.name) or st.fail_sched)
 			AI.vacate(st)
 			if name then
 				-- The way out of the schedule that failed.
 			elseif cur and cur.failed then
-				name = st.npcstate == ST_COMBAT and "SCHED_FAIL" or "SCHED_IDLE_STAND"
-				if cur.name == "SCHED_FAIL" then name = "SCHED_IDLE_STAND" end
+				name = cur.name == "SCHED_FAIL" and "SCHED_IDLE_STAND" or "SCHED_FAIL"
 			else
 				name = (cl and cl.select or AI.select_base)(st)
 			end
@@ -2259,8 +2372,7 @@ function AI.maintain(st, now)
 			AI.complete(st)
 		elseif r == false then
 			AI.fail(st, task.name)
-			-- After a search for cover, an NPC does nothing more until it thinks again (bits_MEMORY_TASK_EXPENSIVE).
-			if AI.COVER[task.name] then break end
+			break -- it does nothing more until it thinks again
 		elseif r ~= "switched" then -- a new schedule starts in the same think
 			break
 		end
@@ -2368,6 +2480,10 @@ local function conditions(self)
 		AI.gather(st, now)
 	end
 	return st.conds, st
+end
+function NPCMeta:GetBestSoundHint(types)
+	local st = NPCS[AIX(self)]
+	return st and st.e == self and __lemni_int.hint_info(AI.best_sound(st, nil, own_number(types))) or nil
 end
 function NPCMeta:HasCondition(c)
 	local conds, st = conditions(self)

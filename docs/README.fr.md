@@ -122,7 +122,7 @@ Le but est de se comporter comme le serveur d'origine, pour que les addons et le
 
 - Le strider ne marche pas et n'a pas de canon, et l'hélicoptère d'attaque ne lâche pas de bombes. Les grandes unités ne fument pas quand elles sont endommagées.
 - La bernacle n'attrape personne.
-- Les PNJ entendent les grenades et les autres dangers, mais ni les tirs ni les pas : un PNJ qui tourne le dos à un joueur ne se retourne pas.
+- Les antlions ne fuient pas les thumpers et ne suivent pas le bugbait.
 - Un zombie n'est jamais coupé en deux. Un hunter blessé n'esquive pas sur le côté.
 
 **Armes**
