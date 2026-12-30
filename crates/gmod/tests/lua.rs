@@ -702,8 +702,8 @@ fn npcs_speed_up_and_slow_down_like_stock() {
     assert!((time - 2.5).abs() < 0.05, "{time} s");
 }
 
-/// The pause after a burst and the length of the next one: none for a soldier that stands, short for a companion next to its
-/// enemy, long for the pistol of the police.
+/// The pause after a burst and the length of the next one: none for a soldier that stands, short after a long one for a companion
+/// next to its enemy, long for the pistol of the police.
 #[test]
 fn npcs_rest_between_bursts_like_stock() {
     let _alone = alone();
@@ -711,31 +711,111 @@ fn npcs_rest_between_bursts_like_stock() {
     e.run::<()>(
         r#"
         function N.alive() return true end
-        -- The end of a burst at 100 s: the rest, then the most and the least shots of the next bursts, and the rest after one of them.
-        function REST(class, weapon, dist, run)
+        EPISODIC = 0
+        function GetConVar(name) return name == "hl2_episodic" and { GetFloat = function() return EPISODIC end } or nil end
+        function GUN(class, weapon, dist, more)
             PUT(A, "npc_zombie", dist)
             local gun = setmetatable({ shoot = function() end }, { __index = N.NW[weapon] })
             if class == "npc_metropolice" then gun = N.NW[weapon] gun.shoot = function() end end
-            local st = PUT(NPC, class, 0, 0, { wdef = gun, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = class == "npc_citizen" and 2141199425 or 0, npcstate = 4 })
-            local function fire() st.firing, st.firetarget, st.burst_left, st.movefire, st.next_shot, st.clip = true, A, 1, run, 0, 30 N.fire_tick(st, 100) return st.next_fire - 100 end
-            local first, lo, hi = fire(), 99, 0
-            for _ = 1, 200 do N.start_burst(st, A, 100, run) lo, hi = math.min(lo, st.burst_left), math.max(hi, st.burst_left) end
-            return first, lo, hi, fire()
+            local st = PUT(NPC, class, 0, 0, { wdef = gun, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = class == "npc_citizen" and 2141199425 or 0, npcstate = 4, last_think = 99 })
+            for k, v in pairs(more or {}) do st[k] = v end
+            return st
+        end
+        -- Bursts that end at 100 s: the shots of the next ones and the rests, the least and the most of each.
+        function REST(class, weapon, dist, run)
+            local st = GUN(class, weapon, dist)
+            local lo, hi, from, to, odd = 99, 0, 99, 0, false
+            for i = 1, 300 do
+                st.firing, st.firetarget, st.burst_left, st.movefire, st.next_shot, st.clip = true, A, 1, run, 0, 30
+                N.fire_tick(st, 100)
+                local rest = st.next_fire - 100
+                N.start_burst(st, A, 100, run)
+                if i > 1 then lo, hi, from, to, odd = math.min(lo, st.burst_left), math.max(hi, st.burst_left), math.min(from, rest), math.max(to, rest), odd or st.burst_left % 2 == 1 end
+            end
+            return lo, hi, from, to, odd
         end
         "#,
     );
-    let rest = |code: &str| e.run::<(f64, f64, f64, f64)>(&format!("return REST({code})"));
-    assert_eq!(rest("'npc_combine_s', 'weapon_smg1', 400"), (0.0, 2.0, 5.0, 0.0), "a soldier only waits for its schedule");
-    let (r, ..) = rest("'npc_combine_s', 'weapon_smg1', 400, true");
-    assert!((0.3..=0.6).contains(&r), "a soldier that runs: {r}");
-    let (_, lo, hi, r) = rest("'npc_citizen', 'weapon_smg1', 400");
-    assert!((lo, hi) == (2.0, 5.0) && (0.3..=0.6).contains(&r), "a citizen: {lo} to {hi}, {r}");
-    let (_, lo, hi, r) = rest("'npc_citizen', 'weapon_smg1', 100");
-    assert!((lo, hi) == (10.0, 15.0) && (0.1..=0.2).contains(&r), "a citizen near its enemy: {lo} to {hi}, {r}");
-    let (_, lo, hi, r) = rest("'npc_metropolice', 'weapon_pistol', 100");
-    assert!((lo, hi) == (4.0, 8.0) && (0.6..=1.2).contains(&r), "the police: {lo} to {hi}, {r}");
-    let (_, lo, hi, r) = rest("'npc_metropolice', 'weapon_pistol', 1800");
-    assert!((lo, hi) == (2.0, 5.0) && (1.2..=2.0).contains(&r), "the police from afar: {lo} to {hi}, {r}");
+    let rest = |code: &str| e.run::<(i32, i32, f64, f64, bool)>(&format!("return REST({code})"));
+    let check = |code: &str, shots: (i32, i32), (least, most): (f64, f64), odd: bool| {
+        let (lo, hi, from, to, o) = rest(code);
+        assert_eq!((lo, hi, o), (shots.0, shots.1, odd), "shots of {code}");
+        assert!(from >= least - 1e-9 && to <= most + 1e-9 && to - from >= (most - least) * 0.8, "{code} rests from {from} to {to}");
+    };
+    check("'npc_combine_s', 'weapon_smg1', 400", (2, 5), (0.0, 0.0), true);
+    check("'npc_combine_s', 'weapon_smg1', 400, true", (2, 5), (0.3, 0.6), true);
+    check("'npc_citizen', 'weapon_smg1', 400", (2, 5), (0.3, 0.6), true);
+    check("'npc_citizen', 'weapon_smg1', 100", (4, 10), (0.18, 0.36), false);
+    check("'npc_metropolice', 'weapon_pistol', 100", (4, 8), (0.6, 1.2), true);
+    check("'npc_metropolice', 'weapon_pistol', 1800", (2, 5), (1.2, 2.0), true);
+    e.run::<()>("EPISODIC = 1");
+    check("'npc_citizen', 'weapon_smg1', 100", (10, 15), (0.1, 0.2), true);
+    // The last shot of a burst that has just begun or resumed: the companion does not know yet that its enemy is so near.
+    let next: (i32, bool) = e.run("local st = GUN('npc_citizen', 'weapon_smg1', 100, { burst_left = 1, clip = 30, last_think = 100 }) N.start_burst(st, A, 100) N.fire_tick(st, 100) return st.burst_left, st.reg == nil");
+    assert!((2..=5).contains(&next.0) && next.1, "{next:?}");
+}
+
+/// What stops a burst in the middle does not begin a new one: the NPC goes on with the shots it has left. A reload and the loss
+/// of the line of fire on the run end it, and a rest comes first.
+#[test]
+fn npcs_go_on_with_the_burst_they_were_firing() {
+    let _alone = alone();
+    let e = npc_env("npc_cut_bursts");
+    e.run::<()>(
+        r#"
+        function N.alive() return true end
+        function N.face() end
+        function N.has_act() return true end
+        function N.path_time() return 5 end
+        function AI.vacate() end
+        function AI.occupy_range() return true end
+        __lemni_metas.Entity.SetClip1, __lemni_metas.Entity.GetClass = function() end, function() return "gun" end
+        local gun = setmetatable({ burst = { 9, 9 }, shoot = function() end }, { __index = N.NW.weapon_smg1 })
+        function BEGIN(class)
+            PUT(A, "npc_zombie", 400)
+            ST = PUT(NPC, class, 0, 0, { enemy = A, wdef = gun, weapon = B, clip = 30, npcstate = 4, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = 64 })
+        end
+        function ATTACK(now) return AI.T.TASK_RANGE_ATTACK1(ST, 0, now) == nil end
+        -- Fires three shots of nine, is hit, and attacks again.
+        function CUT(class)
+            BEGIN(class)
+            ATTACK(100)
+            for i = 0, 2 do N.fire_tick(ST, 100 + i / 10) end
+            ST.firing, ST.ts = false, nil
+            return ATTACK(100.3) and ST.burst_left or 0
+        end
+        function RELOAD(class)
+            CUT(class)
+            ST.firing, ST.ts = false, { until_t = 103, reload = true, reloading = true }
+            assert(AI.run_task(ST, "TASK_RELOAD", 0, 103) == true)
+            return ST.burst_left, ST.next_fire - 103, ATTACK(103.1)
+        end
+        UP = nil
+        function N.transition() return UP end
+        -- Loses sight of its enemy while it runs and fires.
+        function LOSE(class)
+            BEGIN(class)
+            ST.moving, ST.aimmove = true, true
+            AI.move_shoot(ST, 100)
+            assert(ST.movefire and ST.firing, "it does not fire on the run")
+            for i = 0, 2 do N.fire_tick(ST, 100 + i / 10) end
+            ST.conds = { COND_ENEMY_OCCLUDED = true }
+            AI.move_shoot(ST, 100.3)
+            return ST.burst_left, ST.next_fire - 100.3, ST.firing
+        end
+        "#,
+    );
+    for class in ["npc_citizen", "npc_metropolice"] {
+        assert_eq!(e.run::<i32>(&format!("return CUT('{class}')")), 6, "{class}");
+        let (left, rest, attacks): (i32, f64, bool) = e.run(&format!("return RELOAD('{class}')"));
+        assert!(left == 9 && (0.3..=0.6001).contains(&rest) && !attacks, "{class} after a reload: {left} shots, {rest} s");
+    }
+    let (_, rest, _): (i32, f64, bool) = e.run("UP = 0.7 return RELOAD('npc_citizen')");
+    assert!((rest - 0.7).abs() < 1e-6, "it raises its weapon first: {rest} s");
+    assert_eq!(e.run::<i32>("UP = nil return CUT('npc_combine_s')"), 9, "a soldier that stands begins again");
+    assert!(e.run::<(i32, f64, bool)>("return RELOAD('npc_combine_s')").2, "and does not rest after a reload");
+    let (left, rest, firing): (i32, f64, bool) = e.run("return LOSE('npc_combine_s')");
+    assert!(left == 9 && (0.3..=0.6001).contains(&rest) && !firing, "on the run: {left} shots, {rest} s");
 }
 
 /// A soldier warns a player that looks away and waits 2 seconds, but only when it has not fired for 3 seconds. The shots it

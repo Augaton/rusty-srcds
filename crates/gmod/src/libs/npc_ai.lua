@@ -1512,6 +1512,8 @@ function AI.move_shoot(st, now)
 		aim = not (C.COND_ENEMY_DEAD or C.COND_TOO_FAR_TO_ATTACK or C.COND_ENEMY_TOO_FAR or C.COND_ENEMY_OCCLUDED)
 	end
 	if st.movefire and not (aim and st.firing) then
+		-- It lost its line of fire in the middle of a burst.
+		if st.moving and st.firing then __lemni_int.E.rest(st, now) end
 		st.movefire, st.firing = nil, false
 		AI.vacate(st)
 	end
@@ -1888,8 +1890,8 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 		return nil
 	end
 	if not has_gun(st) then return false end
-	-- No burst begins before the end of the rest that follows the last one.
-	if now < (st.next_fire or 0) then return false end
+	-- No burst begins before the end of the rest that follows the last one. Soldiers only rest on the run.
+	if st.class ~= "npc_combine_s" and now < (st.next_fire or 0) then return false end
 	I.start_burst(st, en, now)
 	st.face_target = true
 	st.ts = { burst = true, t0 = now }
@@ -1986,6 +1988,10 @@ function AI.run_task(st, name, a, now)
 		if ts.reload and now >= ts.until_t then
 			ts.reload = nil
 			__lemni_int.E.fill_clip(st)
+			__lemni_int.E.rest(st, now)
+			-- It raises its weapon again before it shoots.
+			local up = I.transition(st, "angry")
+			if up then st.raised = now + up st.next_fire = max(st.next_fire, st.raised) end
 		end
 		if now >= ts.until_t or ts.path and not st.moving then return true end
 		return nil
@@ -2045,6 +2051,8 @@ function AI.run_task(st, name, a, now)
 	return true
 end
 
+AI.COVER = {}
+for name in pairs(T) do if name:find("^TASK_FIND_.*COVER") then AI.COVER[name] = true end end
 function AI.maintain(st, now)
 	local cur = st.cur
 	local guard = 0
@@ -2114,6 +2122,8 @@ function AI.maintain(st, now)
 			AI.complete(st)
 		elseif r == false then
 			AI.fail(st, task.name)
+			-- After a search for cover, an NPC does nothing more until it thinks again (bits_MEMORY_TASK_EXPENSIVE).
+			if AI.COVER[task.name] then break end
 		elseif r ~= "switched" then -- a new schedule starts in the same think
 			break
 		end
@@ -2142,7 +2152,7 @@ BRAINS.sched = function(st, now)
 	AI.maintain(st, now)
 	if script then return end
 	AI.move_shoot(st, now)
-	if not st.moving and not st.attack and not st.firing and not (st.ts and (st.ts.anim or st.ts.reloading or st.ts.burst or st.ts.turn)) then
+	if not st.moving and not st.attack and not st.firing and now >= (st.raised or 0) and not (st.ts and (st.ts.anim or st.ts.reloading or st.ts.burst or st.ts.turn)) then
 		play(st, (IsValid(st.enemy) or (st.alert_until and now < st.alert_until)) and "angry" or "idle")
 	end
 end

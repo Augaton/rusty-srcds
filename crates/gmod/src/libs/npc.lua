@@ -2224,9 +2224,19 @@ function E.sync_clip(st)
 	st.wdef.clip, st.clip = size, w:Clip1()
 	return true
 end
--- The burst after the next rest, and the rest after it, when they are not those of the weapon (OnUpdateShotRegulator in the
--- code of Valve): companions fire longer at an enemy next to them, and the police slows down with its pistol when it is far.
-E.CLOSE_BURST, E.CLOSE_REST = { 10, 15 }, { 0.1, 0.2 }
+-- The rest that begins and the number of shots of the burst after it (CAI_ShotRegulator::Reset): at the end of a burst, of a
+-- reload, and when an NPC on the run loses its line of fire. Anything else that stops a burst only suspends it.
+function E.rest(st, now)
+	local wd = st.wdef
+	local reg = st.reg and st.reg.wd == wd and st.reg
+	local b, p = reg and reg.burst or wd.burst or { 1, 3 }, reg and reg.rest or E.slow_shotgun(st) and { 1.2, 1.5 } or wd.rest or { 0.3, 0.6 }
+	st.burst_left, st.next_fire = random(b[1], b[2]), now + p[1] + random() * (p[2] - p[1])
+end
+function E.slow_shotgun(st) return st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0 end
+-- What changes after a burst (OnUpdateShotRegulator in the code of Valve): a companion next to its enemy fires twice as long and
+-- rests less the time after, and the police slows down with its pistol when its enemy is far. An NPC that begins or resumes an
+-- attack knows nothing of its enemy until it thinks again: under heavy fire, a companion seldom fires these long bursts.
+E.CLOSE_REST = { 0.1, 0.2 }
 function E.regulate(st, target)
 	local wd, r = st.wdef, nil
 	local pistol = st.class == "npc_metropolice" and wd == NW.weapon_pistol
@@ -2235,11 +2245,11 @@ function E.regulate(st, target)
 		if pistol then
 			local f = (min(max(d, 180), 1800) - 180) / 1620
 			r = { wd = wd, burst = { floor(4 - 2 * f), floor(8 - 3 * f) }, rest = { 0.6 + 0.6 * f, 1.2 + 0.8 * f } }
-		elseif d <= 120 and st.conds and st.conds.COND_CAN_RANGE_ATTACK1 then
-			if cvnum("hl2_episodic", 1) ~= 0 then r = { wd = wd, burst = E.CLOSE_BURST, rest = E.CLOSE_REST }
+		elseif d <= 120 and st.conds and st.conds.COND_CAN_RANGE_ATTACK1 and st.attack_t ~= st.last_think then
+			if cvnum("hl2_episodic", 1) ~= 0 then r, st.burst_left = { wd = wd, rest = E.CLOSE_REST }, random(10, 15)
 			else
-				local b, p = wd.burst or { 1, 3 }, wd.rest or { 0.3, 0.6 }
-				r = { wd = wd, burst = { b[1] * 2, b[2] * 2 }, rest = { p[1] * 0.6, p[2] * 0.6 } }
+				local p = wd.rest or { 0.3, 0.6 }
+				r, st.burst_left = { wd = wd, rest = { p[1] * 0.6, p[2] * 0.6 } }, st.burst_left * 2
 			end
 		end
 	end
@@ -2270,9 +2280,7 @@ local function fire_tick(st, now)
 		end
 	end
 	st.burst_left = (st.burst_left or 1) - 1
-	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
-	local reg = st.reg and st.reg.wd == wd and st.reg
-	local rate = cshot and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1
+	local rate = E.slow_shotgun(st) and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1
 	-- A soldier that stands starts its animation again with each shot, and lets it end (TASK_RANGE_ATTACK1 in the code of Valve).
 	if st.class == "npc_combine_s" and st.ts and st.ts.burst then
 		play(st, wd.act or "attack", true)
@@ -2281,21 +2289,23 @@ local function fire_tick(st, now)
 	st.next_shot = now + rate
 	if st.burst_left <= 0 or st.clip == 0 then
 		st.firing = false
-		local rest = reg and reg.rest or cshot and { 1.2, 1.5 } or wd.rest or { 0.3, 0.6 }
+		E.rest(st, now)
+		E.regulate(st, t)
 		-- Soldiers that stand only wait for the pause of SCHED_COMBINE_RANGE_ATTACK1, and with a rocket launcher for the end of
 		-- the last rocket, see AI.gather.
-		if st.class == "npc_combine_s" and (wd.rocket or not st.movefire) then rest = { 0, 0 } end
-		st.next_fire = now + rest[1] + random() * (rest[2] - rest[1])
-		E.regulate(st, t)
+		if st.class == "npc_combine_s" and (wd.rocket or not st.movefire) then st.next_fire = now end
 		if st.clip == 0 then st.need_reload = true end
 	end
 end
 
 local function start_burst(st, target, now, walking)
 	local wd = st.wdef
-	local b = st.reg and st.reg.wd == wd and st.reg.burst or wd.burst or { 1, 3 }
-	st.burst_left = random(b[1], b[2])
-	st.firing = true
+	-- A burst that was cut short goes on where it stopped, except for a soldier that stands: it always begins a new one.
+	if (st.burst_left or 0) <= 0 or st.class == "npc_combine_s" and not walking then
+		local b = wd.burst or { 1, 3 }
+		st.burst_left = random(b[1], b[2])
+	end
+	st.firing, st.attack_t = true, now
 	st.firetarget = target
 	st.next_shot = st.class == "npc_combine_s" and now or max(st.next_shot or 0, now)
 	st.movefire = walking
@@ -2818,7 +2828,7 @@ function E.npc_hold(st, w, wd)
 	if not st.prof_forced then st.prof = PROF.calc(st, w:GetClass()) end
 	st.clip = w:Clip1()
 	st.actkey = nil
-	st.next_fire = CurTime() + 0.5
+	st.next_fire, st.burst_left = CurTime() + 0.5, nil
 end
 
 local function drop_weapon(st, w, vel)
