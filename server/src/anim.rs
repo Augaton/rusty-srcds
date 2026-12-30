@@ -495,6 +495,9 @@ pub struct AnimIdx {
     cycle_all: Vec<usize>,
     rate_all: Vec<usize>,
     pose_all: Vec<Vec<usize>>,
+    /// How many layers there are, then the sequence, cycle, previous cycle, weight and order of each one.
+    layer_count: Vec<usize>,
+    layers: Vec<[Vec<usize>; 5]>,
 }
 
 fn anim_index(w: &world::World) -> &'static Vec<AnimIdx> {
@@ -512,7 +515,8 @@ fn anim_index(w: &world::World) -> &'static Vec<AnimIdx> {
                     pose[i] = one(POSE_KEYS[i]);
                     pose_all.push(all(POSE_KEYS[i]));
                 }
-                AnimIdx { seq: one("m_nSequence"), cycle: one("m_flCycle"), rate: one("m_flPlaybackRate"), pose, seq_all: all("m_nSequence"), cycle_all: all("m_flCycle"), rate_all: all("m_flPlaybackRate"), pose_all }
+                let layers = (0..MAX_OVERLAYS).map(|k| ["m_nSequence", "m_flCycle", "m_flPrevCycle", "m_flWeight", "m_nOrder"].map(|f| all(&format!("m_AnimOverlay.{k:03}.{f}")))).collect();
+                AnimIdx { layer_count: all("lengthprop15"), layers, seq: one("m_nSequence"), cycle: one("m_flCycle"), rate: one("m_flPlaybackRate"), pose, seq_all: all("m_nSequence"), cycle_all: all("m_flCycle"), rate_all: all("m_flPlaybackRate"), pose_all }
             })
             .collect()
     })
@@ -933,6 +937,20 @@ impl Game {
         }
         if changed {
             let _ = 0;
+        }
+    }
+
+    /// Copies the gestures of an NPC or of a nextbot to the properties that the clients receive. Players have none of these.
+    fn send_layers(&mut self, idx: usize) {
+        let Some(a) = self.aidx(idx).map(|(a, _)| a).filter(|a| !a.layer_count.is_empty()) else { return };
+        let Some(layers) = self.anim_ent_ref(idx).map(|e| e.layers.clone()) else { return };
+        self.aset(idx, &a.layer_count, Value::Int(layers.len().min(MAX_OVERLAYS) as i32));
+        for (l, [seq, cycle, prev, weight, order]) in layers.iter().zip(&a.layers) {
+            self.aset(idx, seq, Value::Int(l.sequence));
+            self.aset(idx, cycle, Value::Float(l.cycle.clamp(0.0, 1.0)));
+            self.aset(idx, prev, Value::Float(l.prev_cycle.clamp(0.0, 1.0)));
+            self.aset(idx, weight, Value::Float(l.weight.clamp(0.0, 1.0)));
+            self.aset(idx, order, Value::Int(l.order.clamp(0, MAX_OVERLAYS as i32)));
         }
     }
 
@@ -1364,6 +1382,11 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
             }
         }
         "frameadvance" => g.anim_frame_advance(idx),
+        "layersadvance" => {
+            if let Some(st) = g.studio_for(idx) {
+                g.overlay_frame_advance(idx, &st, f as f32, now);
+            }
+        }
         "simtime" => {
             if let Some(e) = g.anim_ent(idx) {
                 e.simtime = if f > 0.0 { f } else { now };
@@ -1445,5 +1468,27 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
         }
         _ => return None,
     }
+    if what.contains("layer") || matches!(what, "frameadvance" | "removeallgestures") && g.anim_ent_ref(idx).is_some_and(|e| !e.layers.is_empty()) {
+        g.send_layers(idx);
+    }
     Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clients get the gestures of an NPC, and their progress when it thinks.
+    #[test]
+    fn gestures_reach_the_clients() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CNPC_Barney").or_else(|| g.world.class_index("CAI_BaseNPC")).unwrap();
+        g.world.spawn_at(100, class, None);
+        let layer = Overlay { flags: ANIM_LAYER_ACTIVE, sequence: 7, weight: 1.0, order: 0, ..Overlay::new(0.0) };
+        g.anim_ent(100).unwrap().layers = vec![layer, Overlay::new(0.0)];
+        engine_set(&mut g, 100, "anim:layer:0:cycle", &EVal::Float(0.5));
+        let sent = ["lengthprop15", "m_AnimOverlay.000.m_nSequence", "m_AnimOverlay.000.m_flCycle", "m_AnimOverlay.000.m_flWeight", "m_AnimOverlay.001.m_nOrder"].map(|k| g.world.get(100, k).cloned());
+        assert_eq!(sent, [Some(Value::Int(2)), Some(Value::Int(7)), Some(Value::Float(0.5)), Some(Value::Float(1.0)), Some(Value::Int(MAX_OVERLAYS as i32))]);
+    }
 }

@@ -13,6 +13,7 @@ local floor, abs, min, max, random = math.floor, math.abs, math.min, math.max, m
 local sin, cos, rad, deg, atan2, sqrt = math.sin, math.cos, math.rad, math.deg, math.atan2, math.sqrt
 local band, bor = bit.band, bit.bor
 
+local DMG_CRUSH, DMG_SLASH, DMG_BURN, DMG_VEHICLE, DMG_CLUB, DMG_SHOCK, DMG_ACID, DMG_PHYSGUN, DMG_DIRECT, DMG_SNIPER = 1, 4, 8, 16, 128, 256, 1048576, 8388608, 268435456, 1073741824
 local DMG_GENERIC, DMG_BULLET, DMG_BLAST, DMG_NEVERGIB, DMG_AIRBOAT, DMG_DISSOLVE, DMG_NOFORCE, DMG_BUCKSHOT = 0, 2, 64, 4096, 33554432, 67108864, 2048, 536870912
 local MASK_SHOT, MASK_NPCSOLID = 1174421507, 33701899
 local FL_NOTARGET = 65536
@@ -41,10 +42,300 @@ do
 		npc_antlionguard = function(dmg, t)
 			if band(t, DMG_BUCKSHOT) ~= 0 then dmg:ScaleDamage(0.5) elseif band(t, DMG_BULLET) ~= 0 then dmg:ScaleDamage(0.25) end
 		end,
+		-- Its chest and its belly resist, and group 10 is its head behind a plate that stops 20 damage.
+		npc_vortigaunt = function(dmg, t, group)
+			if band(t, DMG_SHOCK) ~= 0 and is_class(dmg:GetAttacker(), "npc_vortigaunt") then dmg:SetDamage(0.01) end
+			if (group == 2 or group == 3) and band(t, bor(DMG_BULLET, DMG_SLASH, DMG_BLAST)) ~= 0 then dmg:ScaleDamage(0.5) end
+			if group ~= 10 then return end
+			if band(t, bor(DMG_BULLET, DMG_SLASH, DMG_CLUB)) ~= 0 then dmg:SetDamage(max(dmg:GetDamage() - 20, 0.01)) end
+			return true, 1
+		end,
+		npc_rollermine = function(dmg, t) if band(t, bor(DMG_BULLET, DMG_CLUB)) ~= 0 then dmg:SetDamageForce(dmg:GetDamageForce() * 20) end end,
 	}
+	local HUMANOID = { npc_combine_s = true, npc_metropolice = true, npc_citizen = true, npc_alyx = true, npc_barney = true, npc_monk = true, npc_eli = true, npc_kleiner = true, npc_mossman = true, npc_magnusson = true, npc_breen = true, npc_vortigaunt = true, npc_hunter = true }
+	local ZOMBIES = { "npc_zombie", "npc_zombie_torso", "npc_fastzombie", "npc_fastzombie_torso", "npc_poisonzombie", "npc_zombine" }
+	for _, c in ipairs(ZOMBIES) do
+		TRACED[c] = function(dmg, t, group, st)
+			if st and group == 1 then st.headshot = true end
+			if band(t, DMG_BUCKSHOT) ~= 0 then dmg:ScaleDamage(0.625) end
+		end
+	end
+	-- The shot of a gravity gun kills a bird, and takes a third of the health of a headcrab.
+	for c, part in pairs({ npc_crow = 1, npc_pigeon = 1, npc_seagull = 1, npc_headcrab = 3, npc_headcrab_fast = 3, npc_headcrab_black = 3 }) do
+		TRACED[c] = function(dmg, t, _, st) if st and band(t, DMG_PHYSGUN) ~= 0 then dmg:SetDamage(st.e:GetMaxHealth() / part) end end
+	end
 	E.npc_traced = function(ent, dmg, group)
-		local f = TRACED[ent:GetClass()]
-		return not f or f(dmg, dmg:GetDamageType(), group) ~= false
+		local st = N.NPCS[IDX[ent] or -1]
+		if st then st.hitgroup = group end
+		local class = st and st.class or ent:GetClass()
+		local f = TRACED[class]
+		if f then
+			local through, other = f(dmg, dmg:GetDamageType(), group, st)
+			if through == false then return false end
+			group = other or group
+		end
+		-- A hit on the head by a player it hates, never saw and has within 360 units kills any of these at once (CAI_BaseHumanoid).
+		local by = dmg:GetAttacker()
+		if group == 1 and st and HUMANOID[class] and IsValid(by) and by:IsPlayer() and by ~= st.enemy and not st.mem[by] and st.npcstate ~= 4
+			and N.disp(st, by) == D_HT and by:GetPos():DistToSqr(ent:GetPos()) <= 360 * 360 then dmg:SetDamage(ent:Health()) end
+		return true, group
+	end
+	-- What is left of a wound after the hooks, with or without a trace.
+	local function set_resist(classes, f) for _, c in ipairs(classes) do DEFS[c].resist = f end end
+	set_resist(ZOMBIES, function(st, dmg, amt)
+		local t, head = dmg:GetDamageType(), st.headshot
+		st.headshot = nil
+		if band(t, DMG_BURN) ~= 0 then
+			-- One that burns only suffers from its own flames; the others catch fire after a tenth of their health in 5 seconds.
+			if st.e:IsOnFire() then return band(t, DMG_DIRECT) ~= 0 and amt or 0 end
+			local now = CurTime()
+			st.burnt = (now < (st.burnt_until or 0) and st.burnt or 0) + amt
+			st.burnt_until = now + 5
+			if st.burnt >= st.e:GetMaxHealth() * 0.1 then st.e:Ignite(100) end
+		end
+		-- Bullets do half of their damage outside the head, those of a shotgun or of a sniper aside.
+		return not head and band(t, bor(DMG_BULLET, DMG_BUCKSHOT, DMG_SNIPER)) == DMG_BULLET and amt * 0.5 or amt
+	end)
+	set_resist({ "npc_headcrab", "npc_headcrab_fast", "npc_headcrab_black" }, function(st, dmg, amt)
+		local t = dmg:GetDamageType()
+		if band(t, DMG_ACID) ~= 0 then amt = 0 end
+		if band(t, DMG_CLUB) ~= 0 then amt = st.e:Health() end
+		if band(t, DMG_BLAST) ~= 0 and random(0, 1) == 0 then st.e:Ignite(30) end
+		if band(t, DMG_BURN) ~= 0 then
+			amt = amt * 0.25
+			st.e:Ignite(30)
+		end
+		return amt
+	end)
+	set_resist({ "npc_barnacle" }, function(st, dmg, amt)
+		if band(dmg:GetDamageType(), DMG_CLUB) ~= 0 then amt = st.e:Health() end
+		return is_class(dmg:GetAttacker(), "npc_alyx") and amt * 2 or amt
+	end)
+	local function no_crush_no_burn(_, dmg, amt) return band(dmg:GetDamageType(), bor(DMG_CRUSH, DMG_BURN)) ~= 0 and 0 or amt end
+	set_resist({ "npc_vortigaunt" }, no_crush_no_burn)
+	-- A wound takes a quarter of the health of these at most, unless an object crushes them.
+	set_resist({ "npc_alyx", "npc_barney", "npc_monk" }, function(st, dmg, amt)
+		local t = dmg:GetDamageType()
+		if st.class == "npc_alyx" then amt = no_crush_no_burn(st, dmg, amt) end
+		return t ~= DMG_GENERIC and band(t, DMG_CRUSH) == 0 and min(amt, st.e:GetMaxHealth() * 0.25) or amt
+	end)
+	set_resist({ "npc_manhack" }, function(st, dmg, amt)
+		local t = dmg:GetDamageType()
+		if game.GetAmmoName(dmg:GetAmmoType()) == "SniperRound" then amt = floor(st.e:GetMaxHealth() / 2) end
+		return band(t, DMG_PHYSGUN) ~= 0 and 1 or band(t, DMG_AIRBOAT) ~= 0 and st.e:Health() or band(t, DMG_CLUB) ~= 0 and amt * 1.5 or amt
+	end)
+	-- An object only hurts these two when a player threw it. A vehicle does more to a hunter.
+	set_resist({ "npc_hunter" }, function(_, dmg, amt)
+		local t = dmg:GetDamageType()
+		if band(t, DMG_CRUSH) == 0 then return amt end
+		local vehicle = band(t, DMG_VEHICLE) ~= 0
+		if not vehicle and not E.physics_attacker(dmg:GetInflictor(), 4) then return 0 end
+		if amt < 10 then return 0 end
+		return vehicle and amt * setting("sk_hunter_vehicle_damage_scale", 2.2) or amt
+	end)
+	set_resist({ "npc_antlionguard" }, function(st, dmg, amt)
+		local t, by = dmg:GetDamageType(), dmg:GetAttacker()
+		if by ~= st.e and is_class(by, "npc_antlionguard") then return 0 end
+		if band(t, DMG_CRUSH) == 0 then return setting("skill", 1) >= 3 and amt * 0.75 or amt end
+		if band(t, DMG_VEHICLE) == 0 and not E.physics_attacker(dmg:GetInflictor(), 4) then return 0 end
+		return min(amt, 100)
+	end)
+	-- Some allies heal by themselves: 5 points per second, as measured on stock, and a third of it on the hardest skill.
+	for _, c in ipairs({ "npc_alyx", "npc_barney", "npc_monk" }) do DEFS[c].heals = true end
+	function E.ally_heal(st, now)
+		local hp, full, last = st.e:Health(), st.e:GetMaxHealth(), st.healed or now
+		st.healed = now
+		if hp >= full then return end
+		local got = (st.heal_part or 0) + (now - last) * 1.5 / max(setting("sk_ally_regen_time", 0.3003), 0.01) / (setting("skill", 1) >= 3 and 3 or 1)
+		local whole = floor(got)
+		st.heal_part = got - whole
+		if whole > 0 then st.e:SetHealth(min(hp + whole, full)) end
+	end
+
+	-- Fire. False: this one does not burn.
+	local IS_ZOMBIE = {}
+	for _, c in ipairs(ZOMBIES) do IS_ZOMBIE[c] = true end
+	local ON_FIRE = { npc_combine_s = { idle = "ACT_COMBINE_BUGBAIT", angry = "ACT_COMBINE_BUGBAIT" }, npc_metropolice = { idle = "ACT_IDLE_ON_FIRE", angry = "ACT_IDLE_ON_FIRE" } }
+	for _, c in ipairs(ZOMBIES) do ON_FIRE[c] = { idle = "ACT_IDLE_ON_FIRE", angry = "ACT_IDLE_ON_FIRE", ACT_IDLE = "ACT_IDLE_ON_FIRE" } end
+	function E.npc_ignites(e)
+		local st = N.NPCS[IDX[e] or -1]
+		if not st or st.dead then return true end
+		if st.class == "npc_manhack" then return false end
+		if st.class == "npc_antlion" or st.class == "npc_antlion_worker" then
+			local d = DamageInfo()
+			d:SetDamage(e:Health() + 1) d:SetAttacker(e) d:SetInflictor(e)
+			e:TakeDamageInfo(d)
+			return false
+		end
+		if not e:IsOnFire() and IS_ZOMBIE[st.class] then e:SetHealth(min(e:Health(), floor(5 * (8 + random() * 4)))) end
+		st.lit = true
+		return true
+	end
+	function E.burning_act(st, key)
+		if not st.e:IsOnFire() then st.lit = nil return key end
+		local acts = ON_FIRE[st.class]
+		local act = acts and acts[key]
+		return act and N.has_act(st, act) and act or key
+	end
+
+	-- The push of a wound on an NPC that is a physics object, and the types of damage that do not push.
+	local STILL = bor(DMG_CRUSH, DMG_BURN, 32, 2048, 16384, 32768, 65536, 131072, 262144, 524288, DMG_ACID, 2097152, DMG_PHYSGUN, 16777216)
+	local function push(e, dmg, scale)
+		local t, ph = dmg:GetDamageType(), e:GetPhysicsObject()
+		if t == DMG_GENERIC or band(t, STILL) ~= 0 or not IsValid(ph) or e:IsPlayerHolding() then return end
+		ph:ApplyForceOffset(dmg:GetDamageForce() * scale, dmg:GetDamagePosition())
+	end
+	local function toss(ph) if IsValid(ph) then ph:AddAngleVelocity(V(random(-400, 400), random(-400, 400), random(-400, 400))) end end
+
+	local TURRET = DEFS.npc_turret_floor
+	local function deploy(st, now)
+		st.turret_state, st.last_target = "opening", now
+		N.play(st, "open", true)
+		st.open_at = now + N.seq_dur(st)
+		st.e:EmitSound("NPC_FloorTurret.Deploy")
+	end
+	-- Nothing hurts a floor turret, but bullets, blasts and above all blows push it, and wake it.
+	TURRET.resist = function(st, dmg)
+		local t, now = dmg:GetDamageType(), CurTime()
+		local blow = band(t, bor(DMG_SLASH, DMG_CLUB)) ~= 0
+		if blow then st.unsteady = now + 2 end
+		push(st.e, dmg, (blow or band(t, DMG_BLAST) ~= 0) and 2 or band(t, bor(DMG_BULLET, DMG_BUCKSHOT)) == DMG_BULLET and 2.5 or 1)
+		st.last_target = now
+		if not st.down and (st.turret_state or "closed") == "closed" then deploy(st, now) end
+		return 0, true
+	end
+	-- On its side, it shoots at random for two seconds, closes and counts as dead until somebody puts it upright again. One
+	-- of the citizens does not shoot, and beeps for help. True while it is down.
+	local WILD = { ammo = "Pistol", spread = 0.1743, tracer = "AR2Tracer" }
+	function E.turret_down(st, now)
+		local e, d = st.e, st.down
+		local i = st.idx
+		if e:GetUp().z >= 0.5 then
+			if not d then return false end
+			st.down, st.npcstate = nil, 1
+			E.setint(i, "prop:m_lifeState", 0)
+			e:SetCollisionGroup(0)
+			deploy(st, now)
+			return false
+		end
+		if not d then
+			if e:IsPlayerHolding() then return false end
+			d = { wild = now + 2 + random() * 0.5 }
+			st.down, st.npcstate, st.firing, st.lookat = d, 7, false, nil
+			N.set_enemy(st, NULL, now)
+			E.setint(i, "prop:m_lifeState", 2)
+			e:EmitSound("NPC_FloorTurret.Alarm")
+		end
+		local ours = st.cls == 2
+		if now < d.wild then
+			if ours then return true end
+			N.play(st, "fire")
+			N.set_pose(st, "aim_yaw", random(-60, 60))
+			N.set_pose(st, "aim_pitch", random(-15, 15))
+			local id = e:LookupAttachment("eyes")
+			local at = id > 0 and e:GetAttachment(id)
+			e:EmitSound("NPC_FloorTurret.ShotSounds")
+			E.shoot_wild(st, at and at.Pos or N.center_of(e), at and at.Ang:Forward() or e:GetForward(), WILD)
+		elseif not d.closed then
+			N.set_pose(st, "aim_yaw", 0)
+			N.set_pose(st, "aim_pitch", 0)
+			e:EmitSound("NPC_FloorTurret.Die")
+			e:EmitSound("NPC_FloorTurret.Retract")
+			N.play(st, "close", true)
+			d.closed = now + N.seq_dur(st)
+			E.setint(i, "prop:m_lifeState", 1)
+			__lemni_hrun("OnNPCKilled", e, NULL, NULL)
+		elseif not d.off then
+			if now < d.closed then return true end
+			d.off = true
+			N.play(st, "closed")
+			e:SetCollisionGroup(2)
+			M.fire_output(e, "OnTipped", e)
+		elseif ours and now >= (d.beep or 0) then
+			d.beep = now + 0.5
+			e:EmitSound("NPC_FloorTurret.AlarmPing")
+		end
+		return true
+	end
+
+	-- Fire and explosions set off a rollermine a moment later; those of another rollermine only make it hop.
+	local function hop(st, now)
+		local ph = st.e:GetPhysicsObject()
+		if now < (st.next_hop or 0) or not IsValid(ph) then return end
+		st.next_hop = now + 2
+		ph:ApplyForceCenter(V(0, 0, 300 * ph:GetMass()))
+		toss(ph)
+	end
+	DEFS.npc_rollermine.resist = function(st, dmg)
+		local e, t, by = st.e, dmg:GetDamageType(), dmg:GetAttacker()
+		if band(t, DMG_BURN) == 0 then
+			push(e, dmg, 1)
+			toss(e:GetPhysicsObject())
+		end
+		if band(t, bor(DMG_BURN, DMG_BLAST)) == 0 or st.fuse then return 0, true end
+		if is_class(by, st.class) then
+			st.dazed = CurTime() + setting("sk_rollermine_stun_delay", 1)
+			hop(st, CurTime())
+			return 0, true
+		end
+		st.fuse = true
+		timer.Simple(0.1 + random() * 0.4, function()
+			if not IsValid(e) or st.dead then return end
+			hop(st, CurTime())
+			e:EmitSound("NPC_RollerMine.Hurt")
+			timer.Simple(0.5, function()
+				if not IsValid(e) or st.dead then return end
+				local x = ents.Create("env_explosion")
+				x:SetPos(N.center_of(e))
+				x:SetKeyValue("spawnflags", "1") -- no damage: the mine does it
+				x:SetKeyValue("iMagnitude", "25")
+				x:Spawn()
+				x:Fire("Explode")
+				util.BlastDamage(e, e, N.center_of(e), 128, 25)
+				local d = DamageInfo()
+				d:SetDamage(1) d:SetAttacker(e) d:SetInflictor(e)
+				N.die(st, d)
+			end)
+		end)
+		return 0, true
+	end
+	DEFS.npc_rollermine.died = function(st) st.e:Remove() return true end
+	-- How each class takes a wound: whether it counts at all, and whether it is a heavy one (IsLightDamage and IsHeavyDamage).
+	local WOUND = {
+		npc_antlion = function(st, amt) return amt > 3 and random(0, 1) == 1, amt > 20 end,
+		npc_antlionguard = function(st, amt, t) return false, band(t, DMG_BLAST) ~= 0 and amt > 25 or band(t, DMG_CRUSH) ~= 0 and amt >= 20 and st.e:Health() > st.e:GetMaxHealth() * 0.25 end,
+		npc_metropolice = function(st, amt, t) return true, amt > 20 or band(t, DMG_BULLET) ~= 0 end,
+		npc_hunter = function(st, amt)
+			local now = CurTime()
+			if amt < 45 or amt < 180 and now < (st.next_heavy or 0) then return true, false end
+			st.next_heavy = now + 15 + random() * 10
+			return true, true
+		end,
+		npc_zombie = function(st, amt, t)
+			if band(t, DMG_BUCKSHOT) ~= 0 and amt > st.e:GetMaxHealth() / 3 then return true, true end
+			if band(t, bor(DMG_BULLET, DMG_BUCKSHOT)) ~= 0 and not st.conds.COND_CAN_MELEE_ATTACK1 and random() > 0.5 then
+				if random() > 0.75 then st.flinched = false end
+				return true, true
+			end
+			return true, amt > 20
+		end,
+	}
+	WOUND.npc_antlion_worker = WOUND.npc_antlion
+	function E.wound(st, dmg, amt)
+		local f = WOUND[st.class]
+		if f then return f(st, amt, dmg:GetDamageType()) end
+		return true, amt > 20
+	end
+	-- A hunter flinches to the side that the blow pushes it to.
+	function E.hunter_flinch(st, dmg)
+		local now = CurTime()
+		if now < (st.next_shake or 0) then st.next_shake = now + 0.3 + random() * 0.7 return end
+		local fwd, way = st.e:GetForward(), dmg:GetDamageForce():GetNormalized()
+		local dot = fwd:Dot(way)
+		local side = dot > 0.707 and "N" or dot < -0.707 and "S" or fwd:Cross(way).z > 0 and "W" or "E"
+		if st.shake == side and now < (st.shake_until or 0) then return end
+		st.shake, st.shake_until = side, now + E.gesture(st, "ACT_HUNTER_FLINCH_" .. side)
+		st.next_shake = now + 0.3 + random() * 0.7
 	end
 end
 
@@ -169,6 +460,8 @@ local function shoot(st, src, dir, gun)
 	util.Effect("Impact", ed)
 	if gun.impact then util.Effect(gun.impact, ed) end
 end
+
+E.shoot_wild = shoot
 
 local function muzzle_flash(st, name, src, att)
 	local ed = EffectData()
@@ -752,8 +1045,8 @@ define("npc_combinedropship", {
 -- The hunter keeps the schedules of npc_ai.lua. Its ranged attack is a volley of flechettes.
 do
 local HUNTER = DEFS.npc_hunter
-HUNTER.zap = { range = 1200 } -- hunter_flechette_max_range; it tells npc_ai.lua that a ranged attack exists
-local PLANT, RAISE, REST = 0.85, 0.45, 2.4
+HUNTER.zap = { min = 100, range = 1200, dot = 0.8 } -- hunter_flechette_min_range, hunter_flechette_max_range; it tells npc_ai.lua that a ranged attack exists
+local PLANT, RAISE = 0.85, 0.45
 
 HUNTER.tick = function(st, now)
 	local v = st.volley
@@ -802,22 +1095,12 @@ AI.T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	local first = now + plant + RAISE
 	local over = first + count * 0.1
 	st.volley = { target = en, raise = now + plant, next = first, left = count, shots = 0, side = random(2) == 1 and 1 or -1 }
-	st.next_volley = over + REST + random()
+	st.next_attack = over + 1 + random()
 	ACTIVE[st] = true
 	-- `attack` keeps the scheduler from playing another animation over this one.
 	st.attack = { kind = "volley", done = over }
-	st.ts = { until_t = over, face_enemy = true }
+	st.ts = { until_t = over + 0.4 + random() * 0.2, face_enemy = true }
 	return nil
-end
-
-local base_select = AI.CLASS.npc_hunter.select
-AI.CLASS.npc_hunter.select = function(st)
-	local c = st.conds
-	if c and c.COND_CAN_RANGE_ATTACK1 then
-		if c.COND_CAN_MELEE_ATTACK1 and not st.volley then return "SCHED_MELEE_ATTACK1" end
-		if st.volley or CurTime() < (st.next_volley or 0) then return "SCHED_COMBAT_FACE" end
-	end
-	return base_select(st)
 end
 end
 

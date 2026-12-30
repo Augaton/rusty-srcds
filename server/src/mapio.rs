@@ -275,6 +275,7 @@ impl Server {
             g.drop_stale_entity_state();
             g.transmit_override.clear();
             g.prevent_transmit.clear();
+            g.see_past.clear();
             g.player_resource = None;
             g.outbox.clear();
             g.pending_created.clear();

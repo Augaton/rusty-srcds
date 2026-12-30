@@ -155,6 +155,7 @@ pub fn nav_command(g: &mut Game, cmd: &str, args: &[f32]) -> Option<String> {
                 end: [args[0], args[1], args[2] - 32768.0],
                 mask: MASK_NPCSOLID_BRUSHONLY,
                 world_only: true,
+                sight: false,
                 ..Default::default()
             };
             let h = crate::trace::trace(g, &q);

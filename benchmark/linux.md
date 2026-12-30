@@ -78,29 +78,46 @@ A regular server gives 15.2 ms.
 | 3000 frozen props, one player | 228 to 230 MB | 255 to 257 MB | 200 to 203 MB | 201 MB |
 | Idle with one bot | 189 to 191 MB | 211 MB | 163 to 168 MB | 164 MB |
 
-## NPCs that fight, 1.3.4
+<a id="npcs-that-fight-134"></a>
+## NPCs that fight, 1.3.7
 
-Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. Two camps fight in front of 8 players, and nobody dies. Each server had 2 threads (1 core), both on the same computer. Each number is the middle one of three runs of 10 seconds. Other programs ran on that computer, so differences of a few percent mean nothing. Stock 32-bit was not measured.
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 29 December 2026. Two camps fight in front of 8 players, and nobody dies. Each server had 2 threads (1 core), both on the same computer. Each number is the average of two runs of 10 seconds. Other programs ran on that computer, so differences of a few percent mean nothing. Stock 32-bit was not measured. The two lines of DrGBase come from version 1.3.4, on 28 December: each number is the middle one of three runs.
 
 - **VJ Base** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=131759821)), **ZBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3146473253)) and **DrGBase** ([workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=1560118657)) are the versions of December 2026 from their GitHub repositories.
 - VJ Base and ZBase humans carry weapons and look for cover, creatures only bite. The AI of VJ Base is written in Lua. ZBase adds Lua code to the NPCs of the engine. DrGBase uses NextBots, with its own zombies, antlions and headcrabs.
 
 | | Stock 64-bit CPU | Rusty CPU | Stock 64-bit, 99% of ticks under | Rusty, 99% of ticks under | Stock 64-bit, longest tick | Rusty, longest tick |
 |---|---:|---:|---:|---:|---:|---:|
-| 40 HL2 soldiers and citizens | 53% | 18% | 15.2 ms | 15.9 ms | 17 ms | 22 ms |
-| 120 HL2 soldiers and citizens | 116% | 35% | 24.4 ms | 15.5 ms | 26 ms | 21 ms |
-| 40 VJ Base humans | 71% | 33% | 23.5 ms | 16.6 ms | 26 ms | 23 ms |
-| 120 VJ Base humans | 106% | 71% | 66.3 ms | 18.2 ms | 74 ms | 20 ms |
-| 40 VJ Base creatures | 39% | 19% | 15.3 ms | 16.1 ms | 17 ms | 18 ms |
-| 120 VJ Base creatures | 98% | 39% | 31.4 ms | 15.7 ms | 37 ms | 17 ms |
-| 40 ZBase humans | 69% | 25% | 19.3 ms | 20.5 ms | 26 ms | 22 ms |
-| 120 ZBase humans | 107% | 52% | 62.6 ms | 20.4 ms | 78 ms | 38 ms |
-| 40 ZBase creatures | 37% | 15% | 16.5 ms | 17.9 ms | 19 ms | 19 ms |
-| 120 ZBase creatures | 95% | 23% | 18.7 ms | 16.9 ms | 21 ms | 18 ms |
-| 40 DrGBase NextBots | 34% | 21% | 35.2 ms | 16.1 ms | 43 ms | 17 ms |
-| 120 DrGBase NextBots | 89% | 46% | 152.9 ms | 15.6 ms | 220 ms | 18 ms |
+| 40 HL2 soldiers and citizens | 48% | 29% | 15.1 ms | 16.0 ms | 16 ms | 17 ms |
+| 120 HL2 soldiers and citizens | 117% | 49% | 26.6 ms | 15.5 ms | 34 ms | 17 ms |
+| 40 HL2 zombies and citizens | 43% | 28% | 15.1 ms | 16.0 ms | 17 ms | 19 ms |
+| 120 HL2 zombies and citizens | 118% | 55% | 24.1 ms | 15.6 ms | 28 ms | 19 ms |
+| 40 VJ Base humans | 69% | 45% | 20.8 ms | 17.6 ms | 34 ms | 35 ms |
+| 120 VJ Base humans | 107% | 99% | 64.0 ms | 24.5 ms | 70 ms | 29 ms |
+| 40 VJ Base creatures | 38% | 20% | 15.2 ms | 15.9 ms | 18 ms | 17 ms |
+| 120 VJ Base creatures | 97% | 41% | 29.5 ms | 15.4 ms | 35 ms | 16 ms |
+| 40 ZBase humans | 69% | 42% | 18.4 ms | 22.4 ms | 20 ms | 28 ms |
+| 120 ZBase humans | 108% | 81% | 58.6 ms | 28.2 ms | 69 ms | 37 ms |
+| 40 ZBase creatures | 36% | 24% | 16.4 ms | 19.0 ms | 17 ms | 23 ms |
+| 120 ZBase creatures | 93% | 41% | 16.9 ms | 17.9 ms | 19 ms | 21 ms |
+| 40 DrGBase NextBots, 1.3.4 | 34% | 21% | 35.2 ms | 16.1 ms | 43 ms | 17 ms |
+| 120 DrGBase NextBots, 1.3.4 | 89% | 46% | 152.9 ms | 15.6 ms | 220 ms | 18 ms |
 
-The two servers do not do exactly the same work. With 40 and 120 NPCs, the HL2 soldiers and citizens fired 5% and 12% fewer shots on Rusty, the VJ Base humans 13% and 26% fewer, and the ZBase humans 9% more and 15% fewer. The ZBase creatures struck a third less often, and the DrGBase NextBots about 15% less. The VJ Base creatures struck about as often as on stock.
+The two servers do not do exactly the same work. This is what the NPCs did on Rusty compared with stock:
+
+| | 40 NPCs | 120 NPCs |
+|---|---:|---:|
+| HL2 soldiers and citizens, shots | -8% | +3% |
+| HL2 zombies and citizens, shots | -23% | +5% |
+| VJ Base humans, shots | -1% | -4% |
+| VJ Base creatures, blows | +57% | +60% |
+| ZBase humans, shots | -10% | +20% |
+| ZBase creatures, blows | +3% | -8% |
+| DrGBase NextBots, blows, 1.3.4 | -15% | -15% |
+
+Two runs of the same fight differ by up to 50%, so only the large and repeated differences mean something: the VJ Base creatures struck more often than on stock in both runs.
+
+NPCs cost more CPU than on Rusty 1.3.4, where the same lines gave 18%, 35%, 33%, 71%, 19%, 39%, 25%, 52%, 15% and 23% (without the zombies and DrGBase). They did less there: they fired and struck less often, and chose their enemies, reloaded and took cover in a simpler way than on stock.
 
 DrGBase updates the AI of all its NextBots in the same tick, once per second, on the stock server: these are its long ticks. Rusty spreads this work over the second.
 

@@ -458,6 +458,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 filter: filter.map(|f| f.sequence_values::<f64>().flatten().map(|x| x as u32).collect()).unwrap_or_default(),
                 ignore_world: flags.unwrap_or(0) & 1 != 0,
                 world_only: flags.unwrap_or(0) & 2 != 0,
+                sight: flags.unwrap_or(0) & 4 != 0,
             };
             let h = c.engine.lock().trace(&q);
             let t = lua.create_table()?;
@@ -505,6 +506,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 },
                 ignore_world: flags & 1 != 0,
                 world_only: flags & 2 != 0,
+                sight: flags & 4 != 0,
             };
             let h = c.engine.lock().trace(&q);
             let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);
@@ -534,6 +536,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 },
                 ignore_world: flags.unwrap_or(0) & 1 != 0,
                 world_only: flags.unwrap_or(0) & 2 != 0,
+                sight: flags.unwrap_or(0) & 4 != 0,
             };
             let h = c.engine.lock().trace(&q);
             let put = |i: usize, v: f64| TRACE_BUF[i].store(v.to_bits(), Relaxed);
@@ -797,6 +800,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     crate::iload(&lua, include_str!("npc_base.lua"), "=lemni_npc_base").exec()?;
     crate::iload(&lua, include_str!("entity_api.lua"), "=lemni_entity_api").exec()?;
     crate::iload(&lua, include_str!("flight.lua"), "=lemni_flight").exec()?;
+    crate::iload(&lua, include_str!("projectiles.lua"), "=lemni_projectiles").exec()?;
     crate::iload(&lua, include_str!("kvtempl.lua"), "=lemni_kvtempl").exec()?;
     crate::iload(&lua, include_str!("player_api.lua"), "=lemni_player_api").exec()?;
     crate::iload(&lua, include_str!("stockcmds.lua"), "=lemni_stockcmds").exec()?;

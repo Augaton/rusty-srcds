@@ -77,6 +77,53 @@ pub fn register_activity(name: &str) -> i32 {
     id
 }
 
+/// The animation events that every server knows, by number. The others get the next numbers when a model with them comes.
+const EVENTS: [&str; 46] = [
+    "AE_EMPTY", "AE_NPC_LEFTFOOT", "AE_NPC_RIGHTFOOT", "AE_NPC_BODYDROP_LIGHT",
+    "AE_NPC_BODYDROP_HEAVY", "AE_NPC_SWISHSOUND", "AE_NPC_180TURN", "AE_NPC_ITEM_PICKUP",
+    "AE_NPC_WEAPON_DROP", "AE_NPC_WEAPON_SET_SEQUENCE_NAME", "AE_NPC_WEAPON_SET_SEQUENCE_NUMBER", "AE_NPC_WEAPON_SET_ACTIVITY",
+    "AE_NPC_HOLSTER", "AE_NPC_DRAW", "AE_NPC_WEAPON_FIRE", "AE_CL_PLAYSOUND",
+    "AE_SV_PLAYSOUND", "AE_CL_STOPSOUND", "AE_START_SCRIPTED_EFFECT", "AE_STOP_SCRIPTED_EFFECT",
+    "AE_CLIENT_EFFECT_ATTACH", "AE_MUZZLEFLASH", "AE_NPC_MUZZLEFLASH", "AE_THUMPER_THUMP",
+    "AE_AMMOCRATE_PICKUP_AMMO", "AE_NPC_RAGDOLL", "AE_NPC_ADDGESTURE", "AE_NPC_RESTARTGESTURE",
+    "AE_NPC_ATTACK_BROADCAST", "AE_NPC_HURT_INTERACTION_PARTNER", "AE_NPC_SET_INTERACTION_CANTDIE", "AE_SV_DUSTTRAIL",
+    "AE_CL_CREATE_PARTICLE_EFFECT", "AE_CL_STOP_PARTICLE_EFFECT", "AE_CL_ADD_PARTICLE_EFFECT_CP", "AE_RAGDOLL",
+    "AE_CL_ENABLE_BODYGROUP", "AE_CL_DISABLE_BODYGROUP", "AE_CL_BODYGROUP_SET_VALUE", "AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN",
+    "AE_WPN_PRIMARYATTACK", "AE_WPN_INCREMENTAMMO", "AE_WPN_HIDE", "AE_WPN_UNHIDE",
+    "AE_WPN_PLAYWPNSOUND", "CL_EVENT_EJECTBRASS1",
+];
+
+fn private_events() -> &'static parking_lot::Mutex<Vec<String>> {
+    static P: OnceLock<parking_lot::Mutex<Vec<String>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+pub fn event_id(name: &str) -> i32 {
+    let same = |n: &str| n.eq_ignore_ascii_case(name);
+    if let Some(k) = EVENTS.iter().position(|n| same(n)) {
+        return k as i32;
+    }
+    private_events().lock().iter().position(|n| same(n)).map_or(-1, |k| (EVENTS.len() + k) as i32)
+}
+
+pub fn event_name(id: i32) -> Option<String> {
+    let k = usize::try_from(id).ok()?;
+    match EVENTS.get(k) {
+        Some(n) => Some(n.to_string()),
+        None => private_events().lock().get(k - EVENTS.len()).cloned(),
+    }
+}
+
+pub fn register_event(name: &str) -> i32 {
+    let id = event_id(name);
+    if id >= 0 {
+        return id;
+    }
+    let mut p = private_events().lock();
+    p.push(name.to_string());
+    (EVENTS.len() + p.len() - 1) as i32
+}
+
 pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
     let mut opts = lzma_rust2::LzmaOptions::with_preset(5);
     let mut dict: u32 = 1 << 12;
@@ -336,13 +383,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     })?)?;
     u.set("GetActivityIDByName", lua.create_function(|_, name: String| Ok(activity_id(&name)))?)?;
     u.set("GetActivityNameByID", lua.create_function(|_, id: f64| Ok(activity_name(id as i32)))?)?;
-    u.set("GetAnimEventIDByName", lua.create_function(|_, name: String| {
-        Ok(match name.to_ascii_uppercase().as_str() {
-            "AE_EMPTY" => 0,
-            _ => -1,
-        })
-    })?)?;
-    u.set("GetAnimEventNameByID", lua.create_function(|_, id: f64| Ok(if id as i32 == 0 { Some("AE_EMPTY") } else { None }))?)?;
+    u.set("GetAnimEventIDByName", lua.create_function(|_, name: String| Ok(event_id(&name)))?)?;
+    u.set("GetAnimEventNameByID", lua.create_function(|_, id: f64| Ok(event_name(id as i32)))?)?;
     u.set("SharedRandom", lua.create_function(|lua, (name, lo, hi, extra): (String, f64, f64, Option<f64>)| {
         let seed = ctx(lua).shared.lock().ext.prediction_seed;
         let add = extra.unwrap_or(0.0) as i32;

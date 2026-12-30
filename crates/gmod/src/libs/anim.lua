@@ -486,11 +486,12 @@ function EntityMeta:GetPoseParameterRange(p)
 	if not a then return 0, 1 end
 	return a, b
 end
+-- Anything but a number, the name of a sequence too, asks for the current sequence.
 function EntityMeta:SequenceDuration(seq)
 	local i = pidx(self)
+	if type(seq) ~= "number" then seq = self:GetSequence() end
 	if i then
-		if seq == nil then seq = self:GetSequence() end
-		local d = aget(i, "anim:duration:" .. floor(tonumber(seq) or 0))
+		local d = aget(i, "anim:duration:" .. floor(seq))
 		if d and d > 0 then return d end
 	end
 	return base_seqdur(self, seq)
@@ -553,6 +554,7 @@ function EntityMeta:AddLayeredSequence(seq, priority)
 	local i = pidx(self)
 	if not i then return -1 end
 	E.setnum(i, "anim:addlayer:" .. floor(tonumber(priority) or 0), floor(tonumber(seq) or 0))
+	E.LAYERED[i] = true
 	return aget(i, "anim:lastlayer") or -1
 end
 function EntityMeta:AddGestureSequence(seq, autokill)

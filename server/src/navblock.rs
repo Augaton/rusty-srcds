@@ -57,6 +57,7 @@ fn area_starts_solid(g: &Game, filter: &[u32], center: [f32; 3], sx: f32, sy: f3
         filter: filter.to_vec(),
         ignore_world: false,
         world_only: false,
+        sight: false,
     };
     crate::trace::trace(g, &q).startsolid
 }

@@ -759,7 +759,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
         near.clear();
         for (at, &(cidx, coi, cr)) in list.iter().enumerate() {
             // Without this flag the trace only stops at brush entities.
-            if (coi == 0 && q.mask & CONTENTS_MONSTER == 0) || q.filter.contains(&cidx) {
+            if (coi == 0 && q.mask & CONTENTS_MONSTER == 0) || q.filter.contains(&cidx) || (q.sight && (cidx as usize <= nplayers || g.see_past.contains(&cidx))) {
                 continue;
             }
             let mut enters = 0.0;
@@ -1390,7 +1390,7 @@ mod tests {
             let mut point = || [random(200) as f32 - 50.0, random(200) as f32 - 50.0, random(4) as f32 * 8.0];
             let (start, end) = (point(), point());
             let hull = [0.0, 3.0][round % 2];
-            let ask = |filter: Vec<u32>| trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-hull; 3], maxs: [hull; 3], mask: 0x200400B, filter, ignore_world: true, world_only: false });
+            let ask = |filter: Vec<u32>| trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-hull; 3], maxs: [hull; 3], mask: 0x200400B, filter, ignore_world: true, world_only: false, sight: false });
             let mut want = (1.0, -1, false);
             for &idx in &ids {
                 let r = ask(ids.iter().filter(|&&i| i != idx).map(|&i| i as u32).collect());
@@ -1404,6 +1404,26 @@ mod tests {
             inside += want.2 as usize;
         }
         assert!(hits > 100 && inside > 10, "{hits} hits, {inside} from the inside");
+    }
+
+    /// What an NPC sees: everything stops its line, except what does not hide.
+    #[test]
+    fn sight_passes_what_does_not_hide() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        for (idx, x) in [(100, 100.0), (101, 200.0)] {
+            g.world.spawn_at(idx, class, None);
+            g.world.set(idx, "m_vecOrigin", Value::Vector([x, 0.0, 0.0]));
+            g.world.set(idx, "m_vecMins", Value::Vector([-10.0; 3]));
+            g.world.set(idx, "m_vecMaxs", Value::Vector([10.0; 3]));
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+        }
+        g.see_past.insert(100);
+        let hit = |g: &Game, sight| trace(g, &TraceQuery { end: [300.0, 0.0, 0.0], mask: 0x2004041, ignore_world: true, sight, ..Default::default() }).entity;
+        assert_eq!((hit(&g, false), hit(&g, true)), (100, 101));
+        g.see_past.insert(101);
+        assert_eq!(hit(&g, true), -1);
     }
 
     #[test]
@@ -1434,7 +1454,7 @@ mod tests {
             let half = [0.0, 5.0][round % 2];
             let ax = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| crate::game::local_to_world(a, [0.0; 3], ang));
             let want = sweep_box_obb(start, end, [-half; 3], [half; 3], [0.0; 3], ax, mins, maxs).filter(|h| h.0 < 1.0 || h.2);
-            let r = trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-half; 3], maxs: [half; 3], mask: 0x200400B, filter: Vec::new(), ignore_world: true, world_only: false });
+            let r = trace(&g, &TraceQuery { collision_group: 0, start, end, mins: [-half; 3], maxs: [half; 3], mask: 0x200400B, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
             assert_eq!(want.is_some(), r.entity == idx as i32, "round {round}: {want:?}, {:?}", r.fraction);
             hits += want.is_some() as usize;
             far += (want.is_some() && along > 85.0) as usize;
@@ -1568,7 +1588,7 @@ mod tests {
         g.world.set(1, "m_fFlags", Value::Int(2));
         // From the side, at this distance from the middle and at this height: the entity hit and its hitgroup.
         let shoot = |x: f32, z: f32, half: f32, mask: i32| {
-            let r = trace(&g, &TraceQuery { collision_group: 0, start: [x, -100.0, z], end: [x, 100.0, z], mins: [-half; 3], maxs: [half; 3], mask, filter: Vec::new(), ignore_world: true, world_only: false });
+            let r = trace(&g, &TraceQuery { collision_group: 0, start: [x, -100.0, z], end: [x, 100.0, z], mins: [-half; 3], maxs: [half; 3], mask, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
             (r.entity, r.hitgroup)
         };
         const NOTHING: (i32, i32) = (-1, 0);
@@ -1619,7 +1639,7 @@ mod tests {
         let serial = g.world.ents[100].as_ref().unwrap().serial;
         g.anim.bone_cache.lock().insert(100, (g.anim_curtime(), serial, "large.mdl".into(), std::sync::Arc::new(vec![mdl::math::IDENTITY])));
         let shoot = |g: &Game, y: f32, half: f32| {
-            let r = trace(g, &TraceQuery { collision_group: 0, start: [-600.0, y, 0.0], end: [600.0, y, 0.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, filter: Vec::new(), ignore_world: true, world_only: false });
+            let r = trace(g, &TraceQuery { collision_group: 0, start: [-600.0, y, 0.0], end: [600.0, y, 0.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
             (r.entity, r.hitgroup)
         };
         // And a solid that follows the bone, on the other side.

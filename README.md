@@ -112,7 +112,7 @@ All the options and console commands are in [Configuration and console commands]
 
 ## Differences with the stock server
 
-The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.4: what was found by playing the same scenes on both servers. It is not a complete list.
+The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.7: what was found by playing the same scenes on both servers. It is not a complete list.
 
 **Binary modules**
 
@@ -121,9 +121,7 @@ The goal is to behave like the stock server, so that addons and maps need no cha
 **NPCs**
 
 - The strider does not walk and has no cannon, the hunter does not charge, and the attack helicopter drops no bombs. The large units leave no smoke when they are damaged.
-- Zombies take all the damage of buckshot, against 62.5% on stock.
-- The vortigaunt takes all the damage of bullets, slashes and explosions in the chest and stomach, against half on stock.
-- Crush damage (`DMG_CRUSH`) hurts hunters and antlion guards. On stock it does nothing to them.
+- The barnacle catches nobody.
 
 **Weapons**
 

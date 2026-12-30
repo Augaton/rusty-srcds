@@ -396,11 +396,11 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
         local function body(x, z)
-            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
+            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end }
         end
         function N.alive() return true end
         function N.disp() return D_HT end
-        function N.target_pos(e) return e:GetPos() end
+        function N.body_target(e) return e:GetPos() end
         function N.nearest_player() end
         function AI.test_shoot() return true end
         -- Fires at 100 s. Returns whether it can fire while the rocket flies and after, the rest it takes, and whether it wants to reload.
@@ -496,7 +496,8 @@ fn npc_schedules_answer_by_number() {
     e.run::<()>(
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL end
-        N.NPCS[NPC:EntIndex()] = { e = NPC, idx = NPC:EntIndex(), class = "npc_zombie", brain = "sched", def = {}, conds = {}, enemy = NULL }
+        function math.NormalizeAngle(a) return (a + 180) % 360 - 180 end
+        N.NPCS[NPC:EntIndex()] = { e = NPC, idx = NPC:EntIndex(), class = "npc_zombie", brain = "sched", def = {}, conds = {}, mem = {}, memory = {}, entrel = {}, classrel = {}, enemy = NULL, yaw = 0 }
         function SET(id) NPC:SetSchedule(id) return NPC:GetCurrentSchedule() end
         "#,
     );
@@ -508,9 +509,704 @@ fn npc_schedules_answer_by_number() {
     assert!(chase > 87.0 && !same && again == chase, "a zombie chases with its own schedule, which can be given back to it");
     assert!(e.run::<bool>("local id = ai.GetScheduleID('SCHED_ZOMBIE_CHASE_ENEMY') return SET(id) == id - 1000000000 and NPC:IsCurrentSchedule(id) and NPC:IsCurrentSchedule(id - 1000000000)"));
     assert_eq!(e.run::<(f64, bool)>("SET(SCHED_FORCED_GO) local before = NPC:IsCurrentSchedule(SCHED_FORCED_GO) NPC:ClearSchedule() return NPC:GetCurrentSchedule(), before"), (-1.0, true));
-    // Frozen by a condition, it stays so until the other one. In a script (state 4), it then waits for another schedule.
+    // Frozen by a condition, it stays so until the other one. Without a schedule, it then leaves the state of scripts (4).
     e.run::<()>("local st = N.NPCS[NPC:EntIndex()] st.npcstate = 4 function THINK() AI.maintain(st, 1) return NPC:GetCurrentSchedule() end");
-    assert_eq!(e.run::<(f64, f64, f64)>("NPC:SetCondition(COND.NPC_FREEZE) local a, b = THINK(), THINK() NPC:SetCondition(COND.NPC_UNFREEZE) return a, b, THINK()"), (73.0, 73.0, -1.0));
+    assert_eq!(e.run::<(f64, f64, f64)>("NPC:SetCondition(COND.NPC_FREEZE) local a, b = THINK(), THINK() NPC:SetCondition(COND.NPC_UNFREEZE) return a, b, THINK()"), (73.0, 73.0, 9.0), "SCHED_ALERT_STAND");
+    assert!(e.run::<f64>("return N.NPCS[NPC:EntIndex()].npcstate") != 4.0);
+}
+
+/// The Lua state with the two NPC tables, `N` and `AI`, and three entities: `NPC`, `A` and `B`.
+fn npc_env(name: &str) -> Env {
+    let e = env(name, cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let g = e.rt.lua.globals();
+    for (name, from) in [("N", "__lemni_npc"), ("AI", "__lemni_npc_ai"), ("I", "__lemni_int"), ("__lemni_metas", "__lemni_metas"), ("__lemni_mapapi_test", "__lemni_mapapi")] {
+        g.set(name, ienv.get::<mlua::Value>(from).unwrap()).unwrap();
+    }
+    let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
+    for (name, idx) in [("NPC", 205), ("A", 206), ("B", 207)] {
+        g.set(name, wrap.call::<mlua::Value>((idx, 1, "npc_test")).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local EM = __lemni_metas.Entity
+        I.E.serial, I.E.setint = function() return 1 end, function() end
+        function IsValid(e) return e ~= nil and e ~= NULL end
+        function GetConVar() end
+        POS, YAW = {}, {}
+        EM.GetPos = function(e) return POS[e] or Vector(0, 0, 0) end
+        EM.GetForward, EM.GetRight = function() return Vector(1, 0, 0) end, function() return Vector(0, -1, 0) end
+        EM.GetVelocity, EM.Health, EM.OBBMaxs = function() return Vector(0, 0, 0) end, function() return 100 end, function() return Vector(13, 13, 72) end
+        EM.WorldSpaceCenter = function(e) return e:GetPos() + Vector(0, 0, 36) end
+        EM.EyePos = function(e) return e:GetPos() + Vector(0, 0, 64) end
+        -- Puts an NPC of a class on the ground, and returns its state.
+        function PUT(e, class, x, y, more)
+            POS[e] = Vector(x, y or 0, 0)
+            local st = { e = e, idx = e:EntIndex(), class = class, brain = "sched", def = N.DEFS[class] or {}, cls = 0, yaw = 0, conds = {}, mem = {}, entrel = {}, classrel = {}, ignore = {}, memory = {}, npcstate = 3, eye = 64, enemy = NULL, mins = Vector(-13, -13, 0), maxs = Vector(13, 13, 72), lookdist = 2048, fovdot = 0.2, onground = true }
+            for k, v in pairs(more or {}) do st[k] = v end
+            N.NPCS[st.idx], N.ANIM[st.idx] = st, st
+            return st
+        end
+        "#,
+    );
+    e
+}
+
+/// An NPC shoots past the other enemies, but not when a wall, a friend or a member of its squad stands near the line.
+#[test]
+fn npcs_hold_their_fire_behind_a_friend() {
+    let _alone = alone();
+    let e = npc_env("npc_line_of_fire");
+    e.run::<()>(
+        r#"
+        FRIENDS = {}
+        function N.disp(_, c) return FRIENDS[c] and D_LI or D_HT end
+        function N.shot_block() return MET end
+        function N.candidates() return { n = 0, idx = {} } end
+        function Entity(i) return i == 206 and A or i == 207 and B or nil end
+        -- What keeps a soldier from shooting at an enemy 900 units ahead, when its shot meets `met` and a soldier of its squad stands there.
+        function LINE(met, x, y)
+            local en = PUT(A, "npc_citizen", 900)
+            local mate = PUT(B, "npc_combine_s", x, y)
+            local st = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, squad = "s", caps = 1822956609, prof = 2 })
+            N.SQUADS.s = { [NPC] = true, [B] = true }
+            MET = met
+            local C = {}
+            return AI.test_shoot(st, POS[NPC], A:EyePos(), C), next(C) or ""
+        end
+        "#,
+    );
+    let line = |code: &str| e.run::<(bool, String)>(&format!("return LINE({code})"));
+    assert_eq!(line("nil, -300, 0"), (true, String::new()), "nothing in the way");
+    assert_eq!(line("0, -300, 0"), (false, "COND_WEAPON_SIGHT_OCCLUDED".into()), "a wall");
+    assert_eq!(line("207, -300, 0"), (true, String::new()), "another enemy");
+    e.run::<()>("FRIENDS[B] = true");
+    let friend = || (false, "COND_WEAPON_BLOCKED_BY_FRIEND".to_string());
+    assert_eq!(line("207, -300, 0"), friend());
+    // Where the soldier of the squad stands: in the cone of the shot, next to the shooter, beside the cone, behind the enemy.
+    for (x, y, clear) in [(400, 40, false), (100, 30, false), (400, 90, true), (1000, 0, true)] {
+        assert_eq!(line(&format!("nil, {x}, {y}")).0, clear, "a soldier of the squad at {x}, {y}");
+    }
+}
+
+/// An NPC shoots at an enemy that shows only its head, on a roof, or only its body.
+#[test]
+fn npcs_shoot_at_the_part_of_an_enemy_they_can_reach() {
+    let _alone = alone();
+    let e = npc_env("npc_parts");
+    e.run::<()>(
+        r#"
+        function N.disp() return D_HT end
+        function N.nearest_player() end
+        -- Only the shots that end between two heights go through. The eyes of the enemy are at 64.
+        function N.shot_block(_, _, to) return (to.z < LOW or to.z > HIGH) and 0 or nil end
+        function SHOOTS(class, low, high)
+            LOW, HIGH = low, high
+            PUT(A, "npc_citizen", 900)
+            local C = AI.gather(PUT(NPC, class, 0, 0, { enemy = A, mem = { [A] = { last = 100, first = 0 } }, wdef = N.NW.weapon_smg1 }), 100)
+            return C.COND_CAN_RANGE_ATTACK1 == true, C.COND_WEAPON_SIGHT_OCCLUDED == true
+        end
+        "#,
+    );
+    for class in ["npc_alyx", "npc_barney", "npc_citizen", "npc_combine_s", "npc_metropolice"] {
+        for (part, low, high, shoots) in [("the head", 64.0, 99.0, true), ("the body", 0.0, 63.99, true), ("nothing", 65.0, 99.0, false)] {
+            assert_eq!(e.run::<(bool, bool)>(&format!("return SHOOTS('{class}', {low}, {high})")), (shoots, !shoots), "{class} reaches {part}");
+        }
+    }
+}
+
+/// The heights at which a stock server aims, and those from which its NPCs shoot.
+#[test]
+fn npcs_aim_and_shoot_from_the_heights_of_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_heights");
+    for (class, tall, eye, want) in [("npc_combine_s", 72, 66, 46.5), ("npc_zombie", 72, 64, 45.5), ("npc_antlion", 64, 24, 24.0), ("npc_headcrab", 24, 16, 6.0), ("npc_antlionguard", 100, 90, 63.75)] {
+        let z: f64 = e.run(&format!("PUT(NPC, '{class}', 0, 0, {{ eye = {eye}, maxs = Vector(13, 13, {tall}) }}) return NPC:BodyTarget(Vector(0, 0, 0)).z"));
+        assert!((z - want).abs() < 0.1, "{class}: {z}");
+    }
+    // At random between the bottom of the chest and the eyes.
+    let (low, high): (f64, f64) = e.run("PUT(NPC, 'npc_zombie', 0) local a, b = 99, 0 for _ = 1, 500 do local z = NPC:BodyTarget(Vector(0, 0, 0), true).z a, b = math.min(a, z), math.max(b, z) end return a, b");
+    assert!(low >= 27.0 && low < 35.0 && high <= 64.0 && high > 56.0, "{low} to {high}");
+    for (class, weapon, want) in [("npc_combine_s", "smg", (57.0, 8.0)), ("npc_combine_s", "shotgun", (36.0, 8.0)), ("npc_citizen", "smg", (55.0, 0.0)), ("npc_vortigaunt", "smg", (48.0, 0.0))] {
+        assert_eq!(e.run::<(f64, f64)>(&format!("return N.gun_at({{ class = '{class}', wdef = {{ t = '{weapon}' }} }})")), want, "{class} {weapon}");
+    }
+}
+
+/// The eyes of people follow the attachment of their model, turned and scaled with them; those of zombies stay above their feet.
+#[test]
+fn npcs_see_from_the_eyes_of_their_model() {
+    let _alone = alone();
+    let e = npc_env("npc_eyes");
+    e.run::<()>(
+        r#"
+        local EM = __lemni_metas.Entity
+        EM.LookupAttachment = function(_, name) return name == "eyes" and 1 or 0 end
+        EM.GetAttachment = function(e) return { Pos = e:GetPos() + Vector(-1, 5, 64) } end
+        EM.GetAngles, EM.GetModelScale = function() return Angle(0, 90, 0) end, function() return 1 end
+        function EYES(class) PUT(NPC, class, 100, 0, { m = {} }) return I.E.npc_eye(NPC, NPC:EntIndex()) end
+        "#,
+    );
+    let eye = |yaw: i32| e.run::<(f64, f64, f64)>(&format!("local a = EYES('npc_citizen') __lemni_metas.Entity.GetAngles = function() return Angle(0, {yaw}, 0) end a = I.E.npc_eye(NPC, NPC:EntIndex()) return a.x, a.y, a.z"));
+    let near = |a: (f64, f64, f64), b: (f64, f64, f64)| (a.0 - b.0).abs() + (a.1 - b.1).abs() + (a.2 - b.2).abs() < 0.01;
+    let at = eye(90);
+    assert!(near(at, (99.0, 5.0, 64.0)), "{at:?}");
+    assert!(e.run::<bool>("return EYES('npc_zombie') == nil and EYES('npc_combine_s') == nil"), "fixed heights");
+}
+
+/// An NPC gains and loses its full speed + 50 per second: at the start, before a corner, at the end of the route and behind
+/// somebody. A headcrab goes at once at full speed.
+#[test]
+fn npcs_speed_up_and_slow_down_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_pace");
+    e.run::<()>(
+        r#"
+        I.E.trace_fill, I.E.trace_run = nil, nil
+        -- Walks a route on the floor. Returns the time, the best speed, and the speed at the first corner.
+        function WALK(class, route, wall)
+            local st = PUT(NPC, class, 0, 0, { si = { speed = 200 }, route = {}, step = 18, rate = 1 })
+            for _, w in ipairs(route) do st.route[#st.route + 1] = { x = w[1], y = w[2], z = 0, nav = 0 } end
+            I.E.slow_run = function()
+                local T = I.E.SLOWT
+                for k = 16, 32 do T[k] = 0 end
+                local f = wall and wall < T[3] and (wall - T[0]) / (T[3] - T[0]) or 1
+                return f, f < 1 and A:EntIndex() or -1
+            end
+            local now, dt, best, corner = 100, 0.015, 0, nil
+            while st.route[1] and now < 130 do
+                local pos, w = POS[NPC], st.route[1]
+                local to = Vector(w.x, w.y, 0) - pos
+                local dist = to:Length()
+                local go = math.min(I.E.pace(st, pos, to / dist, dist, dt, now), dist)
+                if wall and pos.x + go >= wall then break end
+                POS[NPC] = pos + to / dist * go
+                best = math.max(best, go / dt)
+                if go >= dist - 0.01 then corner = corner or go / dt table.remove(st.route, 1) end
+                now = now + dt
+            end
+            return now - 100, best, corner or 0, st.pace or 0
+        end
+        "#,
+    );
+    let walk = |code: &str| e.run::<(f64, f64, f64, f64)>(&format!("return WALK({code})"));
+    // The way at full speed, and what the start and the end add: 500 / 200 + 200 / 250.
+    let (time, best, ..) = walk("'npc_citizen', { { 500, 0 } }");
+    assert!((time - 3.3).abs() < 0.1 && (best - 200.0).abs() < 1.0, "{time} s, {best}");
+    let (_, best, corner, _) = walk("'npc_citizen', { { 250, 0 }, { 250, 250 } }");
+    assert!(best > 199.0 && corner < 50.0, "{corner} in the corner");
+    let (_, _, corner, _) = walk("'npc_citizen', { { 250, 0 }, { 500, 20 } }");
+    assert!(corner > 190.0, "{corner} where the route is almost straight");
+    let (_, best, _, last) = walk("'npc_citizen', { { 500, 0 } }, 300");
+    assert!(best > 199.0 && last < 100.0, "{last} behind somebody");
+    let (time, ..) = walk("'npc_headcrab', { { 500, 0 } }");
+    assert!((time - 2.5).abs() < 0.05, "{time} s");
+}
+
+/// The pause after a burst and the length of the next one: none for a soldier that stands, short for a companion next to its
+/// enemy, long for the pistol of the police.
+#[test]
+fn npcs_rest_between_bursts_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_bursts");
+    e.run::<()>(
+        r#"
+        function N.alive() return true end
+        -- The end of a burst at 100 s: the rest, then the most and the least shots of the next bursts, and the rest after one of them.
+        function REST(class, weapon, dist, run)
+            PUT(A, "npc_zombie", dist)
+            local gun = setmetatable({ shoot = function() end }, { __index = N.NW[weapon] })
+            if class == "npc_metropolice" then gun = N.NW[weapon] gun.shoot = function() end end
+            local st = PUT(NPC, class, 0, 0, { wdef = gun, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = class == "npc_citizen" and 2141199425 or 0, npcstate = 4 })
+            local function fire() st.firing, st.firetarget, st.burst_left, st.movefire, st.next_shot, st.clip = true, A, 1, run, 0, 30 N.fire_tick(st, 100) return st.next_fire - 100 end
+            local first, lo, hi = fire(), 99, 0
+            for _ = 1, 200 do N.start_burst(st, A, 100, run) lo, hi = math.min(lo, st.burst_left), math.max(hi, st.burst_left) end
+            return first, lo, hi, fire()
+        end
+        "#,
+    );
+    let rest = |code: &str| e.run::<(f64, f64, f64, f64)>(&format!("return REST({code})"));
+    assert_eq!(rest("'npc_combine_s', 'weapon_smg1', 400"), (0.0, 2.0, 5.0, 0.0), "a soldier only waits for its schedule");
+    let (r, ..) = rest("'npc_combine_s', 'weapon_smg1', 400, true");
+    assert!((0.3..=0.6).contains(&r), "a soldier that runs: {r}");
+    let (_, lo, hi, r) = rest("'npc_citizen', 'weapon_smg1', 400");
+    assert!((lo, hi) == (2.0, 5.0) && (0.3..=0.6).contains(&r), "a citizen: {lo} to {hi}, {r}");
+    let (_, lo, hi, r) = rest("'npc_citizen', 'weapon_smg1', 100");
+    assert!((lo, hi) == (10.0, 15.0) && (0.1..=0.2).contains(&r), "a citizen near its enemy: {lo} to {hi}, {r}");
+    let (_, lo, hi, r) = rest("'npc_metropolice', 'weapon_pistol', 100");
+    assert!((lo, hi) == (4.0, 8.0) && (0.6..=1.2).contains(&r), "the police: {lo} to {hi}, {r}");
+    let (_, lo, hi, r) = rest("'npc_metropolice', 'weapon_pistol', 1800");
+    assert!((lo, hi) == (2.0, 5.0) && (1.2..=2.0).contains(&r), "the police from afar: {lo} to {hi}, {r}");
+}
+
+/// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy.
+#[test]
+fn npcs_fight_the_nearest_enemy() {
+    let _alone = alone();
+    let e = npc_env("npc_nearest");
+    e.run::<()>(
+        r#"
+        I.E.sight_block = function() end
+        NOW = 100
+        function CurTime() return NOW end
+        -- Which of the two it fights, when it fought A.
+        function FIGHTS(a, b, priority, ints, begins)
+            NOW = NOW + 1
+            PUT(A, "npc_zombie", a) PUT(B, "npc_zombie", b)
+            local st = PUT(NPC, "npc_citizen", 0, 0, { enemy = A, mem = { [A] = { first = 0, last = NOW } }, entrel = { [A] = { D_HT, 0 }, [B] = { D_HT, priority } }, cur = { chosen = not begins, def = { ints = ints } } })
+            N.sense(st, NOW)
+            return st.enemy == A and "A" or st.enemy == B and "B" or "none"
+        end
+        "#,
+    );
+    let fights = |code: &str| e.run::<String>(&format!("return FIGHTS({code})"));
+    assert_eq!(fights("400, 380, 0, { COND_NEW_ENEMY = true }"), "B", "a little nearer is enough");
+    assert_eq!(fights("380, 400, 0, { COND_NEW_ENEMY = true }"), "A");
+    assert_eq!(fights("100, 1500, 1, { COND_NEW_ENEMY = true }"), "B", "the priority comes first");
+    assert_eq!(fights("400, 380, 0, {}"), "A", "nothing distracts it from its schedule");
+    assert_eq!(fights("400, 380, 0, {}, true"), "B", "it chooses again as a schedule begins");
+}
+
+/// What hides a target from an NPC: anything between their eyes, the vehicle of its enemy aside when it takes cover from it.
+#[test]
+fn npcs_do_not_see_through_things() {
+    let _alone = alone();
+    let e = npc_env("npc_sight");
+    e.run::<()>(
+        r#"
+        -- `met` stands between the two points. The flag 4 of the trace skips what hides nobody.
+        I.E.TRB = { [24] = 0 }
+        I.E.trace_fill = function(x, y, z, ex, ey, ez, _, _, _, _, _, _, mask, filter, flags)
+            TARGET, MASK, FLAGS = Vector(ex, ey, ez), mask, flags
+            if not MET or filter[1] == MET or filter[2] == MET then return 1, -1 end
+            return 0.5, MET
+        end
+        I.E.eye = function(e) return e:GetPos() + Vector(0, 0, 60) end
+        __lemni_metas.Entity.GetFlags = function() return 0 end
+        ST = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A }) PUT(A, "npc_citizen", 500)
+        EYE = Vector(0, 0, 66)
+        "#,
+    );
+    let sees = |met: &str| e.run::<bool>(&format!("MET = {met} return N.visible_from(ST, EYE, A)"));
+    assert!(sees("nil") && sees("205") && sees("206"), "nothing, itself or its target");
+    assert!(!sees("0") && !sees("207"), "a wall or a thing");
+    assert_eq!(e.run::<(f64, f64, f64)>("return TARGET.z, MASK, FLAGS"), (60.0, 33570881.0, 4.0), "it looks at the eyes");
+    assert!(e.run::<bool>("MET = 206 return not AI.is_cover(ST, A:GetPos() + Vector(0, 0, 60), EYE)"), "the enemy does not hide the NPC from its own eyes");
+    assert!(e.run::<bool>("return AI.is_cover(ST, A:GetPos() + Vector(0, 0, 10), EYE)"), "it does from any other point");
+    // Told to the traces of the server when the flag of the entity changes.
+    assert_eq!(
+        e.run::<(f64, f64)>("I.E.setint = function(i, k, v) if i == 207 and k == 'hides' then HIDES = v end end B:AddEFlags(33554432) local a = HIDES B:RemoveEFlags(33554432) return a, HIDES"),
+        (0.0, 1.0)
+    );
+}
+
+/// Soldiers, the police and the people run from a grenade, not the others, nor anybody in a script; the people have to see it.
+/// The nearest hint counts, within its radius, as long as its owner exists.
+#[test]
+fn npcs_run_from_what_explodes() {
+    let _alone = alone();
+    let e = npc_env("npc_danger");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        function N.nearest_player() end
+        HIDDEN = nil
+        function CLEAR() for k = #I.HINTS, 1, -1 do I.HINTS[k] = nil end end
+        I.E.sight_block = function(_, _, _, but) return HIDDEN and but ~= HIDDEN and HIDDEN or nil end
+        function HEARS(class, dist, more)
+            CLEAR()
+            I.add_hint(8, Vector(dist, 0, 0), 400, 1.5, B)
+            local st = PUT(NPC, class, 0, 0, more)
+            return AI.gather(st, 100).COND_HEAR_DANGER == true
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_combine_s', 100", true), ("'npc_metropolice', 100", true), ("'npc_citizen', 100", true), ("'npc_kleiner', 100", false), ("'npc_zombie', 100", false),
+        ("'npc_combine_s', 500", false), ("'npc_combine_s', 100, { npcstate = 4 }", false),
+    ] {
+        assert_eq!(e.run::<bool>(&format!("return HEARS({code})")), want, "{code}");
+    }
+    assert_eq!(e.run::<(bool, bool, bool)>("HIDDEN = 0 local a, b = HEARS('npc_citizen', 100), HEARS('npc_combine_s', 100) HIDDEN = 207 return a, b, HEARS('npc_citizen', 100)"), (false, true, true), "behind a wall, then behind the grenade itself");
+    e.run::<()>("HIDDEN = nil HEARS('npc_combine_s', 100)");
+    assert_eq!(e.run::<(String, String)>("local st = N.NPCS[205] local pick = AI.flee_or(function() return 'other' end) local a = pick(st) st.conds = {} return a, pick(st)"), ("SCHED_TAKE_COVER_FROM_BEST_SOUND".into(), "other".into()));
+    let hint = |code: &str| e.run::<Option<f64>>(&format!("local h = sound.GetLoudestSoundHint({code}) return h and h.origin.x"));
+    e.run::<()>("CLEAR() sound.EmitHint(8, Vector(300, 0, 0), 400, 1, A) sound.EmitHint(8, Vector(50, 0, 0), 100, 1, B) sound.EmitHint(1, Vector(1, 0, 0), 900, 1, B)");
+    assert_eq!((hint("8, Vector(0, 0, 0)"), hint("8, Vector(160, 0, 0)"), hint("8, Vector(-200, 0, 0)")), (Some(50.0), Some(300.0), None));
+    assert_eq!(e.run::<Option<f64>>("local valid = IsValid function IsValid(e) return e ~= B and valid(e) end local h = I.nearest_hint(8, Vector(0, 0, 0)) IsValid = valid return h and h.origin.x"), Some(300.0), "without its owner, a hint is gone");
+}
+
+/// A frag grenade only counts what blows or burns, and is its own attacker; grenades and makers are not NPCs.
+#[test]
+fn grenades_answer_to_blasts() {
+    let _alone = alone();
+    let e = npc_env("npc_grenades");
+    e.run::<()>(
+        r#"
+        local EM = __lemni_metas.Entity
+        TAKE, HP = 2, 1
+        function GetConVar() end
+        EM.GetInternalVariable = function(_, k) return k == "m_takedamage" and TAKE or 75 end
+        EM.SetSaveValue, EM.Remove = function() end, function(e) GONE = e end
+        EM.SetHealth, EM.Health = function(_, h) HP = h end, function() return HP end
+        EM.GetPhysicsObject, EM.GetOwner = function() return NULL end, function() return A end
+        I.explode = function(_, who, with, dmg) BLAST = { who, with, dmg } end
+        function HURT(kind, amount) HP, BLAST = 1, nil
+            local s = I.state(B) s.itself, s.radius = true, "sk_fraggrenade_radius"
+            local d = DamageInfo() d:SetDamageType(kind) d:SetDamage(amount)
+            __lemni_mapapi_test.MC.npc_grenade_frag.damage(B, s, d)
+            return BLAST ~= nil and BLAST[1] == B and BLAST[2] == B
+        end
+        "#,
+    );
+    for (kind, amount, want) in [(2, 50, false), (128, 50, false), (64, 5, true), (8, 5, true)] {
+        assert_eq!(e.run::<bool>(&format!("return HURT({kind}, {amount})")), want, "type {kind}");
+    }
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("WRAP", wrap).unwrap();
+    for (k, (class, want)) in [("npc_grenade_frag", false), ("npc_satchel", false), ("npc_maker", false), ("npc_heli_avoidsphere", false), ("npc_zombie", true), ("npc_custom", true)].into_iter().enumerate() {
+        assert_eq!(e.run::<bool>(&format!("return WRAP({}, 1, '{class}'):IsNPC()", 300 + k)), want, "{class}");
+    }
+}
+
+/// A step aside comes before the nodes, and a full clip ends the wish to reload.
+#[test]
+fn npcs_hide_and_reload_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_cover");
+    e.run::<()>(
+        r#"
+        ST = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, wdef = N.NW.weapon_smg1, clip = 0 })
+        PUT(A, "npc_citizen", 500)
+        SIDE, NODE = Vector(0, 48, 0), Vector(300, 0, 0)
+        function AI.find_lateral_cover() return SIDE end
+        function AI.find_cover_node(_, _, _, _, _, max) RADIUS = max return NODE end
+        function N.move_to(_, pos) GOAL = pos return true end
+        "#,
+    );
+    assert_eq!(e.run::<f64>("AI.T.TASK_FIND_COVER_FROM_ENEMY(ST, 0) return GOAL.y"), 48.0);
+    assert_eq!(e.run::<(f64, f64)>("SIDE = nil AI.T.TASK_FIND_COVER_FROM_ENEMY(ST, 0) return GOAL.x, RADIUS"), (300.0, 1024.0));
+    let (full, low, none): (bool, bool, bool) = e.run(
+        "ST.conds = { COND_LOW_PRIMARY_AMMO = true, COND_NO_PRIMARY_AMMO = true } ST.ts = { until_t = 101, reload = true } AI.run_task(ST, 'TASK_RELOAD', 0, 101) return ST.clip == ST.wdef.clip, ST.conds.COND_LOW_PRIMARY_AMMO, ST.conds.COND_NO_PRIMARY_AMMO",
+    );
+    assert_eq!((full, low, none), (true, false, false));
+    // The animation usually fills the clip before its end. A soldier has an event of its own, which is a step for the others.
+    let clip = |code: &str| e.run::<f64>(&format!("ST.clip = 0 local c = ST.class ST.class = 'npc_combine_s' {code} ST.class = c return ST.clip"));
+    assert_eq!(clip("I.E.reload_event(ST, { event = 3015, type = 0 })"), 45.0);
+    assert_eq!(clip("I.E.reload_event(ST, { event = 3017, type = 0 })"), 0.0, "only the sound");
+    assert_eq!(clip("I.E.reload_event(ST, { event = 2, type = 0 })"), 45.0);
+    assert_eq!(clip("I.E.reload_event(ST, { event = 2, type = 1024 })"), 0.0, "a step");
+    assert_eq!(clip("ST.class = 'npc_citizen' I.E.reload_event(ST, { event = 2, type = 0 })"), 0.0);
+}
+
+/// A citizen that is afraid reloads before it runs, shoots when it has nowhere to run, and stays on its guard for 5 seconds.
+#[test]
+fn a_frightened_citizen_still_uses_its_gun() {
+    let _alone = alone();
+    let e = npc_env("npc_afraid");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        function N.disp() return D_FR end
+        PUT(A, "npc_zombie", 500)
+        local C = AI.CLASS.npc_citizen
+        -- What it does with these conditions, when it last saw its enemy `ago` seconds ago; then what becomes of `turned`.
+        function DOES(conds, ago, ahead)
+            local st = PUT(NPC, "npc_citizen", 0, 0, { enemy = A, npcstate = 3, wdef = N.NW.weapon_smg1, clip = 45, conds = {}, mem = { [A] = { first = 0, last = 100 - (ago or 0) } } })
+            for _, c in ipairs(conds) do st.conds["COND_" .. c] = true end
+            AI.in_aim_cone = function() return ahead end
+            return C.select(st)
+        end
+        function TURNS(name, conds, more)
+            local st = PUT(NPC, "npc_citizen", 0, 0, { enemy = A, npcstate = 3, wdef = N.NW.weapon_smg1, clip = 45, conds = {}, mem = {} })
+            for _, c in ipairs(conds) do st.conds["COND_" .. c] = true end
+            for k, v in pairs(more or {}) do st[k] = v end
+            return C.translate(st, name)
+        end
+        "#,
+    );
+    let does = |code: &str| e.run::<String>(&format!("return DOES({code})"));
+    assert_eq!(does("{ 'SEE_ENEMY' }"), "SCHED_RUN_FROM_ENEMY");
+    assert_eq!(does("{ 'SEE_ENEMY', 'LOW_PRIMARY_AMMO' }"), "SCHED_HIDE_AND_RELOAD");
+    assert_eq!(does("{ 'ENEMY_OCCLUDED' }, 1, false"), "SCHED_FEAR_FACE");
+    assert_eq!(does("{ 'ENEMY_OCCLUDED' }, 1, true"), "SCHED_COMBAT_STAND");
+    assert_eq!(does("{ 'ENEMY_OCCLUDED' }, 6, true"), "SCHED_ESTABLISH_LINE_OF_FIRE");
+    let turns = |code: &str| e.run::<String>(&format!("return TURNS({code})"));
+    assert_eq!(turns("'SCHED_RUN_FROM_ENEMY_FALLBACK', { 'CAN_RANGE_ATTACK1' }"), "SCHED_RANGE_ATTACK1");
+    assert_eq!(turns("'SCHED_RUN_FROM_ENEMY_FALLBACK', {}"), "SCHED_RUN_FROM_ENEMY_FALLBACK");
+    assert_eq!(turns("'SCHED_RANGE_ATTACK1', {}, { next_fire = 101 }"), "SCHED_STANDOFF", "between two bursts");
+    assert_eq!(turns("'SCHED_ALERT_STAND', {}, { clip = 20 }"), "SCHED_RELOAD", "less than half a clip");
+    assert_eq!(turns("'SCHED_ALERT_STAND', {}, { clip = 30 }"), "SCHED_ALERT_STAND");
+}
+
+/// A soldier throws a grenade when others of its squad shoot already or when its enemy has just hidden, but not on its own
+/// squad. An elite shoots an energy ball instead, and its whole squad then waits.
+#[test]
+fn soldiers_throw_their_grenades_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_grenades");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        function N.disp() return D_HT end
+        function N.eye_of(st) return POS[st.e] + Vector(0, 0, 64) end
+        function N.muzzle_pos(st) return N.eye_of(st) end
+        function N.has_act() return true end
+        function N.play() return true end
+        function util.TraceLine(t) return { Fraction = 1, HitPos = t.endpos } end
+        util.TraceHull = util.TraceLine
+        function I.add_hint(kind) HINT = kind end
+        function I.throw_grenade(by, _, vel, _, fuse) THROWN = { by = by, vel = vel, fuse = fuse } end
+        function I.launch_ball(by, _, vel) BALL = { by = by, vel = vel } end
+        function VectorRand() return Vector(0, 0, 0) end
+        __lemni_metas.NPC.IsInViewCone = function() return true end
+        __lemni_metas.Entity.LookupAttachment = function() return 0 end
+        __lemni_metas.Entity.EmitSound = function() end
+        function AI.slot_owner(_, s) return TAKEN[s] end
+        -- What a soldier does with these conditions while B, of its squad, holds the slots `taken` and stands at `x`.
+        function DOES(cond, more, taken, x)
+            local mem = { [A] = { first = 90, last = 100, pos = Vector(800, 0, 0), seen = Vector(800, 0, 0) } }
+            PUT(A, "npc_citizen", 800)
+            MATE = PUT(B, "npc_combine_s", x or 0, 40, { squad = "s", enemy = A, elite = more.elite })
+            ST = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, squad = "s", grenades = 5, wdef = N.NW.weapon_smg1, weapon = B, clip = 45, mem = mem })
+            for k, v in pairs(more) do ST[k] = v end
+            ST.conds[cond] = true
+            N.SQUADS.s, AI.SLOTS.s, HINT, TAKEN = { [NPC] = true, [B] = true }, nil, nil, {}
+            for _, s in ipairs(taken or {}) do TAKEN[s] = MATE end
+            local C = AI.CLASS.npc_combine_s
+            return C.translate(ST, C.select(ST))
+        end
+        "#,
+    );
+    let does = |code: &str| e.run::<String>(&format!("return DOES({code})"));
+    let sees = "'COND_CAN_RANGE_ATTACK1'";
+    assert_eq!(does(&format!("{sees}, {{}}")), "SCHED_COMBINE_RANGE_ATTACK1", "nobody shoots yet");
+    assert_eq!(does(&format!("{sees}, {{}}, {{ 0, 1 }}")), "SCHED_COMBINE_RANGE_ATTACK2");
+    // 800 units at 650 per second, and up by half of the gravity over that time.
+    let vel: Vec<f64> = e.run("return { ST.toss.x, ST.toss.z }");
+    assert!((vel[0] - 648.0).abs() < 2.0 && (vel[1] - (600.0 * 0.5 * 800.0 / 650.0 - 52.0)).abs() < 2.0, "{vel:?}");
+    let cover = "SCHED_COMBINE_TAKE_COVER1";
+    assert_eq!(does(&format!("{sees}, {{ grenades = 0 }}, {{ 0, 1 }}")), cover);
+    assert_eq!(does(&format!("{sees}, {{ next_gren = 101 }}, {{ 0, 1 }}")), cover, "too soon");
+    assert_eq!(does(&format!("{sees}, {{}}, {{ 0, 1, 10 }}")), cover, "another one throws");
+    assert_eq!(does(&format!("{sees}, {{}}, {{ 0, 1 }}, 700")), cover, "its squad is there");
+    assert_eq!(e.run::<f64>("return HINT"), 4096.0, "and is told to make room");
+    assert_eq!(does("'COND_ENEMY_OCCLUDED', {}"), "SCHED_COMBINE_RANGE_ATTACK2", "it has just hidden");
+    assert_ne!(does("'COND_ENEMY_OCCLUDED', { mem = { [A] = { first = 90, last = 96, pos = Vector(800, 0, 0), seen = Vector(800, 0, 0) } } }"), "SCHED_COMBINE_RANGE_ATTACK2");
+    // Its animation throws the grenade.
+    assert_eq!(e.run::<(f64, f64, f64)>("ST.toss = Vector(1, 2, 3) I.E.soldier_event(ST, { event = 7, type = 0 }) return ST.grenades, ST.next_gren, THROWN.fuse"), (4.0, 106.0, 3.5));
+    // An elite only shoots its ball at the player and those on their side.
+    let ally = "N.DEFS.npc_citizen = { ally = true }";
+    assert_eq!(e.run::<String>(&format!("{ally} return DOES({sees}, {{ elite = true }})")), "SCHED_COMBINE_AR2_ALTFIRE");
+    let wait: (f64, f64, f64) = e.run("I.E.soldier_event(ST, { name = 'COMBINE_AE_ALTFIRE', event = 0, type = 1024 }) return ST.next_alt, MATE.next_alt, BALL.vel:Length()");
+    assert_eq!((wait.0, wait.1, wait.2.round()), (110.0, 110.0, 1000.0));
+    assert_eq!(does(&format!("{sees}, {{ elite = true, next_alt = 110 }}")), "SCHED_COMBINE_RANGE_ATTACK1");
+    // A companion makes room while it stands, but keeps running when it already does.
+    let room = |class: &str, sched: &str| e.run::<bool>(&format!("return AI.gives_room({{ class = '{class}', conds = {{ COND_HEAR_MOVE_AWAY = true }} }}, {{ name = '{sched}', def = AI.defs['{sched}'] }})"));
+    assert!(room("npc_citizen", "SCHED_COMBAT_FACE") && room("npc_citizen", "SCHED_IDLE_STAND"));
+    assert!(!room("npc_citizen", "SCHED_MOVE_AWAY") && !room("npc_kleiner", "SCHED_COMBAT_FACE"));
+}
+
+/// What each class loses to 40 damage, as measured on stock, and the head shot of a player it never saw.
+#[test]
+fn npcs_resist_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_resist");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        local M = __lemni_metas.Entity
+        M.IsOnFire = function(e) return FIRE == e end
+        M.Ignite = function(e) FIRE = e end
+        M.IsPlayerHolding = function() return false end
+        M.GetPhysicsObject = function() return NULL end
+        M.GetMaxHealth = function() return 1000 end
+        M.Health = function() return 1000 end
+        M.EmitSound = function() end
+        M.SetHealth = function(_, hp) HP = hp end
+        I.E.physics_attacker = function(o) return o == B and A or nil end
+        -- What is left of 40 damage.
+        function LOSES(class, kind, by, more)
+            local st = PUT(NPC, class, 0)
+            for k, v in pairs(more or {}) do st[k] = v end
+            local d = DamageInfo()
+            d:SetDamage(40) d:SetDamageType(kind) d:SetInflictor(by or NPC) d:SetAttacker(by or NPC)
+            return (N.DEFS[class].resist(st, d, more and more.amt or 40))
+        end
+        "#,
+    );
+    for (code, left) in [
+        ("'npc_zombie', 2", 20.0), ("'npc_zombie', 2, nil, { headshot = true }", 40.0), ("'npc_zombie', 536870914", 40.0), ("'npc_zombie', 128", 40.0),
+        ("'npc_headcrab', 128", 1000.0), ("'npc_headcrab', 1048576", 0.0), ("'npc_barnacle', 128", 1000.0), ("'npc_manhack', 128", 60.0), ("'npc_manhack', 8388608", 1.0),
+        ("'npc_alyx', 1", 0.0), ("'npc_alyx', 2, nil, { amt = 900 }", 250.0), ("'npc_vortigaunt', 8", 0.0),
+        ("'npc_hunter', 1, A", 0.0), ("'npc_hunter', 1, B", 40.0), ("'npc_hunter', 17, A", 88.0), ("'npc_antlionguard', 1, A", 0.0), ("'npc_antlionguard', 1, B, { amt = 300 }", 100.0),
+        ("'npc_turret_floor', 0", 0.0),
+    ] {
+        assert_eq!(e.run::<f64>(&format!("FIRE = nil return LOSES({code})")), left, "{code}");
+    }
+    // Fire: a quarter of the damage for a headcrab, which burns from then on; a zombie that burns only suffers from its own flames.
+    assert!(e.run::<bool>("FIRE = nil return LOSES('npc_headcrab', 8) == 10 and FIRE == NPC"));
+    assert_eq!(e.run::<(f64, f64)>("FIRE = NPC return LOSES('npc_zombie', 8), LOSES('npc_zombie', 268435464)"), (0.0, 40.0));
+    assert!(e.run::<bool>("FIRE = nil PUT(NPC, 'npc_zombie', 0) return I.E.npc_ignites(NPC) and HP >= 40 and HP <= 60"));
+    assert!(e.run::<bool>("PUT(NPC, 'npc_manhack', 0) return not I.E.npc_ignites(NPC)"));
+    e.run::<()>(
+        r#"
+        function N.disp() return HATES and D_HT or D_LI end
+        __lemni_metas.Entity.IsPlayer = function(e) return e == A end
+        function SNEAK(class, group, x, hates, mem)
+            HATES = hates
+            local st = PUT(NPC, class, 0)
+            PUT(A, "npc_citizen", x)
+            st.mem, st.enemy = mem and { [A] = {} } or {}, nil
+            local d = DamageInfo()
+            d:SetDamage(40) d:SetDamageType(2) d:SetAttacker(A)
+            I.E.npc_traced(NPC, d, group)
+            return d:GetDamage()
+        end
+        "#,
+    );
+    for (code, damage) in [
+        ("'npc_combine_s', 1, 300, true", 1000.0), ("'npc_combine_s', 2, 300, true", 40.0), ("'npc_combine_s', 1, 400, true", 40.0),
+        ("'npc_combine_s', 1, 300, true, true", 40.0), ("'npc_citizen', 1, 300, false", 40.0), ("'npc_stalker', 1, 300, true", 40.0),
+    ] {
+        assert_eq!(e.run::<f64>(&format!("return SNEAK({code})")), damage, "{code}");
+    }
+}
+
+/// A claw strikes at each event of its animation, which counts as over when it starts to fade out. Zombies strike from the
+/// distances of stock, and a fast one only leaps on the run.
+#[test]
+fn claws_strike_when_their_animation_does() {
+    let _alone = alone();
+    let e = npc_env("npc_claws");
+    assert_eq!(
+        e.run::<Vec<f64>>("return N.blows({ events = { { name = 'AE_FASTZOMBIE_CLAW_RIGHT', cycle = 0.1 }, { name = 'AE_ZOMBIE_ATTACK_LEFT', cycle = 0.67 }, { name = 'AE_ZOMBIE_ATTACK_RIGHT', cycle = 0.22 }, { cycle = 0.5 } } })"),
+        [0.22, 0.67]
+    );
+    assert!(e.run::<bool>("return N.blows({ events = {} }) == false"));
+    let over: Vec<f64> = e.run("local function over(looping) return N.act_dur({ rate = 1, si = { duration = 1.5, fadeout = 0.2, looping = looping } }) end return { over(false), over(true) }");
+    assert!((over[0] - 1.3).abs() < 1e-6 && (over[1] - 1.5).abs() < 1e-6, "{over:?}");
+    e.run::<()>(
+        r#"
+        function N.alive() return true end
+        function N.disp() return D_HT end
+        function N.nearest_player() end
+        function util.TraceHull(t) return { Hit = false, Entity = t.start:Distance(t.endpos) <= 60 and A or NULL } end
+        function AI.leap_clear() return true end
+        -- What a zombie can do at a distance from an enemy that faces it or not.
+        function CAN(class, dist, moving, back)
+            __lemni_metas.Entity.GetForward = function(e) return Vector(e == A and not back and -1 or 1, 0, 0) end
+            PUT(A, "npc_citizen", dist)
+            local st = PUT(NPC, class, 0, 0, { enemy = A, prev_enemy = A, mem = { [A] = { last = 0 } }, melee = N.DEFS[class].melee, moving = moving, radius = 13 })
+            local C = AI.gather(st, 0)
+            return (C.COND_CAN_MELEE_ATTACK1 and "claw " or "") .. (C.COND_CAN_RANGE_ATTACK1 and "leap" or "")
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', 54", "claw "), ("'npc_zombie', 56", ""), ("'npc_fastzombie', 49, true", "claw "), ("'npc_fastzombie', 60, true", ""),
+        ("'npc_fastzombie', 250, true", "leap"), ("'npc_fastzombie', 250, false", ""), ("'npc_fastzombie', 250, true, true", ""),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return CAN({code})")), want, "{code}");
+    }
+}
+
+/// How near each class has to be to strike, and between which distances a headcrab jumps.
+#[test]
+fn blows_have_the_reach_of_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_reach");
+    e.run::<()>(
+        r#"
+        function util.TraceLine() return { Entity = A, Hit = true } end
+        function util.TraceHull() return { Hit = false, Entity = NULL } end
+        -- What an NPC can do at a distance from its enemy, in front of it or beside it.
+        function CAN(class, dist, dot, weapon)
+            PUT(A, "npc_citizen", dist)
+            local wd = weapon and N.NW[weapon]
+            local st = PUT(NPC, class, 0, 0, { enemy = A, onground = true, wdef = wd, melee = wd and wd.melee or N.DEFS[class].melee })
+            local C, crab = {}, N.DEFS[class].leap
+            if crab then AI.crab_conditions(st, C, A, 10, dist, dot or 1) else AI.swing_conditions(st, C, A, 10, dist, dot or 1, 0) end
+            return next(C) or ""
+        end
+        "#,
+    );
+    let (strike, jump, far, turn, near) = ("COND_CAN_MELEE_ATTACK1", "COND_CAN_RANGE_ATTACK1", "COND_TOO_FAR_TO_ATTACK", "COND_NOT_FACING_ATTACK", "COND_TOO_CLOSE_TO_ATTACK");
+    for (code, want) in [
+        ("'npc_citizen', 63, 1, 'weapon_crowbar'", strike), ("'npc_citizen', 65, 1, 'weapon_crowbar'", far), ("'npc_metropolice', 47, 1, 'weapon_stunstick'", strike),
+        ("'npc_metropolice', 49, 1, 'weapon_stunstick'", far), ("'npc_combine_s', 63", strike), ("'npc_combine_s', 65", far), ("'npc_antlionguard', 155", strike),
+        ("'npc_antlionguard', 157", far), ("'npc_antlionguard', 100, 0.6", turn), ("'npc_headcrab', 47", near), ("'npc_headcrab', 49", jump), ("'npc_headcrab', 255", jump),
+        ("'npc_headcrab', 257", far), ("'npc_headcrab', 100, 0.6", turn),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return CAN({code})")), want, "{code}");
+    }
+}
+
+/// An NPC stands and turns to an enemy that is near but out of its sight, and the police first take their pistol out.
+#[test]
+fn npcs_turn_before_they_walk() {
+    let _alone = alone();
+    let e = npc_env("npc_turn");
+    e.run::<()>(
+        r#"
+        function N.disp() return D_HT end
+        __lemni_metas.Entity.GetMaxHealth = function() return 100 end
+        function CHOOSE(class, conds, more)
+            local st = PUT(NPC, class, 0, 0, { enemy = A, conds = conds, melee = N.DEFS[class].melee })
+            for k, v in pairs(more or {}) do st[k] = v end
+            return AI.CLASS[class].select(st)
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', {}", "SCHED_COMBAT_FACE"), ("'npc_zombie', { COND_SEE_ENEMY = true }", "SCHED_CHASE_ENEMY"), ("'npc_zombie', { COND_ENEMY_OCCLUDED = true }", "SCHED_CHASE_ENEMY"),
+        ("'npc_zombie', { COND_SEE_ENEMY = true, COND_CAN_MELEE_ATTACK1 = true }", "SCHED_MELEE_ATTACK1"), ("'npc_metropolice', {}, { undrawn = B, weapon = B }", "SCHED_METROPOLICE_DRAW_PISTOL"),
+        ("'npc_metropolice', {}", "SCHED_CHASE_ENEMY"), ("'npc_hunter', { COND_SEE_ENEMY = true }", "SCHED_HUNTER_CHANGE_POSITION"),
+        ("'npc_hunter', { COND_SEE_ENEMY = true, COND_CAN_RANGE_ATTACK1 = true }", "SCHED_HUNTER_RANGE_ATTACK2"), ("'npc_hunter', { COND_SEE_ENEMY = true, COND_TOO_FAR_TO_ATTACK = true }", "SCHED_HUNTER_CHASE_ENEMY"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return CHOOSE({code})")), want, "{code}");
+    }
+    // Standing, running, walking: in tenths of a second.
+    let speed = |class: &str, more: &str| e.run::<f64>(&format!("return I.E.yaw_speed(PUT(NPC, '{class}', 0, 0, {{ {more} }}))"));
+    for (class, want) in [("npc_combine_s", [35.0, 15.0, 25.0]), ("npc_zombie", [45.0, 15.0, 15.0]), ("npc_headcrab", [30.0, 20.0, 20.0])] {
+        assert_eq!([speed(class, ""), speed(class, "moving = true, run = true"), speed(class, "moving = true")], want, "{class}");
+    }
+}
+
+/// A soldier that stops aiming on the run looks at its enemy for 0.8 seconds more. Antlions look at an enemy nearer than 512 units.
+#[test]
+fn npcs_face_their_enemy_on_the_run() {
+    let _alone = alone();
+    let e = npc_env("npc_look");
+    e.run::<()>(
+        r#"
+        function LOOKS(class, dist, legs) ST = PUT(NPC, class, 0, 0, { enemy = A, run = true, si = { moveyaw = legs ~= false }, mem = { [A] = { pos = Vector(dist, 0, 0) } } }) end
+        function LOOK(now, aim) return I.E.looks_at_enemy(ST, Vector(0, 0, 0), now, aim) end
+        "#,
+    );
+    assert_eq!(e.run::<Vec<bool>>("LOOKS('npc_combine_s', 100) return { LOOK(1, false), LOOK(2, true), LOOK(2.7, false), LOOK(2.9, false) }"), [false, true, true, false]);
+    assert_eq!(e.run::<Vec<bool>>("LOOKS('npc_combine_s', 100) LOOK(2, true) ST.moveshoot_off = 9 return { LOOK(2.7, true), LOOK(2.9, true) }"), [true, false]);
+    assert_eq!(e.run::<Vec<bool>>("LOOKS('npc_antlion', 500) local a = LOOK(1) LOOKS('npc_antlion', 520) return { a, LOOK(1) }"), [true, false]);
+    assert!(!e.run::<bool>("LOOKS('npc_combine_s', 100, false) return LOOK(1, true)"), "legs that only go forward");
+}
+
+/// A squad holds 16 members. The one that has to leave is in no squad any more.
+#[test]
+fn a_full_squad_lets_its_last_member_go() {
+    let _alone = alone();
+    let e = npc_env("npc_squad_full");
+    e.rt.lua.globals().set("WRAP", gmod::ienv(&e.rt.lua).get::<mlua::Value>("__lemni_ent").unwrap()).unwrap();
+    let squads: Vec<String> = e.run(
+        r#"
+        function N.disp() return D_LI end
+        local L, o = {}, {}
+        for i = 1, 18 do L[i] = WRAP(300 + i, 1, "npc_test") PUT(L[i], "npc_combine_s", i * 50) L[i]:SetSquad("s") end
+        for i = 1, 18 do o[i] = L[i]:GetSquad() or "none" end
+        return o
+        "#,
+    );
+    assert_eq!(squads.iter().enumerate().filter(|(_, s)| *s == "none").map(|(i, _)| i + 1).collect::<Vec<_>>(), [16, 17]);
 }
 
 /// Any wound counts as light damage and one of more than 20 as heavy, whatever the health, until the think that follows.
@@ -532,6 +1228,7 @@ fn a_wound_sets_the_damage_conditions() {
         E.serial, E.setint = function() return 1 end, function() end
         EM.Health, EM.GetPos = function() return 1000 end, function() return Vector(0, 0, 0) end
         function IsValid(e) return e ~= nil and e ~= NULL end
+        function GetConVar() end
         function N.nearest_player() end
         -- Returns light and heavy right after the wounds, at the next think, and at the one after.
         function WOUND(class, ...)
@@ -547,9 +1244,76 @@ fn a_wound_sets_the_damage_conditions() {
         end
         "#,
     );
-    for (class, wounds, want) in [("npc_zombie", "1", "L- L- --"), ("npc_zombie", "20", "L- L- --"), ("npc_zombie", "21", "LH LH --"), ("npc_zombie", "30, 5", "LH LH --"), ("npc_hunter", "40", "L- L- --"), ("npc_hunter", "60", "LH LH --")] {
+    for (class, wounds, want) in [("npc_zombie", "1", "L- L- --"), ("npc_zombie", "20", "L- L- --"), ("npc_zombie", "21", "LH LH --"), ("npc_zombie", "30, 5", "LH LH --"), ("npc_hunter", "40", "L- L- --"), ("npc_hunter", "60", "LH LH --"),
+        ("npc_antlion", "3", "-- -- --"), ("npc_antlionguard", "50", "-- -- --")] {
         assert_eq!(e.run::<String>(&format!("return WOUND('{class}', {wounds})")), want, "{class}: {wounds}");
     }
+}
+
+/// A zombie finishes the blow it began, whatever happens to it, and an antlion does not. A light wound only shows as a
+/// gesture; a heavy one stops the NPC once, then not again for a few seconds.
+#[test]
+fn a_wound_does_not_stop_a_zombie_that_strikes() {
+    let _alone = alone();
+    let e = npc_env("npc_unshaken");
+    e.run::<()>(
+        r#"
+        function N.disp() return D_HT end
+        __lemni_metas.Entity.GetMaxHealth = function() return 100 end
+        local ACTS
+        function N.has_act(st, name) return ACTS[name] == true end
+        function HAS(...) ACTS = {} for _, a in ipairs({ ... }) do ACTS[a] = true end end
+        local EM = __lemni_metas.Entity
+        PLAYED = {}
+        EM.RestartGesture = function(_, act) PLAYED[#PLAYED + 1] = act end
+        EM.SelectWeightedSequence, EM.SequenceDuration = function() return 3 end, function() return 1 end
+        -- Is the schedule cut short by a wound, at the task number `ti`?
+        function CUT(class, sched, ti, cond)
+            HAS()
+            local def = AI.defs[sched]
+            local st = PUT(NPC, class, 0, 0, { enemy = A, conds = { [cond] = true }, cur = { name = sched, def = def, ti = ti, started = true } })
+            return not AI.unshaken(st, st.cur) and def.ints[cond] == true
+        end
+        function STRIKE(sched) for k, t in ipairs(AI.defs[sched].tasks) do if t.name == "TASK_MELEE_ATTACK1" then return k end end end
+        -- What a wound does at the time `now`: the gesture, and the schedule that follows.
+        function WOUND_AT(st, now, heavy)
+            PLAYED = {}
+            function CurTime() return now end
+            st.conds = { COND_LIGHT_DAMAGE = true, COND_HEAVY_DAMAGE = heavy or nil, COND_SEE_ENEMY = true }
+            AI.check_flinches(st, now)
+            return #PLAYED, AI.flinch(st) or "none"
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', 'SCHED_ZOMBIE_MELEE_ATTACK1', STRIKE('SCHED_ZOMBIE_MELEE_ATTACK1'), 'COND_LIGHT_DAMAGE'", false),
+        ("'npc_zombie', 'SCHED_ZOMBIE_MELEE_ATTACK1', STRIKE('SCHED_ZOMBIE_MELEE_ATTACK1'), 'COND_HEAVY_DAMAGE'", false),
+        ("'npc_zombie', 'SCHED_ZOMBIE_MELEE_ATTACK1', 1, 'COND_LIGHT_DAMAGE'", true),
+        ("'npc_antlion', 'SCHED_MELEE_ATTACK1', STRIKE('SCHED_MELEE_ATTACK1'), 'COND_LIGHT_DAMAGE'", true),
+    ] {
+        assert_eq!(e.run::<bool>(&format!("return CUT({code})")), want, "{code}");
+    }
+    let wounds: Vec<String> = e.run(
+        r#"
+        HAS("ACT_GESTURE_BIG_FLINCH", "ACT_GESTURE_SMALL_FLINCH", "ACT_BIG_FLINCH")
+        local o, st = {}, PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, npcstate = 3 })
+        local function at(now, heavy) local n, s = WOUND_AT(st, now, heavy) o[#o + 1] = n .. " " .. s end
+        at(10) at(10.5) at(12.6) at(12.7, true)
+        st = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, npcstate = 3, cur = { name = "SCHED_COMBAT_STAND", def = AI.defs.SCHED_COMBAT_STAND, ti = 1 } })
+        at(10, true)
+        return o
+        "#,
+    );
+    // A gesture, none while it plays, another one after it, no second heavy flinch; then a heavy wound that interrupts.
+    assert_eq!(wounds, ["1 none", "0 none", "1 none", "0 none", "0 SCHED_BIG_FLINCH"]);
+}
+
+/// The events that a model names get the numbers of the server: the known ones keep theirs, the others follow.
+#[test]
+fn named_animation_events_have_a_number() {
+    let e = env("anim_events", cvar::Registry::new());
+    let known: Vec<String> = e.run("return { tostring(util.GetAnimEventIDByName('AE_MUZZLEFLASH')), util.GetAnimEventNameByID(45), tostring(util.GetAnimEventIDByName('AE_TEST_NEVER')) }");
+    assert_eq!(known, ["21", "CL_EVENT_EJECTBRASS1", "-1"]);
 }
 
 /// A soldier only charges an enemy that can shoot. It keeps its distance from the others, and stays in place for the
@@ -624,7 +1388,7 @@ fn weapons_have_a_maximum_range() {
     e.run::<()>(
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL end
-        local function body(x) return { GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end } end
+        local function body(x) return { GetPos = function() return Vector(x, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, GetForward = function() return Vector(1, 0, 0) end } end
         function N.alive() return true end
         function N.disp() return 1 end
         function N.nearest_player() end
@@ -690,7 +1454,7 @@ fn npcs_see_in_front_of_them() {
         -- What an NPC knows of an enemy at this angle, last in line of sight `ago` seconds before, and what it does.
         function LOOK(class, angle, ago)
             local a = math.rad(angle)
-            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, GetForward = function() return Vector(1, 0, 0) end }
+            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, EyePos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 64) end, GetForward = function() return Vector(1, 0, 0) end }
             local e = { GetPos = function() return Vector(0, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end }
             local st = { e = e, idx = 5, class = class, fovdot = E.FOV[class] or 0.5, enemy = en, prev_enemy = en, mem = { [en] = { first = 0, last = -ago } }, def = {}, wdef = { t = "rpg", range = 6000 }, npcstate = 3 }
             local C = AI.gather(st, 0)
@@ -894,7 +1658,7 @@ fn fast_zombies_chase_below_their_shortest_leap() {
         r#"
         function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
         local function body(x)
-            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, Health = function() return 50 end }
+            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end }
         end
         function N.alive() return true end
         function N.disp() return 1 end
@@ -1519,6 +2283,10 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
         ("attack('npc_hunter', 0, { type = 2 })", "ScaleNPCDamage, damage 6 max 6"),
         ("attack('npc_antlionguard', 0, { type = 2 })", "ScaleNPCDamage, damage 2.5 max 2.5"),
         ("attack('npc_antlionguard', 0, { type = 128 })", "ScaleNPCDamage, damage 10 max 10"),
+        ("attack('npc_zombie', 2, { type = 536870914 })", "ScaleNPCDamage, damage 6.25 max 6.25"),
+        ("attack('npc_vortigaunt', 2, { type = 2 })", "ScaleNPCDamage, damage 5 max 5"),
+        ("attack('npc_vortigaunt', 10, { type = 2 })", "ScaleNPCDamage, damage 0.01 max 0.01"),
+        ("attack('npc_vortigaunt', 10, { type = 64 })", "ScaleNPCDamage, damage 10 max 10"),
         ("attack('scripted', 0, {})", "OnTraceAttack, damage 5 max 5"),
         ("attack('prop', 0, {})", "damage 10 max 10"),
     ] {
