@@ -1136,12 +1136,16 @@ function __lemni_int.E.npc_drops(st, by)
 	end
 end
 end
+-- CNPC_Combine::SelectSchedule: fire, then a heavy wound, come before a grenade that is about to explode.
 function AI.select_combine(st)
 	if st.lit and st.e:IsOnFire() then return AI.BURNS.npc_combine_s end
+	local flinch = AI.flinch(st)
+	if flinch then return flinch end
 	if st.npcstate ~= ST_SCRIPT then
 		local forced = AI.forced_grenade(st)
 		if forced then return forced end
 		if has(st, "COND_HEAR_MOVE_AWAY") then return "SCHED_MOVE_AWAY" end
+		if has(st, "COND_HEAR_DANGER") then return "SCHED_TAKE_COVER_FROM_BEST_SOUND" end
 	end
 	if st.npcstate == ST_COMBAT and IsValid(st.enemy) then
 		if has(st, "COND_ENEMY_DEAD") then return AI.select_base(st) end
@@ -1454,7 +1458,7 @@ AI.CLASS.npc_citizen.fail = function(st, failed)
 	if failed ~= "SCHED_MOVE_TO_WEAPON_RANGE" and failed ~= "SCHED_ESTABLISH_LINE_OF_FIRE_FALLBACK" then return end
 	return has_gun(st) and random(0, 1) == 1 and has(st, "COND_SEE_ENEMY") and not has(st, "COND_NO_PRIMARY_AMMO") and "SCHED_RANGE_ATTACK1" or "SCHED_STANDOFF"
 end
-AI.CLASS.npc_combine_s = { select = AI.flee_or(AI.select_combine), translate = AI.translate_combine }
+AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
 AI.CLASS.npc_metropolice = { select = AI.flee_or(AI.select_police), translate = AI.translate_police }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
 AI.CLASS.npc_poisonzombie.fail = function(st) return st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end

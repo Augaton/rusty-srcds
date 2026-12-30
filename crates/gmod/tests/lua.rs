@@ -1381,7 +1381,13 @@ fn a_wound_sets_the_damage_conditions() {
         function WOUND(class, ...)
             local st = { e = NPC, npc = true, class = class, brain = "sched", def = N.DEFS[class], cls = 0, blood = -1, idx = NPC:EntIndex(), conds = {}, mem = {}, entrel = {}, classrel = {}, enemy = NULL, next_pain = math.huge }
             N.NPCS[st.idx], N.ANIM[st.idx] = st, st
-            for _, amount in ipairs({ ... }) do local d = DamageInfo() d:SetDamage(amount) NPC:TakeDamageInfo(d) end
+            for _, w in ipairs({ ... }) do
+                local d, amount, ammo = DamageInfo(), w, nil
+                if type(w) == "table" then amount, ammo = w[1], w[2] end
+                d:SetDamage(amount)
+                if ammo then d:SetAmmoType(game.GetAmmoID(ammo)) d:SetDamageType(DMG_BULLET) end
+                NPC:TakeDamageInfo(d)
+            end
             local o = {}
             for i = 1, 3 do
                 o[i] = (NPC:HasCondition(COND.LIGHT_DAMAGE) and "L" or "-") .. (NPC:HasCondition(COND.HEAVY_DAMAGE) and "H" or "-")
@@ -1392,7 +1398,10 @@ fn a_wound_sets_the_damage_conditions() {
         "#,
     );
     for (class, wounds, want) in [("npc_zombie", "1", "L- L- --"), ("npc_zombie", "20", "L- L- --"), ("npc_zombie", "21", "LH LH --"), ("npc_zombie", "30, 5", "LH LH --"), ("npc_hunter", "40", "L- L- --"), ("npc_hunter", "60", "LH LH --"),
-        ("npc_antlion", "3", "-- -- --"), ("npc_antlionguard", "50", "-- -- --")] {
+        ("npc_antlion", "3", "-- -- --"), ("npc_antlionguard", "50", "-- -- --"),
+        // To a soldier, any round of an AR2 or of a .357 is a heavy wound; to the police, any bullet.
+        ("npc_combine_s", "{ 3, 'AR2' }", "LH LH --"), ("npc_combine_s", "{ 3, '357' }", "LH LH --"), ("npc_combine_s", "{ 3, 'SMG1' }", "L- L- --"), ("npc_combine_s", "{ 21, 'SMG1' }", "LH LH --"),
+        ("npc_metropolice", "{ 3, 'SMG1' }", "LH LH --"), ("npc_citizen", "{ 3, 'AR2' }", "L- L- --")] {
         assert_eq!(e.run::<String>(&format!("return WOUND('{class}', {wounds})")), want, "{class}: {wounds}");
     }
 }
@@ -1453,6 +1462,41 @@ fn a_wound_does_not_stop_a_zombie_that_strikes() {
     );
     // A gesture, none while it plays, another one after it, no second heavy flinch; then a heavy wound that interrupts.
     assert_eq!(wounds, ["1 none", "0 none", "1 none", "0 none", "0 SCHED_BIG_FLINCH"]);
+}
+
+/// A soldier burns first, then flinches from a heavy wound, then runs from a grenade, and only then fights.
+#[test]
+fn soldiers_flinch_before_they_fight() {
+    let _alone = alone();
+    let e = npc_env("npc_soldier_flinch");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        function N.disp() return D_HT end
+        function N.alive() return true end
+        function N.has_act(_, name) return name == "ACT_BIG_FLINCH" end
+        __lemni_metas.Entity.IsOnFire = function() return true end
+        PUT(A, "npc_citizen", 400)
+        -- What a soldier in a fight does next, under these conditions.
+        function NEXT(conds, more)
+            local st = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, npcstate = 3 })
+            for k, v in pairs(more or {}) do st[k] = v end
+            st.conds = { COND_SEE_ENEMY = true, COND_CAN_RANGE_ATTACK1 = true }
+            for _, c in ipairs(conds) do st.conds["COND_" .. c] = true end
+            return AI.CLASS.npc_combine_s.select(st)
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("{}", "SCHED_RANGE_ATTACK1"),
+        ("{ 'LIGHT_DAMAGE', 'HEAVY_DAMAGE' }", "SCHED_BIG_FLINCH"),
+        ("{ 'HEAVY_DAMAGE', 'HEAR_DANGER', 'NO_PRIMARY_AMMO' }", "SCHED_BIG_FLINCH"),
+        ("{ 'HEAVY_DAMAGE', 'HEAR_DANGER' }, { flinched = true }", "SCHED_TAKE_COVER_FROM_BEST_SOUND"),
+        ("{ 'HEAVY_DAMAGE' }, { next_flinch = 101, crouching = true }", "SCHED_RANGE_ATTACK1"),
+        ("{ 'HEAVY_DAMAGE', 'HEAR_DANGER' }, { lit = true }", "SCHED_COMBINE_BURNING_STAND"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return NEXT({code})")), want, "{code}");
+    }
 }
 
 /// The events that a model names get the numbers of the server: the known ones keep theirs, the others follow.

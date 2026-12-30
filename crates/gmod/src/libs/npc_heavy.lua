@@ -305,6 +305,10 @@ do
 		npc_antlion = function(st, amt) return amt > 3 and random(0, 1) == 1, amt > 20 end,
 		npc_antlionguard = function(st, amt, t) return false, band(t, DMG_BLAST) ~= 0 and amt > 25 or band(t, DMG_CRUSH) ~= 0 and amt >= 20 and st.e:Health() > st.e:GetMaxHealth() * 0.25 end,
 		npc_metropolice = function(st, amt, t) return true, amt > 20 or band(t, DMG_BULLET) ~= 0 end,
+		-- CNPC_CombineS::IsHeavyDamage. It also counts a blast of buckshot from 28 on, which is more than 20 anyway.
+		npc_combine_s = function(st, amt, t, ammo)
+			return true, amt > 20 or ammo == "AR2" or ammo == "357" or band(t, DMG_SHOCK) ~= 0 and setting("hl2_episodic", 1) ~= 0
+		end,
 		npc_hunter = function(st, amt)
 			local now = CurTime()
 			if amt < 45 or amt < 180 and now < (st.next_heavy or 0) then return true, false end
@@ -323,7 +327,7 @@ do
 	WOUND.npc_antlion_worker = WOUND.npc_antlion
 	function E.wound(st, dmg, amt)
 		local f = WOUND[st.class]
-		if f then return f(st, amt, dmg:GetDamageType()) end
+		if f then return f(st, amt, dmg:GetDamageType(), game.GetAmmoName(dmg:GetAmmoType())) end
 		return true, amt > 20
 	end
 	-- A hunter flinches to the side that the blow pushes it to.
