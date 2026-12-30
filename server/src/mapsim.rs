@@ -9,7 +9,6 @@ pub const FSOLID_USE_TRIGGER_BOUNDS: i32 = 128;
 pub const MOVETYPE_OBSERVER: i32 = 10;
 pub const MOVETYPE_NOCLIP: i32 = 8;
 pub const OBS_MODE_NONE: i32 = 0;
-pub const OBS_MODE_DEATHCAM: i32 = 1;
 pub const OBS_MODE_FIXED: i32 = 3;
 pub const OBS_MODE_IN_EYE: i32 = 4;
 pub const OBS_MODE_CHASE: i32 = 5;

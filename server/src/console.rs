@@ -101,7 +101,7 @@ pub fn start_writer() {
             }
             let mut acks = Vec::new();
             let mut redraw = false;
-            let mut take = |m: OutMsg, buf: &mut String, acks: &mut Vec<crossbeam_channel::Sender<()>>, redraw: &mut bool| match m {
+            let take = |m: OutMsg, buf: &mut String, acks: &mut Vec<crossbeam_channel::Sender<()>>, redraw: &mut bool| match m {
                 OutMsg::Text(t) => buf.push_str(&t),
                 OutMsg::Flush(a) => acks.push(a),
                 OutMsg::Redraw => *redraw = true,

@@ -442,11 +442,9 @@ local function sentence_speak(e, group, prio, crit)
 	end
 	return idx
 end
-__lemni_sentence_speak = sentence_speak
 
 local COMPANIONS = { npc_citizen = true, npc_alyx = true, npc_barney = true, npc_monk = true, npc_eli = true, npc_kleiner = true, npc_mossman = true, npc_vortigaunt = true, npc_fisherman = true, npc_odessa = true, npc_breen = false }
 
-local CLASS_ANNOUNCE = {}
 local function enemy_class_group(prefix, en, kill)
 	local c = en.Classify and en:Classify() or 0
 	if en:IsPlayer() then c = CLASS_PLAYER or 1 end
@@ -648,11 +646,6 @@ function NPCMeta:ClearExpression() local x = EXP[self] if x then if valid(x.expr
 function EmitSentence(name, pos, ent, channel, volume, level, flags, pitch, dsp, filter)
 	EmitSound("!" .. tostring(name or ""):gsub("^!", ""), pos, ent, channel or CHAN_VOICE, volume or 1, level or 75, flags or 0, pitch or 100, dsp or 0, filter)
 end
-
-__lemni_speech = {
-	speak = speak, speak_if_allowed = speak_if_allowed, find = find_response, criteria = criteria, note = note_speaking, is_speaking = is_speaking,
-	can_speak = can_speak, sentence = sentence_speak, play_sentence = play_rnd_sz, expresser = expresser, sem = SEM,
-}
 
 do
 	local base_think = __lemni_ent_think

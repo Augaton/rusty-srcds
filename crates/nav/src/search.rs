@@ -248,14 +248,6 @@ impl NavMesh {
         self.search.total_cost[a.index()] = v;
     }
 
-    pub fn path_length_so_far(&self, a: AreaIdx) -> f32 {
-        self.search.path_length[a.index()]
-    }
-
-    pub fn set_path_length_so_far(&mut self, a: AreaIdx, v: f32) {
-        self.search.path_length[a.index()] = v;
-    }
-
     pub fn parent(&self, a: AreaIdx) -> Option<AreaIdx> {
         let p = self.search.parent[a.index()];
         if p == NO_PARENT || p as usize >= self.areas.len() {

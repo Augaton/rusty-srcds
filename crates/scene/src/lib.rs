@@ -287,14 +287,6 @@ impl Event {
         self.remap_gesture(t, 0, 1)
     }
 
-    pub fn playback_from_original(&self, t: f32) -> f32 {
-        self.remap_gesture(t, 1, 0)
-    }
-
-    pub fn find_abs_tag(&self, ty: usize, name: &str) -> Option<usize> {
-        self.abs_tags[ty].iter().position(|t| t.name.eq_ignore_ascii_case(name))
-    }
-
     pub fn offset_time(&mut self, dt: f32) {
         if self.has_end_time() {
             self.end += dt;
@@ -372,18 +364,6 @@ impl Scene {
         self.actors.iter().map(|a| a.channels.len()).sum()
     }
 
-    pub fn find_actor(&self, name: &str) -> Option<usize> {
-        self.actors.iter().position(|a| a.name.eq_ignore_ascii_case(name))
-    }
-
-    pub fn channel_index(&self, ev: usize) -> i32 {
-        let e = &self.events[ev];
-        match (e.actor, e.channel) {
-            (Some(_), Some(c)) => c as i32,
-            _ => -1,
-        }
-    }
-
     pub fn reconcile_tags(&mut self) {
         let n = self.events.len();
         for i in 0..n {
@@ -420,9 +400,5 @@ impl Scene {
 
     pub fn duration(&self) -> f32 {
         self.find_stop_time()
-    }
-
-    pub fn speak_count(&self) -> usize {
-        self.events.iter().filter(|e| e.kind == EventType::Speak).count()
     }
 }

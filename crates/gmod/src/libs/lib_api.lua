@@ -156,7 +156,6 @@ function GetPredictionPlayer() if PRED and IsValid(PRED) then return PRED end re
 
 local PVS_EXTRA = {}
 function AddOriginToPVS(pos) if isvector(pos) then PVS_EXTRA[#PVS_EXTRA + 1] = V(pos.x, pos.y, pos.z) end end
-function __lemni_take_pvs_extra() local t = PVS_EXTRA PVS_EXTRA = {} return t end
 local vis_fn, vis_custom = nil, false
 local function gm_has_visibility()
 	if not hook or not hook.GetTable then return false end
@@ -587,7 +586,6 @@ function SetPhysConstraintSystem(ent) I.CONSTRAINT_SYSTEM = IsValid(ent) and ent
 local RF = metas.CRecipientFilter
 if RF then
 	local function eye(p) return p:EyePos() end
-	local raw_rf_index = RF
 	function RF:AddPVS(pos)
 		for _, p in ipairs(player.GetAll()) do
 			local e = eye(p)

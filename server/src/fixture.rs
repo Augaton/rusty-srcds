@@ -29,8 +29,4 @@ impl SignonFixture {
         }
         Ok(Self { blocks })
     }
-
-    pub fn snapshot_tick(&self) -> Option<i32> {
-        self.blocks.get(4)?.iter().find_map(|m| if let Msg::Tick { tick, .. } = m { Some(*tick) } else { None })
-    }
 }

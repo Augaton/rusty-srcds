@@ -84,10 +84,6 @@ fn minutes_text(m: Option<f64>) -> String {
 }
 
 impl Server {
-    pub fn bans_path(&self) -> std::path::PathBuf {
-        self.cfg.game_dir.join("data").join("lemni").join("bans.db")
-    }
-
     pub fn slot_for_userid(&self, uid: i32) -> Option<usize> {
         if let Some(c) = self.clients.iter().flatten().find(|c| c.user_id == uid) {
             return Some(c.slot);
@@ -129,14 +125,6 @@ impl Server {
             c.transmit(&net, Some(&w));
         }
         self.drop_client(slot, reason);
-    }
-
-    fn net_id(&self, slot: usize) -> String {
-        match self.slot_info(slot) {
-            Some((_, _, _, true, _)) => "BOT".to_string(),
-            Some((_, _, sid, _, _)) => steam::render_steam2(sid),
-            None => String::new(),
-        }
     }
 
     pub fn admin_command(&mut self, cmd: &str, toks: &[String], stmt: &str) -> bool {

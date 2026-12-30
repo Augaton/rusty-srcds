@@ -283,11 +283,6 @@ impl NavMesh {
     }
 
     #[inline]
-    pub fn is_loaded(&self) -> bool {
-        !self.areas.is_empty()
-    }
-
-    #[inline]
     pub fn areas(&self) -> &[NavArea] {
         &self.areas
     }
@@ -334,11 +329,6 @@ impl NavMesh {
     #[inline]
     pub fn try_ladder(&self, l: LadderIdx) -> Option<&NavLadder> {
         self.ladders.get(l.index())
-    }
-
-    #[inline]
-    pub fn ladder_mut(&mut self, l: LadderIdx) -> &mut NavLadder {
-        &mut self.ladders[l.index()]
     }
 
     #[inline]
@@ -685,14 +675,6 @@ impl NavMesh {
 
     pub fn is_potentially_visible(&self, from: AreaIdx, to: AreaIdx) -> bool {
         self.visibility(from, to) & VIS_POTENTIALLY_VISIBLE != 0
-    }
-
-    pub fn is_partially_visible(&self, from: AreaIdx, to: AreaIdx) -> bool {
-        self.visibility(from, to) & VIS_PARTIALLY_VISIBLE != 0
-    }
-
-    pub fn is_completely_visible(&self, from: AreaIdx, to: AreaIdx) -> bool {
-        self.visibility(from, to) & VIS_COMPLETELY_VISIBLE != 0
     }
 
     pub fn check_water_level(&mut self, mut is_water: impl FnMut(Vec3) -> bool) {

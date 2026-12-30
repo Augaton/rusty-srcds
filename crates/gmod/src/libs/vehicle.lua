@@ -7,7 +7,7 @@ local MOVETYPE_WALK, MOVETYPE_NOCLIP = 2, 8
 local COLLISION_GROUP_PLAYER, COLLISION_GROUP_IN_VEHICLE = 5, 10
 local HIDEHUD_WEAPONSELECTION, HIDEHUD_INVEHICLE = 1, 1024
 local MASK_SOLID_N, MASK_PLAYERSOLID_N = 33570827, 33636363
-local DMG_CRUSH_N, DMG_BLAST_N, DMG_SHOCK_N, DMG_VEHICLE_N = 1, 64, 256, 16
+local DMG_CRUSH_N, DMG_BLAST_N, DMG_SHOCK_N = 1, 64, 256
 local IN_ATTACK_N, IN_ATTACK2_N = 1, 2048
 local HULL_MIN, HULL_MAX = Vector(-16, -16, 0), Vector(16, 16, 72)
 
@@ -94,7 +94,6 @@ local function init_vehicle(e)
 	VEH[i] = { ent = e, sounds = parse_sounds(E.get(i, "veh_sounds")), patches = {} }
 	return true
 end
-__lemni_vehicle_init = init_vehicle
 
 local base_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn()
@@ -1259,25 +1258,6 @@ function __lemni_vehicles_think()
 			if not ok then ErrorNoHalt(tostring(err) .. "\n") d.anim = nil end
 		end
 	end
-end
-
-function __lemni_vehicle_impact(victim, vehicle, damage, fx, fy, fz)
-	local v, veh = wrap(victim), wrap(vehicle)
-	if not IsValid(v) or not IsValid(veh) then return end
-	local vi = eidx(v)
-	if v:IsPlayer() then
-		local vel = v:GetVelocity()
-		E.setvec(vi, "velocity", vel.x + fx, vel.y + fy, math.max(vel.z, 0) + fz)
-	end
-	if damage <= 0 then return end
-	local d = __lemni_newdmg()
-	d:SetDamage(damage)
-	d:SetDamageType(DMG_VEHICLE_N + DMG_CRUSH_N)
-	d:SetAttacker(veh)
-	d:SetInflictor(veh)
-	d:SetDamageForce(Vector(fx, fy, fz) * 100)
-	d:SetDamagePosition(v:WorldSpaceCenter())
-	v:TakeDamageInfo(d)
 end
 
 local base_tdi = EntityMeta.TakeDamageInfo

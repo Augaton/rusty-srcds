@@ -29,11 +29,6 @@ impl<'a> BitReader<'a> {
     }
 
     #[inline]
-    pub fn len_bits(&self) -> usize {
-        self.end
-    }
-
-    #[inline]
     pub fn remaining(&self) -> usize {
         self.end - self.bit
     }
@@ -54,13 +49,6 @@ impl<'a> BitReader<'a> {
 
     pub fn data(&self) -> &'a [u8] {
         self.data
-    }
-
-    pub fn sub_reader(&mut self, nbits: usize) -> Result<BitReader<'a>> {
-        self.check(nbits)?;
-        let r = BitReader { data: self.data, bit: self.bit, end: self.bit + nbits };
-        self.bit += nbits;
-        Ok(r)
     }
 
     #[inline]
@@ -212,18 +200,6 @@ impl<'a> BitReader<'a> {
         Ok(result)
     }
 
-    pub fn read_varint64(&mut self) -> Result<u64> {
-        let mut result = 0u64;
-        for i in 0..10 {
-            let b = self.read_u8()?;
-            result |= ((b & 0x7f) as u64) << (7 * i);
-            if b & 0x80 == 0 {
-                break;
-            }
-        }
-        Ok(result)
-    }
-
     pub fn read_signed_varint32(&mut self) -> Result<i32> {
         let v = self.read_varint32()?;
         Ok(((v >> 1) as i32) ^ -((v & 1) as i32))
@@ -281,21 +257,6 @@ impl<'a> BitReader<'a> {
                 let fract = self.read_ubits(fbits)?;
                 let v = intval as f32 + fract as f32 * res;
                 Ok(if sign { -v } else { v })
-            }
-        }
-    }
-
-    pub fn read_bit_cell_coord(&mut self, int_bits: u32, kind: CoordMpKind) -> Result<f32> {
-        let intval = self.read_ubits(int_bits)?;
-        match kind {
-            CoordMpKind::Integral => Ok(intval as f32),
-            CoordMpKind::Normal => {
-                let f = self.read_ubits(BITCELL_FRACTIONAL_BITS)?;
-                Ok(intval as f32 + f as f32 * COORD_RESOLUTION)
-            }
-            CoordMpKind::LowPrecision => {
-                let f = self.read_ubits(BITCELL_FRACTIONAL_BITS_LOWPRECISION)?;
-                Ok(intval as f32 + f as f32 * COORD_RESOLUTION_LOWPRECISION)
             }
         }
     }

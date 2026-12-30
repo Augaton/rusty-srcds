@@ -73,7 +73,7 @@ fn sweep_parts<'a>(parts: impl Iterator<Item = (&'a SharedShape, &'a Pose)>, sta
                 continue;
             }
             let ray = Ray::new(to_m(ctr), d / len);
-            if let Some(hit) = shape.cast_ray_and_get_normal(pose, &ray, len, true) {
+            if let Some(hit) = super::sat::cast_ray(&**shape, pose, &ray, len) {
                 let ss = hit.time_of_impact <= 0.0 && shape.contains_point(pose, to_m(ctr));
                 let f = if ss { 0.0 } else { (hit.time_of_impact / len - eps).max(0.0) };
                 if best.map(|b| f < b.0 || (ss && !b.2)).unwrap_or(true) {
@@ -260,7 +260,7 @@ impl PhysWorld {
             .build();
         let h = self.world.insert_body(rb);
         self.bodies_gen += 1;
-        self.bodies.insert(h, BodyState { user_data, motion: MotionType::Dynamic, motion_enabled: true, collisions: true, mass, collision_events: true });
+        self.bodies.insert(h, BodyState { user_data, motion: MotionType::Dynamic, motion_enabled: true, collisions: true, mass });
         self.player_collider(h, mins, maxs, mass);
         self.players.insert(
             h,

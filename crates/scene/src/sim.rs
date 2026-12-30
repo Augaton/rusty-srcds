@@ -101,10 +101,6 @@ impl Runner {
         r
     }
 
-    pub fn is_processing(&self, ev: usize) -> bool {
-        self.processing.get(ev).copied().unwrap_or(false)
-    }
-
     pub fn processing_events(&self) -> Vec<usize> {
         self.processing.iter().enumerate().filter(|(_, p)| **p).map(|(i, _)| i).collect()
     }
@@ -347,10 +343,5 @@ impl Runner {
 
     pub fn set_time(&mut self, t: f32) {
         self.current_time = t;
-    }
-
-    pub fn loop_to_time(&mut self, t: f32) {
-        self.current_time = t;
-        self.start_loop_time = t;
     }
 }

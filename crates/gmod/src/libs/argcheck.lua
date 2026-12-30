@@ -126,7 +126,6 @@ local S = {
 }
 
 local rawtype, select, error, tonumber, tostring, type, getinfo = type, select, error, tonumber, tostring, type, debug.getinfo
-local ENTTYPES = { Entity = true, Player = true, Weapon = true, NPC = true, Vehicle = true, NextBot = true, CSEnt = true }
 local dgetmt = debug.getmetatable
 local function isent(v)
 	if rawtype(v) ~= "userdata" then return false end

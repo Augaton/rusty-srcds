@@ -33,17 +33,6 @@ impl NavMesh {
         self.push_area(area)
     }
 
-    pub fn create_area_from_corners(&mut self, nw: Vec3, ne_z: f32, se: Vec3, sw_z: f32) -> AreaIdx {
-        let id = self.alloc_area_id();
-        let mut area = NavArea::blank(id);
-        area.nw = Vec3::new(nw.x.min(se.x), nw.y.min(se.y), nw.z);
-        area.se = Vec3::new(nw.x.max(se.x), nw.y.max(se.y), se.z);
-        area.ne_z = ne_z;
-        area.sw_z = sw_z;
-        area.update_cache();
-        self.push_area(area)
-    }
-
     fn alloc_area_id(&mut self) -> u32 {
         while self.area_ids.contains_key(&self.next_area_id) || self.next_area_id == 0 {
             self.next_area_id = self.next_area_id.wrapping_add(1);
@@ -150,16 +139,6 @@ impl NavMesh {
         true
     }
 
-    pub fn disconnect_area_from_ladder(&mut self, a: AreaIdx, l: LadderIdx) -> bool {
-        let mut any = false;
-        for list in self.areas[a.index()].ladder.iter_mut() {
-            let before = list.len();
-            list.retain(|x| *x != l);
-            any |= list.len() != before;
-        }
-        any
-    }
-
     pub fn set_attributes(&mut self, a: AreaIdx, attributes: u32) {
         self.areas[a.index()].attributes = attributes;
     }
@@ -192,18 +171,6 @@ impl NavMesh {
 
     pub fn set_corner(&mut self, a: AreaIdx, corner: Option<Corner>, pos: Vec3) {
         self.areas[a.index()].set_corner(corner, pos);
-        self.refresh_area_geometry(a);
-    }
-
-    pub fn set_extent(&mut self, a: AreaIdx, nw: Vec3, se: Vec3, ne_z: f32, sw_z: f32) {
-        {
-            let area = &mut self.areas[a.index()];
-            area.nw = Vec3::new(nw.x.min(se.x), nw.y.min(se.y), nw.z);
-            area.se = Vec3::new(nw.x.max(se.x), nw.y.max(se.y), se.z);
-            area.ne_z = ne_z;
-            area.sw_z = sw_z;
-            area.update_cache();
-        }
         self.refresh_area_geometry(a);
     }
 

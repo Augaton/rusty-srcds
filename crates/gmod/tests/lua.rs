@@ -159,6 +159,14 @@ fn tables_that_contain_themselves() {
     assert_eq!(e.run::<String>(r#"local s = { 1, 2 } return util.TableToJSON({ s, s })"#), "[[1,2],[1,2]]");
 }
 
+/// Large and small numbers are written like on stock: a 64-bit Steam ID keeps its digits.
+#[test]
+fn numbers_in_json() {
+    let _alone = alone();
+    let e = env("json", cvar::Registry::new());
+    assert_eq!(e.run::<String>("return util.TableToJSON({ 76561198000000000, 3, 0.1, 0.00001, 1e30 })"), "[76561198000000000.0,3,0.1,0.00001,1e30]");
+}
+
 /// `lua/includes` of GMod keeps the lists until the engine calls `InvalidateInternalEntityCache`, which this server never does.
 #[test]
 fn iterators_follow_the_entity_list() {
@@ -281,6 +289,24 @@ fn removed_entities_equal_null() {
     assert_eq!(same(), [false, false, false, false, false, false, true], "alive");
     set_serial(2);
     assert_eq!(same(), [true, true, true, false, false, false, true], "removed, and their places taken by others");
+}
+
+/// `set_hibernation` of the native API calls this function, which did not exist.
+#[test]
+fn modules_set_the_hibernation_of_an_entity() {
+    let _alone = alone();
+    let e = env("hibernation", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    let engine: mlua::Table = ienv.get::<mlua::Table>("__lemni_int").unwrap().get("E").unwrap();
+    engine.set("serial", e.rt.lua.create_function(|_, _: i64| Ok(1)).unwrap()).unwrap();
+    let ent = ienv.get::<mlua::Function>("__lemni_ent").unwrap().call::<mlua::Value>((5, 1, "info_target")).unwrap();
+    e.rt.lua.globals().set("A", ent).unwrap();
+    e.run::<()>("function IsValid(e) return e:IsValid() end  function math.Clamp(x, lo, hi) return math.min(math.max(x, lo), hi) end");
+    let set: mlua::Function = ienv.get("__lemni_set_hibernation").unwrap();
+    for mode in [2, 1, 0] {
+        assert!(set.call::<bool>((5, mode)).unwrap());
+        assert_eq!(e.run::<i64>("return lemni.GetHibernation(A)"), mode);
+    }
 }
 
 /// What each heavy Combine unit loses to a hit: measured on the stock server.

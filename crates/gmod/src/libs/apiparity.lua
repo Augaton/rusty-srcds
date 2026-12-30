@@ -263,7 +263,7 @@ do
 end
 
 do
-	local dgetmt = debug.getmetatable
+	local dgetmt = __lemni_rawdgetmt
 	local fgetmt = __lemni_rawgetmt
 	local function isEnt(v)
 		if rawtype(v) ~= "userdata" then return false end
@@ -291,6 +291,11 @@ do
 	CHK.R = function(v) return rawtype(v) == "table" or (v ~= nil and dgetmt(v) == RFMT) end
 	local EXP = { n = "number", ["n?"] = "number", s = "string", ["s?"] = "string", ["t?"] = "table", ["E?"] = "Entity", V = "Vector", ["V?"] = "Vector", VN = "Vector", N = "CNavArea", ["N?"] = "CNavArea", R = "CRecipientFilter" }
 	local function anyself() return true end
+	-- select(p, ...) for a p that is not a constant: LuaJIT stops compiling there, and what called the method with it.
+	local function nth(p, _, b, c, d, e, f)
+		if p == 2 then return b elseif p == 3 then return c elseif p == 4 then return d elseif p == 5 then return e end
+		return f
+	end
 	local function wrapg(meta, name, selfchk, selfname, p1, k1, p2, k2)
 		local f = meta and rawget(meta, name)
 		if not f then return end
@@ -301,9 +306,9 @@ do
 				local n = select("#", ...)
 				local s = ...
 				if not selfchk(s) then argerr(1, selfname, s, n >= 1, 2) end
-				local v = (select(p1, ...))
+				local v = nth(p1, ...)
 				if not c1(v) then argerr(p1, e1, v, n >= p1, 2) end
-				v = (select(p2, ...))
+				v = nth(p2, ...)
 				if not c2(v) then argerr(p2, e2, v, n >= p2, 2) end
 				return f(...)
 			end
@@ -312,7 +317,7 @@ do
 				local n = select("#", ...)
 				local s = ...
 				if not selfchk(s) then argerr(1, selfname, s, n >= 1, 2) end
-				local v = (select(p1, ...))
+				local v = nth(p1, ...)
 				if not c1(v) then argerr(p1, e1, v, n >= p1, 2) end
 				return f(...)
 			end
@@ -387,7 +392,7 @@ do
 			meta[name] = function(...)
 				local s = ...
 				if not selfchk(s) then argerr(1, selfname, s, select("#", ...) >= 1, 2) end
-				local v = (select(p1, ...))
+				local v = nth(p1, ...)
 				if b1 and v == nil then error("Tried to use a NULL nextbot!", 2) end
 				if not c1(v) then argerr(p1, x1, v, select("#", ...) >= p1, 2) end
 				return f(...)
@@ -400,10 +405,10 @@ do
 			meta[name] = function(...)
 				local s = ...
 				if not selfchk(s) then argerr(1, selfname, s, select("#", ...) >= 1, 2) end
-				local v = (select(p1, ...))
+				local v = nth(p1, ...)
 				if b1 and v == nil then error("Tried to use a NULL nextbot!", 2) end
 				if not c1(v) then argerr(p1, x1, v, select("#", ...) >= p1, 2) end
-				v = (select(p2, ...))
+				v = nth(p2, ...)
 				if b2 and v == nil then error("Tried to use a NULL nextbot!", 2) end
 				if not c2(v) then argerr(p2, x2, v, select("#", ...) >= p2, 2) end
 				return f(...)
@@ -416,7 +421,7 @@ do
 			if not selfchk(s) then argerr(1, selfname, s, c >= 1, 2) end
 			for k = 1, n do
 				local p = pos[k]
-				local v = (select(p, ...))
+				local v = nth(p, ...)
 				if nb[k] and v == nil then error("Tried to use a NULL nextbot!", 2) end
 				if not chk[k](v) then argerr(p, exp[k], v, c >= p, 2) end
 			end

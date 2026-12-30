@@ -62,13 +62,6 @@ impl Group {
             Some(self.expires.saturating_sub(self.created) as f64 / 60.0)
         }
     }
-    pub fn remaining_minutes(&self, t: u64) -> Option<f64> {
-        if self.expires == 0 {
-            None
-        } else {
-            Some(self.expires.saturating_sub(t) as f64 / 60.0)
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -502,10 +495,6 @@ impl BanStore {
                 _ => None,
             })
             .collect()
-    }
-
-    pub fn group_keys(&self, gid: u64) -> Vec<Key> {
-        self.order.iter().filter(|k| self.keys.get(*k) == Some(&gid)).cloned().collect()
     }
 }
 

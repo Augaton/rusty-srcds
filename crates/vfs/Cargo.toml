@@ -10,4 +10,4 @@ parking_lot.workspace = true
 memmap2 = "0.9"
 crc32fast = "1"
 rayon = "1"
-lzma-rs = "0.3"
+lzma-rust2 = { version = "0.23", default-features = false, features = ["std", "optimization"] }

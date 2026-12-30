@@ -244,12 +244,4 @@ impl DirIndex {
             }
         }
     }
-
-    pub fn insert_file(&mut self, rel: &str) {
-        let real = self.root.join(rel);
-        if let Ok(md) = std::fs::metadata(&real) {
-            let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            self.files.insert(normalize(rel), (real, md.len(), mtime));
-        }
-    }
 }

@@ -177,16 +177,6 @@ pub fn sequence_pose(data: &[u8], seq: usize, frame: i32) -> Option<Vec<([f32; 3
     sequence_pose_blend(data, seq, 0, frame)
 }
 
-pub fn sequence_blend_info(data: &[u8], seq: usize) -> Option<([i32; 2], [i32; 2], [f32; 2], [f32; 2])> {
-    let r = R(data);
-    let numseq = r.i32(188)?.max(0) as usize;
-    if seq >= numseq {
-        return None;
-    }
-    let s = r.i32(192)? as usize + seq * 212;
-    Some(([r.i32(s + 68)?, r.i32(s + 72)?], [r.i32(s + 76)?, r.i32(s + 80)?], [r.f32(s + 84)?, r.f32(s + 88)?], [r.f32(s + 92)?, r.f32(s + 96)?]))
-}
-
 pub fn sequence_pose_blend(data: &[u8], seq: usize, blend: usize, frame: i32) -> Option<Vec<([f32; 3], Quat)>> {
     let r = R(data);
     let bones = bone_defaults(data);

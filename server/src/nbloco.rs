@@ -98,9 +98,6 @@ impl Timer {
     fn elapsed(&self, now: f32) -> bool {
         now > self.stamp
     }
-    fn started(&self) -> bool {
-        self.stamp > 0.0
-    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -113,9 +110,6 @@ impl Interval {
     fn start(&mut self, now: f32) {
         self.t = now;
         self.on = true;
-    }
-    fn invalidate(&mut self) {
-        self.on = false;
     }
     fn elapsed(&self, now: f32) -> f32 {
         if self.on {
@@ -157,7 +151,6 @@ enum Filt {
     Collision { group: i32, ignore: i32 },
     IgnoreActors { pass: u32, group: i32 },
     Traversable { eventually: bool },
-    OnlyActors,
     Vision,
 }
 
@@ -759,12 +752,6 @@ impl All {
                 }
                 !self.entity_traversable(s, eventually)
             }
-            Filt::OnlyActors => {
-                if !self.simple_filter(s, me, CG_NONE, mask) {
-                    return false;
-                }
-                s.nextbot || s.player
-            }
             Filt::Vision => {
                 if !self.simple_filter(s, me, CG_NONE, mask) {
                     return false;
@@ -780,36 +767,33 @@ impl All {
         let mn = ar(mins);
         let mx = ar(maxs);
         let mut h = Hit { fraction: 1.0, endpos: end, normal: V::ZERO, startsolid: false, allsolid: false, ent: -1 };
-        let world = !matches!(f, Filt::OnlyActors);
-        if world {
-            if let Some(cm) = g.collision.as_ref() {
-                let r = cm.trace(s, e, mn, mx, mask);
-                if r.fraction < 1.0 || r.startsolid {
-                    h.fraction = r.fraction;
-                    h.normal = v(r.normal);
-                    h.startsolid = r.startsolid;
-                    h.allsolid = r.allsolid;
-                    h.ent = 0;
-                }
+        if let Some(cm) = g.collision.as_ref() {
+            let r = cm.trace(s, e, mn, mx, mask);
+            if r.fraction < 1.0 || r.startsolid {
+                h.fraction = r.fraction;
+                h.normal = v(r.normal);
+                h.startsolid = r.startsolid;
+                h.allsolid = r.allsolid;
+                h.ent = 0;
             }
-            if !h.allsolid {
-                if let Some(d) = g.dispcol.as_ref() {
-                    let mut dmn = mn;
-                    let mut dmx = mx;
-                    for k in 0..3 {
-                        if dmx[k] - dmn[k] < 0.02 {
-                            dmn[k] -= 0.01;
-                            dmx[k] += 0.01;
-                        }
+        }
+        if !h.allsolid {
+            if let Some(d) = g.dispcol.as_ref() {
+                let mut dmn = mn;
+                let mut dmx = mx;
+                for k in 0..3 {
+                    if dmx[k] - dmn[k] < 0.02 {
+                        dmn[k] -= 0.01;
+                        dmx[k] += 0.01;
                     }
-                    if let Some((fr, n, _)) = d.sweep(s, e, dmn, dmx) {
-                        if fr < h.fraction {
-                            h.fraction = fr;
-                            h.normal = v(n);
-                            h.ent = 0;
-                            h.startsolid = false;
-                            h.allsolid = false;
-                        }
+                }
+                if let Some((fr, n, _)) = d.sweep(s, e, dmn, dmx) {
+                    if fr < h.fraction {
+                        h.fraction = fr;
+                        h.normal = v(n);
+                        h.ent = 0;
+                        h.startsolid = false;
+                        h.allsolid = false;
                     }
                 }
             }
@@ -2254,7 +2238,6 @@ pub const OP_SEE: i32 = 18;
 pub const OP_SEE_POS: i32 = 19;
 pub const OP_TRAVERSABLE: i32 = 20;
 pub const OP_DOORS: i32 = 21;
-pub const OP_STATE: i32 = 22;
 pub const OP_KNOWN: i32 = 23;
 pub const OP_TICK: i32 = 24;
 pub const OP_LASTAREA: i32 = 25;

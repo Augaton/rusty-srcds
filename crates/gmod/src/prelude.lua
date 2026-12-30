@@ -43,7 +43,6 @@ end
 __lemni_f32 = f32
 local rawgetmetatable = getmetatable
 __lemni_rawgetmt = rawgetmetatable
-local dbg_getmetatable = debug.getmetatable
 local sqrt, abs, floor, atan2, asin, cos, sin, rad, deg, format = math.sqrt, math.abs, math.floor, math.atan2, math.asin, math.cos, math.sin, math.rad, math.deg, string.format
 
 ffi.cdef [[
@@ -308,58 +307,60 @@ do
 end
 __lemni_ismatrix = ismat
 
-local function V(x, y, z) return vct(x or 0, y or 0, z or 0) end
-local function A(p, y, r) return act(p or 0, y or 0, r or 0) end
+-- LuaJIT cannot compile a function on its own when it ends with a tail call to a built-in function or a constructor. The
+-- parentheses make it a plain call. Without them, what is called from code that is not compiled is not compiled either.
+local function V(x, y, z) return (vct(x or 0, y or 0, z or 0)) end
+local function A(p, y, r) return (act(p or 0, y or 0, r or 0)) end
 
 function Vector(x, y, z)
-	if rawtype(x) == "cdata" and isvec(x) then return vct(x.x, x.y, x.z) end
+	if rawtype(x) == "cdata" and isvec(x) then return (vct(x.x, x.y, x.z)) end
 	if rawtype(x) == "string" then
 		local a, b, c = x:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
-		return vct(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0)
+		return (vct(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0))
 	end
-	return vct(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
+	return (vct(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0))
 end
 
 function Angle(p, y, r)
-	if rawtype(p) == "cdata" and isang(p) then return act(p.p, p.y, p.r) end
+	if rawtype(p) == "cdata" and isang(p) then return (act(p.p, p.y, p.r)) end
 	if rawtype(p) == "string" then
 		local a, b, c = p:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
-		return act(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0)
+		return (act(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0))
 	end
-	return act(tonumber(p) or 0, tonumber(y) or 0, tonumber(r) or 0)
+	return (act(tonumber(p) or 0, tonumber(y) or 0, tonumber(r) or 0))
 end
 
-VectorMeta.__add = function(a, b) return vct(a.x + b.x, a.y + b.y, a.z + b.z) end
-VectorMeta.__sub = function(a, b) return vct(a.x - b.x, a.y - b.y, a.z - b.z) end
+VectorMeta.__add = function(a, b) return (vct(a.x + b.x, a.y + b.y, a.z + b.z)) end
+VectorMeta.__sub = function(a, b) return (vct(a.x - b.x, a.y - b.y, a.z - b.z)) end
 local EPS10 = f32(1e-10)
 local PI = math.pi
-local function lsq3(x, y, z) return f32(f32(f32(x * x) + f32(y * y)) + f32(z * z)) end
-local function lsq2(x, y) return f32(f32(x * x) + f32(y * y)) end
-local function rcp(s) return f32(1 / f32(s)) end
+local function lsq3(x, y, z) return (f32(f32(f32(x * x) + f32(y * y)) + f32(z * z))) end
+local function lsq2(x, y) return (f32(f32(x * x) + f32(y * y))) end
+local function rcp(s) return (f32(1 / f32(s))) end
 VectorMeta.__mul = function(a, b)
-	if rawtype(a) == "number" then a = f32(a) return vct(b.x * a, b.y * a, b.z * a) end
-	if rawtype(b) == "number" then b = f32(b) return vct(a.x * b, a.y * b, a.z * b) end
-	return vct(a.x * b.x, a.y * b.y, a.z * b.z)
+	if rawtype(a) == "number" then a = f32(a) return (vct(b.x * a, b.y * a, b.z * a)) end
+	if rawtype(b) == "number" then b = f32(b) return (vct(a.x * b, a.y * b, a.z * b)) end
+	return (vct(a.x * b.x, a.y * b.y, a.z * b.z))
 end
 VectorMeta.__div = function(a, b)
-	if rawtype(b) == "number" then local r = rcp(b) return vct(a.x * r, a.y * r, a.z * r) end
-	return vct(a.x / b.x, a.y / b.y, a.z / b.z)
+	if rawtype(b) == "number" then local r = rcp(b) return (vct(a.x * r, a.y * r, a.z * r)) end
+	return (vct(a.x / b.x, a.y / b.y, a.z / b.z))
 end
-VectorMeta.__unm = function(a) return vct(-a.x, -a.y, -a.z) end
+VectorMeta.__unm = function(a) return (vct(-a.x, -a.y, -a.z)) end
 VectorMeta.__eq = function(a, b) return isvec(a) and isvec(b) and a.x == b.x and a.y == b.y and a.z == b.z end
 VectorMeta.__tostring = function(a) return format("%f %f %f", a.x, a.y, a.z) end
 
-function VectorMeta:Length() return f32(sqrt(lsq3(self.x, self.y, self.z))) end
+function VectorMeta:Length() return (f32(sqrt(lsq3(self.x, self.y, self.z)))) end
 function VectorMeta:LengthSqr() return lsq3(self.x, self.y, self.z) end
-function VectorMeta:Length2D() return f32(sqrt(lsq2(self.x, self.y))) end
+function VectorMeta:Length2D() return (f32(sqrt(lsq2(self.x, self.y)))) end
 function VectorMeta:Length2DSqr() return lsq2(self.x, self.y) end
-function VectorMeta:Distance(o) return f32(sqrt(lsq3(f32(self.x - o.x), f32(self.y - o.y), f32(self.z - o.z)))) end
+function VectorMeta:Distance(o) return (f32(sqrt(lsq3(f32(self.x - o.x), f32(self.y - o.y), f32(self.z - o.z))))) end
 function VectorMeta:DistToSqr(o) return lsq3(f32(self.x - o.x), f32(self.y - o.y), f32(self.z - o.z)) end
-function VectorMeta:Distance2D(o) return f32(sqrt(lsq2(f32(self.x - o.x), f32(self.y - o.y)))) end
+function VectorMeta:Distance2D(o) return (f32(sqrt(lsq2(f32(self.x - o.x), f32(self.y - o.y))))) end
 function VectorMeta:Distance2DSqr(o) return lsq2(f32(self.x - o.x), f32(self.y - o.y)) end
-function VectorMeta:Dot(o) return f32(f32(f32(self.x * o.x) + f32(self.y * o.y)) + f32(self.z * o.z)) end
+function VectorMeta:Dot(o) return (f32(f32(f32(self.x * o.x) + f32(self.y * o.y)) + f32(self.z * o.z))) end
 VectorMeta.DotProduct = VectorMeta.Dot
-function VectorMeta:Cross(o) return vct(f32(self.y * o.z) - f32(self.z * o.y), f32(self.z * o.x) - f32(self.x * o.z), f32(self.x * o.y) - f32(self.y * o.x)) end
+function VectorMeta:Cross(o) return (vct(f32(self.y * o.z) - f32(self.z * o.y), f32(self.z * o.x) - f32(self.x * o.z), f32(self.x * o.y) - f32(self.y * o.x))) end
 function VectorMeta:Add(o) self.x, self.y, self.z = self.x + o.x, self.y + o.y, self.z + o.z return self end
 function VectorMeta:Sub(o) self.x, self.y, self.z = self.x - o.x, self.y - o.y, self.z - o.z return self end
 function VectorMeta:Mul(s)
@@ -373,7 +374,7 @@ function VectorMeta:Div(s)
 	return self
 end
 function VectorMeta:Negate() self.x, self.y, self.z = -self.x, -self.y, -self.z return self end
-function VectorMeta:GetNegated() return vct(-self.x, -self.y, -self.z) end
+function VectorMeta:GetNegated() return (vct(-self.x, -self.y, -self.z)) end
 function VectorMeta:Normalize()
 	local x, y, z = self.x, self.y, self.z
 	local r = rcp(f32(sqrt(lsq3(x, y, z))) + EPS10)
@@ -383,7 +384,7 @@ end
 function VectorMeta:GetNormalized()
 	local x, y, z = self.x, self.y, self.z
 	local r = rcp(f32(sqrt(lsq3(x, y, z))) + EPS10)
-	return vct(x * r, y * r, z * r)
+	return (vct(x * r, y * r, z * r))
 end
 VectorMeta.GetNormal = VectorMeta.GetNormalized
 function VectorMeta:IsZero() return self.x == 0 and self.y == 0 and self.z == 0 end
@@ -411,7 +412,7 @@ function VectorMeta:Angle()
 		pitch = f32(atan2(-z, tmp) * 180 / PI)
 		if pitch < 0 then pitch = pitch + 360 end
 	end
-	return act(pitch, yaw, 0)
+	return (act(pitch, yaw, 0))
 end
 function VectorMeta:AngleEx(up)
 	local fwd = self:GetNormalized()
@@ -428,7 +429,7 @@ function VectorMeta:AngleEx(up)
 		p = deg(atan2(-fwd.z, xyDist))
 		r = 0
 	end
-	return act(p, y, r)
+	return (act(p, y, r))
 end
 function VectorMeta:Rotate(ang)
 	local f, r, u = ang:Forward(), ang:Right(), ang:Up()
@@ -443,15 +444,15 @@ function VectorMeta:Random(lo, hi)
 	self.x, self.y, self.z = math.Rand(lo, hi), math.Rand(lo, hi), math.Rand(lo, hi)
 end
 
-AngleMeta.__add = function(a, b) return act(a.p + b.p, a.y + b.y, a.r + b.r) end
-AngleMeta.__sub = function(a, b) return act(a.p - b.p, a.y - b.y, a.r - b.r) end
+AngleMeta.__add = function(a, b) return (act(a.p + b.p, a.y + b.y, a.r + b.r)) end
+AngleMeta.__sub = function(a, b) return (act(a.p - b.p, a.y - b.y, a.r - b.r)) end
 AngleMeta.__mul = function(a, b)
-	if rawtype(a) == "number" then a = f32(a) return act(b.p * a, b.y * a, b.r * a) end
+	if rawtype(a) == "number" then a = f32(a) return (act(b.p * a, b.y * a, b.r * a)) end
 	b = f32(b)
-	return act(a.p * b, a.y * b, a.r * b)
+	return (act(a.p * b, a.y * b, a.r * b))
 end
-AngleMeta.__div = function(a, b) local r = rcp(b) return act(a.p * r, a.y * r, a.r * r) end
-AngleMeta.__unm = function(a) return act(-a.p, -a.y, -a.r) end
+AngleMeta.__div = function(a, b) local r = rcp(b) return (act(a.p * r, a.y * r, a.r * r)) end
+AngleMeta.__unm = function(a) return (act(-a.p, -a.y, -a.r)) end
 AngleMeta.__eq = function(a, b) return isang(a) and isang(b) and a.p == b.p and a.y == b.y and a.r == b.r end
 AngleMeta.__tostring = function(a) return format("%.3f %.3f %.3f", a.p, a.y, a.r) end
 
@@ -463,7 +464,7 @@ local function ssin(x)
 	if x == 0 then return x end
 	local neg = x < 0
 	local ax = neg and -x or x
-	if ax > 10000 or ax ~= ax then return f32(sin(x)) end
+	if ax > 10000 or ax ~= ax then return (f32(sin(x))) end
 	local q = f32(ax * IPI)
 	local n = floor(q + 0.5)
 	if n - q == 0.5 and n % 2 == 1 then n = n - 1 end
@@ -494,43 +495,42 @@ end
 if avf then
 	function AngleMeta:Forward()
 		avf(self.p, self.y, 0, AV)
-		return vct(AV[0], AV[1], AV[2])
+		return (vct(AV[0], AV[1], AV[2]))
 	end
 	function __lemni_fwd_py(p, y)
 		avf(p, y, 0, AV)
-		return vct(AV[0], AV[1], AV[2])
+		return (vct(AV[0], AV[1], AV[2]))
 	end
 	function AngleMeta:Right()
 		avf(self.p, self.y, self.r, AV)
-		return vct(AV[3], AV[4], AV[5])
+		return (vct(AV[3], AV[4], AV[5]))
 	end
 	function AngleMeta:Up()
 		avf(self.p, self.y, self.r, AV)
-		return vct(AV[6], AV[7], AV[8])
+		return (vct(AV[6], AV[7], AV[8]))
 	end
 else
 function AngleMeta:Forward()
 	local sp, cp, sy, cy = pyv(self.p, self.y)
-	return vct(f32(cp * cy), f32(cp * sy), -sp)
+	return (vct(f32(cp * cy), f32(cp * sy), -sp))
 end
 function __lemni_fwd_py(p, y)
 	local sp, cp, sy, cy = pyv(p, y)
-	return vct(f32(cp * cy), f32(cp * sy), -sp)
+	return (vct(f32(cp * cy), f32(cp * sy), -sp))
 end
 function AngleMeta:Right()
 	local sp, cp, sy, cy = pyv(self.p, self.y)
 	local sr, cr = sc1(f32(self.r * D2R))
 	local t = f32(sr * sp)
-	return vct(f32(f32(cr * sy) - f32(t * cy)), f32(-f32(cr * cy) - f32(t * sy)), -f32(sr * cp))
+	return (vct(f32(f32(cr * sy) - f32(t * cy)), f32(-f32(cr * cy) - f32(t * sy)), -f32(sr * cp)))
 end
 function AngleMeta:Up()
 	local sp, cp, sy, cy = pyv(self.p, self.y)
 	local sr, cr = sc1(f32(self.r * D2R))
 	local t = f32(cr * sp)
-	return vct(f32(f32(t * cy) + f32(sr * sy)), f32(f32(t * sy) - f32(sr * cy)), f32(cr * cp))
+	return (vct(f32(f32(t * cy) + f32(sr * sy)), f32(f32(t * sy) - f32(sr * cy)), f32(cr * cp)))
 end
 end
-__lemni_svsin = ssin
 __lemni_sc1 = sc1
 __lemni_d2r = D2R
 end
@@ -590,10 +590,11 @@ function getmetatable(...)
 		if isang(v) then return AngleMeta end
 		if ismat(v) then return MatrixMeta end
 	end
-	return rawgetmetatable(v)
+	return (rawgetmetatable(v))
 end
 
 local raw_debug_getmetatable = debug.getmetatable
+__lemni_rawdgetmt = raw_debug_getmetatable
 debug.getmetatable = function(...)
 	local v = ...
 	if select("#", ...) == 0 then
@@ -605,7 +606,7 @@ debug.getmetatable = function(...)
 		if isang(v) then return AngleMeta end
 		if ismat(v) then return MatrixMeta end
 	end
-	return raw_debug_getmetatable(v)
+	return (raw_debug_getmetatable(v))
 end
 
 function TypeID(v)
@@ -629,7 +630,7 @@ function isangle(v) return isang(v) end
 
 function LerpVector(f, a, b)
 	f = f32(f)
-	return vct(a.x + f32(f32(b.x - a.x) * f), a.y + f32(f32(b.y - a.y) * f), a.z + f32(f32(b.z - a.z) * f))
+	return (vct(a.x + f32(f32(b.x - a.x) * f), a.y + f32(f32(b.y - a.y) * f), a.z + f32(f32(b.z - a.z) * f)))
 end
 local function angquat(a)
 	local sc, d2r = __lemni_sc1, __lemni_d2r
@@ -669,9 +670,9 @@ function LerpAngle(f, a, b)
 	local u2 = f32(f32(1 - f32(f32(2 * x) * x)) - f32(f32(2 * y) * y))
 	local xy = f32(sqrt(f32(f32(f0 * f0) + f32(f1 * f1))))
 	if xy > 0.001 then
-		return act(f32(f32(atan2(-f2, xy)) * R2D), f32(f32(atan2(f1, f0)) * R2D), f32(f32(atan2(l2, u2)) * R2D))
+		return (act(f32(f32(atan2(-f2, xy)) * R2D), f32(f32(atan2(f1, f0)) * R2D), f32(f32(atan2(l2, u2)) * R2D)))
 	end
-	return act(f32(f32(atan2(-f2, xy)) * R2D), f32(f32(atan2(-l0, l1)) * R2D), 0)
+	return (act(f32(f32(atan2(-f2, xy)) * R2D), f32(f32(atan2(-l0, l1)) * R2D), 0))
 end
 function OrderVectors(a, b)
 	if a.x > b.x then a.x, b.x = b.x, a.x end

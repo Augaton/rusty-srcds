@@ -8,6 +8,8 @@ pub use lumps::*;
 pub use trace::{CollisionModel, TraceResult, MASK_PLAYERSOLID, MASK_SOLID};
 pub use vis::Visibility;
 
+use lzma_rust2::LzmaReader;
+use std::io::Read;
 use std::path::Path;
 
 pub const HEADER_LUMPS: usize = 64;
@@ -192,12 +194,6 @@ impl Bsp {
         parse_entities(self.lump(LUMP_ENTITIES))
     }
 
-    pub fn entity_string(&self) -> &[u8] {
-        let l = self.lump(LUMP_ENTITIES);
-        let end = l.iter().position(|&c| c == 0).unwrap_or(l.len());
-        &l[..end]
-    }
-
     pub fn map_crc(&self) -> u32 {
         let mut h = crc32fast::Hasher::new();
         for i in 0..HEADER_LUMPS {
@@ -207,10 +203,6 @@ impl Bsp {
             h.update(self.raw_lump(i));
         }
         h.finalize()
-    }
-
-    pub fn file_md5_like_crc(&self) -> u32 {
-        crc32fast::hash(&self.data)
     }
 
     pub fn planes(&self) -> Result<Vec<Plane>> {
@@ -459,16 +451,11 @@ pub fn decompress_valve_lzma(raw: &[u8]) -> Result<Vec<u8>> {
     if raw.len() < 17 {
         return Err(BspError::Lzma("short header".into()));
     }
-    let actual = u32::from_le_bytes(raw[4..8].try_into().unwrap()) as u64;
-    let lzma_size = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
-    let props = &raw[12..17];
-    let body = raw.get(17..17 + lzma_size).ok_or_else(|| BspError::Lzma("truncated".into()))?;
-    let mut stream = Vec::with_capacity(13 + body.len());
-    stream.extend_from_slice(props);
-    stream.extend_from_slice(&actual.to_le_bytes());
-    stream.extend_from_slice(body);
+    let word = |o: usize| u32::from_le_bytes(raw[o..o + 4].try_into().unwrap());
+    let actual = word(4) as u64;
+    let body = raw.get(17..17 + word(8) as usize).ok_or_else(|| BspError::Lzma("truncated".into()))?;
     let mut out = Vec::with_capacity(actual.min(1 << 26) as usize);
-    lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).map_err(|e| BspError::Lzma(e.to_string()))?;
+    LzmaReader::new_with_props(body, actual, raw[12], word(13), None).and_then(|mut r| r.read_to_end(&mut out)).map_err(|e| BspError::Lzma(e.to_string()))?;
     Ok(out)
 }
 
@@ -494,4 +481,21 @@ fn u16le(b: &[u8], o: usize) -> u16 {
 #[inline]
 fn i16le(b: &[u8], o: usize) -> i16 {
     i16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compressed_lump_unpacks_and_a_damaged_one_is_refused() {
+        // "lemni " twenty times, in the format of the maps: LZMA, both sizes, the properties, the data.
+        let props = [93, 0, 0, 1, 0];
+        let body = [0, 54, 25, 73, 254, 195, 205, 20, 174, 116, 246, 30, 83, 255, 255, 195, 250, 0, 0];
+        let pack = |size: u32| [&b"LZMA"[..], &size.to_le_bytes(), &(body.len() as u32).to_le_bytes(), &props, &body].concat();
+        assert_eq!(decompress_valve_lzma(&pack(120)).unwrap(), b"lemni ".repeat(20));
+        assert!(decompress_valve_lzma(&pack(100_000)).is_err(), "the data stops before the announced size");
+        assert!(decompress_valve_lzma(&pack(120)[..25]).is_err(), "the data is cut");
+        assert!(decompress_valve_lzma(b"LZMA").is_err());
+    }
 }

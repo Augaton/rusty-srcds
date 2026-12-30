@@ -5,14 +5,13 @@ local A = __lemni_ang
 local metas = __lemni_metas
 local rawtype = rawtype or type
 local dsetmt = debug.setmetatable
+local dgetmt = __lemni_rawdgetmt
 local floor = math.floor
 
 local EntityMeta = metas.Entity
 local PlayerMeta = metas.Player
 local WeaponMeta = metas.Weapon
-local NPCMeta = metas.NPC
 local VehicleMeta = metas.Vehicle
-local NextBotMeta = metas.NextBot
 
 local IDX = setmetatable({}, { __mode = "k" })
 local SERIAL = setmetatable({}, { __mode = "k" })
@@ -312,10 +311,6 @@ local function wrap(idx, serial, class)
 end
 
 __lemni_ent = wrap
-
-local function idx_of(e)
-	return IDX[e]
-end
 
 local function valid(e)
 	local i = IDX[e]
@@ -628,12 +623,12 @@ function EntityMeta:Team()
 	c[1], c[2] = t, v
 	return v
 end
-function EntityMeta:IsPlayer() return getmetatable(self) == PlayerMeta or rawequal(debug.getmetatable(self), proxymt.Player) end
-function EntityMeta:IsNPC() return rawequal(debug.getmetatable(self), proxymt.NPC) end
-function EntityMeta:IsWeapon() return rawequal(debug.getmetatable(self), proxymt.Weapon) end
-function EntityMeta:IsVehicle() return rawequal(debug.getmetatable(self), proxymt.Vehicle) end
-function __lemni_isveh(e) return rawequal(debug.getmetatable(e), proxymt.Vehicle) end
-function EntityMeta:IsNextBot() return rawequal(debug.getmetatable(self), proxymt.NextBot) end
+function EntityMeta:IsPlayer() return rawequal(dgetmt(self), proxymt.Player) end
+function EntityMeta:IsNPC() return (rawequal(dgetmt(self), proxymt.NPC)) end
+function EntityMeta:IsWeapon() return (rawequal(dgetmt(self), proxymt.Weapon)) end
+function EntityMeta:IsVehicle() return (rawequal(dgetmt(self), proxymt.Vehicle)) end
+function __lemni_isveh(e) return (rawequal(dgetmt(e), proxymt.Vehicle)) end
+function EntityMeta:IsNextBot() return (rawequal(dgetmt(self), proxymt.NextBot)) end
 function EntityMeta:IsRagdoll() return CLASSES[self] == "prop_ragdoll" end
 function EntityMeta:IsWorld() local i = IDX[self] return i == 0 or (i ~= nil and i >= 8192) end
 function EntityMeta:IsDormant() return false end
@@ -1468,11 +1463,6 @@ function __lemni_map_ent_created(idx, kv)
 		if string.lower(k) == "targetname" then s.name = v end
 	end
 	__lemni_hrun("OnEntityCreated", e)
-end
-
-function __lemni_ent_removed(idx)
-	SCRIPTED[idx] = nil
-	THINK_NEXT[idx] = nil
 end
 
 function EntityMeta:NextThink(t)
@@ -5656,28 +5646,6 @@ function __lemni_hl2_projectiles()
 end
 
 local GRAV = setmetatable({}, { __mode = "k" })
-local function gg_state(ply, w)
-	local i = IDX[w]
-	if not i then return end
-	local held = GRAV[ply]
-	local st, open = 1, 0
-	if IsValid(held) then
-		st, open = 3, 1
-	else
-		local tr = util.TraceLine({ start = ply:GetShootPos(), endpos = ply:GetShootPos() + ply:GetAimVector() * 250, filter = ply })
-		local ent = tr.Entity
-		if IsValid(ent) and IsValid(ent:GetPhysicsObject()) and ent:GetPhysicsObject():IsMotionEnabled() and not ent:IsPlayer() then st, open = 2, 1 end
-	end
-	local s = ws(w)
-	if s.launch and CurTime() < s.launch then st = 4 end
-	if s.ggst ~= st then
-		s.ggst = st
-		E.setint(i, "prop:m_EffectState", st)
-		E.setint(i, "prop:m_bOpen", open)
-		E.setint(i, "prop:m_bActive", st == 3 and 1 or 0)
-		E.setint(i, "handle:m_hAttachedObject", IsValid(held) and IDX[held] or -1)
-	end
-end
 local gravgun
 do
 local function gg_idle(ply, w)
@@ -5687,12 +5655,6 @@ local function gg_idle(ply, w)
 	local want = IsValid(GRAV[ply]) and (ACT_VM_RELOAD or 183) or (ACT_VM_IDLE or 174)
 	if st.activity ~= want then w:SendWeaponAnim(want) end
 	st.vm_idle_at = nil
-end
-local function gg_anim(w, act)
-	w:SendWeaponAnim(act)
-	local o = w:GetOwner()
-	local vm = IsValid(o) and o:IsPlayer() and o:GetViewModel(0)
-	state(w).vm_idle_at = CurTime() + (IsValid(vm) and vm:SequenceDuration(vm:GetSequence()) or 0.5)
 end
 function gravgun(ply, w, buttons, pressed)
 	local pi = IDX[ply]
@@ -5737,14 +5699,6 @@ end
 
 local BONEPHYS = setmetatable({}, { __mode = "k" })
 local PMeta2 = metas.PhysObj
-local function boneof(p) local e = p.GetEntity and p:GetEntity() return BONEPHYS[p] end
-local function bkey(p, op)
-	local b = BONEPHYS[p]
-	if b and b > 0 then return "physb" .. b .. "_" .. op end
-	return "phys_" .. op
-end
-local function vt2(v) return v.x, v.y, v.z end
-local base_eget = __lemni_physbackend
 function EntityMeta:GetPhysicsObjectCount()
 	local i = IDX[self]
 	if not i or i < 0 then return 0 end
@@ -5754,7 +5708,6 @@ function EntityMeta:GetPhysicsObjectCount()
 	if n == 0 and valid then return 1 end
 	return n
 end
-local base_num = EntityMeta.GetPhysicsObjectNum
 local function bone_phys(self, n)
 	local s = state(self)
 	s.bonephys = s.bonephys or {}
@@ -5776,7 +5729,6 @@ function EntityMeta:GetPhysicsObjectNum(n)
 	local s = state(self)
 	s.bonephys = s.bonephys or {}
 	if not s.bonephys[n] then
-		local root = self:GetPhysicsObject()
 		local p = newproxy(false)
 		debug.setmetatable(p, PMeta2)
 		s.bonephys[n] = p
@@ -5786,7 +5738,6 @@ function EntityMeta:GetPhysicsObjectNum(n)
 	end
 	return s.bonephys[n]
 end
-for _, op in ipairs({ "vel", "angvel", "impulse", "torque", "motion", "gravity", "collide", "mass", "damping", "wake", "sleep", "asleep", "valid" }) do end
 local base_spawn6 = EntityMeta.Spawn
 function EntityMeta:Spawn()
 	local i = IDX[self]

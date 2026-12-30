@@ -113,11 +113,6 @@ impl NavDir {
             NavDir::West => (-1.0, 0.0),
         }
     }
-
-    #[inline]
-    pub fn traverse(self) -> Traverse {
-        Traverse::from_u8(self as u8)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

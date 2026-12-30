@@ -2,7 +2,7 @@ pub mod engine;
 mod ffiapi;
 pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
 pub mod fswatch;
-pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
+pub use libs::game::{EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
 pub use libs::cvars::set_lua_archive_saved;
 pub mod kv;
@@ -720,16 +720,6 @@ impl Runtime {
 
     pub fn include(&self, path: &str) -> mlua::Result<MultiValue> {
         self.ctx().include(&self.lua, path)
-    }
-
-    pub fn include_file(&self, path: &str) -> bool {
-        match self.include(path) {
-            Ok(_) => true,
-            Err(e) => {
-                self.report_error(&e);
-                false
-            }
-        }
     }
 
     pub fn run_chunk(&self, name: &str, src: &str) {

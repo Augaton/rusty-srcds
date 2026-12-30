@@ -6,4 +6,4 @@ license.workspace = true
 
 [dependencies]
 crc32fast = "1"
-lzma-rs = "0.3"
+lzma-rust2 = { version = "0.23", default-features = false, features = ["std", "optimization"] }

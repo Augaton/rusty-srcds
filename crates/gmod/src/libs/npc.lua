@@ -36,7 +36,7 @@ local function skill(name, def) local cv = GetConVar and GetConVar(name) if not 
 -- Into ]-180, 180], without a branch: half of the angles would take each side, and the compiler makes a trace for both.
 local function normyaw(a) return a + 360 * floor((180 - a) / 360) end
 local function yawto(a, b) return deg(atan2(b.y - a.y, b.x - a.x)) end
-local function dist2d(a, b) local dx, dy = a.x - b.x, a.y - b.y return sqrt(dx * dx + dy * dy) end
+local function dist2d(a, b) local dx, dy = a.x - b.x, a.y - b.y return (sqrt(dx * dx + dy * dy)) end
 local function fwd_of(yaw) local r = rad(yaw) return V(cos(r), sin(r), 0) end
 
 local HULLS = {
@@ -372,7 +372,7 @@ end
 -- The time until an animation counts as over. When it does not loop, it is over as soon as it starts to fade out (CBaseAnimating::GetLastVisibleCycle).
 function E.act_dur(st)
 	local si = st.si
-	return max(seq_dur(st) - (si and not si.looping and si.fadeout or 0), 0)
+	return (max(seq_dur(st) - (si and not si.looping and si.fadeout or 0), 0))
 end
 -- The police take their pistol out for their first enemy (AE_METROPOLICE_DRAW_PISTOL).
 function E.draw_pistol(st)
@@ -4513,7 +4513,6 @@ function EntityMeta:GetVelocity()
 	return base_getvel(self)
 end
 
-local base_resetseq = EntityMeta.ResetSequence
 local function reset_info(st)
 	st.rate = 1
 	setprop(st.idx, "m_flPlaybackRate", 1)
@@ -4600,7 +4599,7 @@ function EntityMeta:FrameAdvance(interval)
 end
 function EntityMeta:IsSequenceFinished() local st = anim_of(self) return st ~= nil and st.seqdone == true end
 function EntityMeta:GetSequenceGroundSpeed(seq) local m = minfo(self:GetModel() or "") local s = m and m.sequences[(tonumber(seq) or self:GetSequence()) + 1] return s and s.speed or 0 end
-function EntityMeta:GetSequenceMoveDist(seq) local m = minfo(self:GetModel() or "") local s = m and m.sequences[(tonumber(seq) or self:GetSequence()) + 1] if not s or not s.move then return 0 end return sqrt(s.move[1] ^ 2 + s.move[2] ^ 2) end
+function EntityMeta:GetSequenceMoveDist(seq) local m = minfo(self:GetModel() or "") local s = m and m.sequences[(tonumber(seq) or self:GetSequence()) + 1] if not s or not s.move then return 0 end return (sqrt(s.move[1] ^ 2 + s.move[2] ^ 2)) end
 function EntityMeta:GetSequenceMovement(seq, c0, c1)
 	local m = minfo(self:GetModel() or "")
 	local s = m and m.sequences[(tonumber(seq) or 0) + 1]

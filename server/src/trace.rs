@@ -81,13 +81,6 @@ fn geti(g: &Game, idx: usize, n: &str) -> i32 {
     }
 }
 
-fn getv(g: &Game, idx: usize, n: &str) -> [f32; 3] {
-    match g.world.get(idx, n) {
-        Some(Value::Vector(v)) => *v,
-        _ => [0.0; 3],
-    }
-}
-
 fn rotated_aabb(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     if ang == [0.0; 3] {
         return (mins, maxs);
@@ -558,9 +551,16 @@ impl TraceGrid {
         b.iter().all(|c| (0..GRID_AXIS).contains(c)).then_some(b)
     }
 
-    fn collect(&self, a: [f32; 3], b: [f32; 3], out: &mut Vec<Cand>, seen: &mut Vec<u32>, stamp: u32) {
+    /// The entities near the segment from `a` to `b`. Those whose radius stays out of the box from `lo` to `hi` are left out:
+    /// a crowded cell holds hundreds of them, and most traces only go by a few.
+    fn collect(&self, a: [f32; 3], b: [f32; 3], (lo, hi): ([f32; 3], [f32; 3]), pos: &[[f32; 3]], out: &mut Vec<Cand>, seen: &mut Vec<u32>, stamp: u32) {
         let mut push = |c: Cand, out: &mut Vec<Cand>| {
             let i = c.0 as usize;
+            if let (true, Some(o)) = (c.2 >= 0.0, pos.get(i)) {
+                if o[0] + c.2 < lo[0] || o[0] - c.2 > hi[0] || o[1] + c.2 < lo[1] || o[1] - c.2 > hi[1] || o[2] + c.2 < lo[2] || o[2] - c.2 > hi[2] {
+                    return;
+                }
+            }
             if i < seen.len() && seen[i] != stamp {
                 seen[i] = stamp;
                 out.push(c);
@@ -749,7 +749,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     *stamp = 1;
                 }
                 buf.extend_from_slice(&cands[..split]);
-                grid.collect(q.start, seg_end, buf, seen, *stamp);
+                grid.collect(q.start, seg_end, (tlo, thi), pos, buf, seen, *stamp);
                 std::mem::take(buf)
             })
         } else {
@@ -1505,12 +1505,12 @@ mod tests {
                     2 => { g.world.set(idx, "m_nSolidType", Value::Int(random(2) as i32 * 2)); }
                     // Another entity with the same number and size, left at the middle of the map.
                     4 => {
-                        let size = ["m_vecMins", "m_vecMaxs"].map(|n| (n, getv(&g, idx, n)));
+                        let size = ["m_vecMins", "m_vecMaxs"].map(|n| (n, g.world.get(idx, n).cloned().unwrap()));
                         g.world.remove(idx);
                         g.world.spawn_at(idx, class, None);
                         g.world.set(idx, "m_nSolidType", Value::Int(2));
                         for (name, v) in size {
-                            g.world.set(idx, name, Value::Vector(v));
+                            g.world.set(idx, name, v);
                         }
                     }
                     // Up to the edges of the map and past them.
@@ -1535,7 +1535,8 @@ mod tests {
                 let mut point = || [random(36000) as f32 - 18000.0, random(36000) as f32 - 18000.0, 0.0];
                 let (start, end) = (point(), point());
                 let (mut near, mut seen) = (Vec::new(), vec![0; g.world.ents.len()]);
-                grid.collect(start, end, &mut near, &mut seen, stamp);
+                let sides = |f: fn(f32, f32) -> f32| std::array::from_fn(|i| f(start[i], end[i]));
+                grid.collect(start, end, (sides(f32::min), sides(f32::max)), &g.world.pos, &mut near, &mut seen, stamp);
                 for c in cands.iter() {
                     let (o, r) = (g.world.pos[c.0 as usize], c.2.max(0.0));
                     if ray_box(start, end, [o[0] - r, o[1] - r, -r], [o[0] + r, o[1] + r, r]).is_some() {

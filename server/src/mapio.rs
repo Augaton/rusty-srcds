@@ -27,7 +27,7 @@ impl Server {
             let mut g = self.game.lock();
             let mut sh = rt.shared.lock();
             let np = g.players.len();
-            let mut pass = |g: &mut crate::game::Game, sh: &mut gmod::Shared, first: bool| {
+            let pass = |g: &mut crate::game::Game, sh: &mut gmod::Shared, first: bool| {
                 for idx in 0..g.world.high_water {
                     let Some(e) = g.world.ents[idx].as_ref() else { continue };
                     if e.dontsend || (idx != 0) == first || (idx >= 1 && idx <= np) {

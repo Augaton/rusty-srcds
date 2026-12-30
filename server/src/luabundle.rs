@@ -1,4 +1,3 @@
-use crate::luasend::Hash;
 use proto::gmod;
 use sha2::Digest;
 
@@ -934,10 +933,6 @@ pub fn load(path: &std::path::Path) -> Option<Bundle> {
         packs.push((p, take(dl)?.to_vec()));
     }
     Some(Bundle { table, chunks, bundled, packs })
-}
-
-pub fn hash_of(data: &[u8]) -> Hash {
-    sha2::Sha256::digest(data).into()
 }
 
 #[cfg(test)]

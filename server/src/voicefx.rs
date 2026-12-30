@@ -5,8 +5,6 @@ use std::collections::HashMap;
 
 pub const LEVELS: usize = 6;
 pub const MUTED: u8 = 6;
-const RATE: i32 = 24000;
-const FRAME: usize = 480;
 pub const DEC_RATE: i32 = 16000;
 const DEC_FRAME: usize = 320;
 /// Frames of 20 ms that one player may send in `WINDOW` ticks. Speech is 50 per second; a few bytes are enough for a
@@ -434,6 +432,9 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RATE: i32 = 24000;
+    const FRAME: usize = 480;
 
     fn energy(packet: &[u8], dec: &mut OpusDecoder) -> (f32, f32) {
         let p = parse(packet).expect("valid output packet");

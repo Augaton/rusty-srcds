@@ -892,10 +892,6 @@ impl World {
         e.values.get(p)
     }
 
-    pub fn load_snapshot(&mut self, data: &Bits, updated: u32) -> Result<usize, String> {
-        self.load_snapshot_with(data, updated, |_| None)
-    }
-
     pub fn load_snapshot_with(&mut self, data: &Bits, updated: u32, baseline: impl Fn(u32) -> Option<Vec<u8>>) -> Result<usize, String> {
         let mut r = data.reader();
         let class_bits = self.reg.class_bits();
@@ -1201,10 +1197,6 @@ impl World {
         let mut v: Vec<(String, u32, u32, u32)> = m.into_iter().map(|(k, (a, b, c))| (k, a, b, c)).collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.2 + x.3));
         v
-    }
-
-    pub fn packet_entities_cached(&self, base: Option<&FrameRecord>, cache: &FrameCache) -> (Msg, FrameRecord) {
-        self.packet_entities_for(base, cache, usize::MAX, |_| true)
     }
 
     pub fn packet_entities_for(&self, base: Option<&FrameRecord>, cache: &FrameCache, viewer: usize, visible: impl Fn(usize) -> bool) -> (Msg, FrameRecord) {

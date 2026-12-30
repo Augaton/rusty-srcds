@@ -1,5 +1,7 @@
 use crate::{normalize, VfsError};
+use lzma_rust2::LzmaReader;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 
 pub struct ZipEntry {
@@ -105,16 +107,34 @@ impl Zip {
                 if props.len() < 5 {
                     return None;
                 }
-                let mut stream = Vec::with_capacity(13 + raw.len());
-                stream.extend_from_slice(&props[..5]);
-                stream.extend_from_slice(&(e.size as u64).to_le_bytes());
-                stream.extend_from_slice(raw.get(4 + psize..)?);
                 let mut out = Vec::with_capacity(e.size.min(1 << 26) as usize);
-                lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).ok()?;
-                out.truncate(e.size as usize);
+                let mut r = LzmaReader::new_with_props(raw.get(4 + psize..)?, e.size as u64, props[0], u32_at(props, 1)?, None).ok()?;
+                r.read_to_end(&mut out).ok()?;
                 Some(out)
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_packed_with_lzma_unpacks() {
+        // A zip of one file, "lemni " twenty times, as bspzip writes it: version, size of the properties, properties, data.
+        let raw = [&[9, 20, 5, 0][..], &[93, 0, 0, 1, 0], &[0, 54, 25, 73, 254, 195, 205, 20, 174, 116, 246, 30, 83, 255, 255, 195, 250, 0, 0]].concat();
+        let (raw_len, len) = ((raw.len() as u32).to_le_bytes(), 120u32.to_le_bytes());
+        let sizes = [&[0; 4][..], &raw_len, &len, &[5, 0, 0, 0]].concat();
+        let local = [&b"PK\x03\x04"[..], &[63, 0, 0, 0, 14, 0, 0, 0, 0, 0], &sizes, b"a.txt", &raw].concat();
+        let central = [&b"PK\x01\x02"[..], &[63, 0, 63, 0, 0, 0, 14, 0, 0, 0, 0, 0], &sizes, &[0; 14], b"a.txt"].concat();
+        let end = [&b"PK\x05\x06"[..], &[0, 0, 0, 0, 1, 0, 1, 0], &(central.len() as u32).to_le_bytes(), &(local.len() as u32).to_le_bytes(), &[0, 0]].concat();
+        let file = std::env::temp_dir().join(format!("lemni_zip_test_{}", std::process::id()));
+        let zip = [local, central, end].concat();
+        std::fs::write(&file, &zip).unwrap();
+        let read = Zip::open_region(&file, 0, zip.len() as u64).unwrap().read("a.txt");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read.unwrap(), b"lemni ".repeat(20));
     }
 }

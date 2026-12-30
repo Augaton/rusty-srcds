@@ -2640,25 +2640,6 @@ pub fn trace_to_studio(st: &Studio, set: usize, bones: &[Mat], start: V3, delta:
     Some(tr)
 }
 
-pub fn hitbox_surrounding_box(st: &Studio, set: usize, bones: &[Mat], model_scale: f32) -> Option<(V3, V3)> {
-    let root = st.root();
-    let set = root.hitbox_sets.get(set)?;
-    if set.boxes.is_empty() {
-        return None;
-    }
-    let mut lo = [f32::MAX; 3];
-    let mut hi = [-f32::MAX; 3];
-    for b in &set.boxes {
-        let Some(m) = bones.get(b.bone.max(0) as usize) else { continue };
-        let (mn, mx) = transform_aabb(m, scale(b.bbmin, model_scale), scale(b.bbmax, model_scale));
-        for k in 0..3 {
-            lo[k] = lo[k].min(mn[k]);
-            hi[k] = hi[k].max(mx[k]);
-        }
-    }
-    Some((lo, hi))
-}
-
 pub fn transform_aabb(m: &Mat, mins: V3, maxs: V3) -> (V3, V3) {
     let center = scale(add(mins, maxs), 0.5);
     let extents = sub(maxs, center);

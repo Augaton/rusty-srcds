@@ -69,10 +69,6 @@ impl TempEnt {
         TempEnt { delay: 0.0, class, values }
     }
 
-    pub fn class_def<'r>(&self, reg: &'r Registry) -> &'r ServerClassDef {
-        &reg.classes[self.class]
-    }
-
     pub fn set(&mut self, reg: &Registry, name: &str, v: Value) -> bool {
         match prop_index(&reg.classes[self.class], name) {
             Some(i) => {
@@ -109,10 +105,6 @@ impl TempEnt {
             any |= self.set(reg, &format!("{name}[{k}]"), Value::Float(*c));
         }
         any
-    }
-
-    pub fn set_string(&mut self, reg: &Registry, name: &str, v: &str) -> bool {
-        self.set(reg, name, Value::String(Box::new(v.as_bytes().to_vec())))
     }
 
     pub fn delay_wire(&self) -> Option<i32> {

@@ -36,22 +36,6 @@ impl BrushModel {
         (verts, idx)
     }
 
-    pub fn mesh_tex(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<i32>) {
-        let mut verts = Vec::new();
-        let mut idx = Vec::new();
-        let mut tex = Vec::new();
-        for (fi, f) in self.faces.iter().enumerate() {
-            let base = verts.len() as u32;
-            verts.extend_from_slice(f);
-            let t = self.face_tex.get(fi).copied().unwrap_or(-1);
-            for i in 1..f.len().saturating_sub(1) as u32 {
-                idx.push([base, base + i, base + i + 1]);
-                tex.push(t);
-            }
-        }
-        (verts, idx, tex)
-    }
-
     pub fn mesh_tex_culled(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<i32>) {
         const CELL: f32 = 512.0;
         let solid = |hi: usize| self.contents.get(hi).is_some_and(|c| c & bsp::CONTENTS_SOLID != 0);
@@ -258,10 +242,6 @@ impl BspCollision {
         Ok(out)
     }
 
-    pub fn world_hull_shapes(&self) -> Vec<CollisionShape> {
-        self.models.first().map(|m| m.hulls.iter().map(hull_to_shape).collect()).unwrap_or_default()
-    }
-
     pub fn displacement_mesh_tex(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<i32>) {
         let mut verts = Vec::new();
         let mut idx = Vec::new();
@@ -276,17 +256,6 @@ impl BspCollision {
             }));
         }
         (verts, idx, tex)
-    }
-
-    pub fn displacement_mesh(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
-        let mut verts = Vec::new();
-        let mut idx = Vec::new();
-        for d in self.displacements.iter().filter(|d| d.flags & DISP_NO_PHYSICS == 0 && (d.contents == 0 || d.contents & bsp::CONTENTS_SOLID != 0)) {
-            let base = verts.len() as u32;
-            verts.extend_from_slice(&d.vertices);
-            idx.extend(d.indices.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
-        }
-        (verts, idx)
     }
 }
 

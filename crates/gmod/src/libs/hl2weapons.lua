@@ -30,7 +30,7 @@ for i = 0, 255 do
 	end
 	CRCT[i] = c
 end
-local function crc_byte(c, b) return bxor(CRCT[band(bxor(c, b), 255)], rshift(c, 8)) end
+local function crc_byte(c, b) return (bxor(CRCT[band(bxor(c, b), 255)], rshift(c, 8))) end
 local function crc_int(c, v)
 	v = tobit(v)
 	c = crc_byte(c, band(v, 255))
@@ -94,7 +94,7 @@ local function shared_seed(name, add)
 	c = crc_int(c, pseed())
 	c = crc_int(c, add or 0)
 	c = crc_str(c, name)
-	return bxor(c, -1)
+	return (bxor(c, -1))
 end
 local function shared_float(name, lo, hi, add)
 	rseed(shared_seed(name, add))
@@ -104,7 +104,6 @@ local function shared_int(name, lo, hi, add)
 	rseed(shared_seed(name, add))
 	return rint(lo, hi)
 end
-__lemni_shared = { float = shared_float, int = shared_int, seed = rseed, rfloat = rfloat, rint = rint, f32 = f32 }
 
 local function vector_vectors(f)
 	if f.x == 0 and f.y == 0 then
@@ -3011,4 +3010,3 @@ function __lemni_engine_equip(w, ply, noammo)
 	end
 end
 
-__lemni_hl2w = { DEF = DEF, CL = CL, PS = PS, pick_seq = pick_seq, enter = enter, leave = leave, shared_float = shared_float, shared_int = shared_int, f32 = f32 }

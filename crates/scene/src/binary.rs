@@ -1,5 +1,7 @@
 use crate::{Actor, Channel, CurveData, Event, EventType, FlexTrack, Sample, Scene, Tag};
+use lzma_rust2::LzmaReader;
 use std::collections::HashMap;
+use std::io::Read;
 
 const SCENE_IMAGE_ID: u32 = u32::from_le_bytes(*b"VSIF");
 const LZMA_ID: u32 = u32::from_le_bytes(*b"LZMA");
@@ -57,14 +59,9 @@ fn decompress(raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() >= 17 && rd_u32(raw, 0)? == LZMA_ID {
         let actual = rd_u32(raw, 4)? as u64;
         let lzma_size = rd_u32(raw, 8)? as usize;
-        let props = &raw[12..17];
         let body = raw.get(17..17 + lzma_size)?;
-        let mut stream = Vec::with_capacity(13 + body.len());
-        stream.extend_from_slice(props);
-        stream.extend_from_slice(&actual.to_le_bytes());
-        stream.extend_from_slice(body);
         let mut out = Vec::with_capacity(actual.min(1 << 26) as usize);
-        lzma_rs::lzma_decompress(&mut std::io::Cursor::new(stream), &mut out).ok()?;
+        LzmaReader::new_with_props(body, actual, raw[12], rd_u32(raw, 13)?, None).ok()?.read_to_end(&mut out).ok()?;
         return Some(out);
     }
     Some(raw.to_vec())

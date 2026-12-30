@@ -68,6 +68,9 @@ function L.SetHibernation(ent, mode)
 	return true
 end
 
+-- set_hibernation, for the binary modules.
+function __lemni_set_hibernation(i, mode) return L.SetHibernation(Entity(i), mode) end
+
 function L.GetHibernation(ent)
 	if not IsValid(ent) then return 0 end
 	return E.hib_policy[ent] or E.hib_class[ent:GetClass()] or 0

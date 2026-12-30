@@ -87,7 +87,7 @@ impl PhysWorld {
             let Some(rb) = self.world.bodies.get(b.0) else { continue };
             for c in rb.colliders() {
                 let Some(co) = self.world.colliders.get(*c) else { continue };
-                if let Some(hit) = co.shape().cast_ray_and_get_normal(&collider_pose(rb, co), &ray, len, true) {
+                if let Some(hit) = super::sat::cast_ray(co.shape(), &collider_pose(rb, co), &ray, len) {
                     let f = hit.time_of_impact / len;
                     if best.map(|x| f < x.fraction).unwrap_or(true) {
                         best = Some(BodyHit { body: *b, fraction: f, pos: from_m(ray.point_at(hit.time_of_impact)), normal: [hit.normal.x, hit.normal.y, hit.normal.z] });
@@ -128,7 +128,7 @@ impl PhysWorld {
                     continue;
                 }
                 let ray = Ray::new(to_m(ctr), d / len);
-                if let Some(hit) = co.shape().cast_ray_and_get_normal(&pose, &ray, len, true) {
+                if let Some(hit) = super::sat::cast_ray(co.shape(), &pose, &ray, len) {
                     let f = hit.time_of_impact / len;
                     let ss = hit.time_of_impact <= 0.0 && co.shape().contains_point(&pose, to_m(ctr));
                     if best.map(|b| f < b.0).unwrap_or(true) {

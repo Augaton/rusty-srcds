@@ -119,6 +119,8 @@ Two runs of the same fight differ by up to 50%, so only the large and repeated d
 
 NPCs cost more CPU than on Rusty 1.3.4, where the same lines gave 18%, 35%, 33%, 71%, 19%, 39%, 25%, 52%, 15% and 23% (without the zombies and DrGBase). They did less there: they fired and struck less often, and chose their enemies, reloaded and took cover in a simpler way than on stock.
 
+Version 1.3.8 takes less, thanks to its Lua compiler. In a simpler fight of 120 NPCs in front of one player, on one core, 1.3.7 and 1.3.8 in turn, the VJ Base humans take 65% to 75% instead of 93% (three runs and two), and the soldiers and citizens 19% to 22% instead of 24% to 25% (two runs of each). Stock was not measured again.
+
 DrGBase updates the AI of all its NextBots in the same tick, once per second, on the stock server: these are its long ticks. Rusty spreads this work over the second.
 
 **Correction.** This section gave 16% and 28% for the VJ Base humans on Rusty 1.3.3. These numbers were wrong: on that version they stood still instead of fighting, so they cost almost nothing. Version 1.3.4 makes them fight.
@@ -228,6 +230,17 @@ Script: [bench_entities.lua](scripts/bench_entities.lua), median of five runs of
 | `util.BlastDamage`, 300 props side by side | 5370 | 3570 |
 | `util.BlastDamage`, 600 props inside each other | 11974 | 8058 |
 
+### Explosions in 1.3.8
+
+Script: [bench_blast_still.lua](scripts/bench_blast_still.lua), lowest of 11 runs of each version of Rusty and of 6 of stock 64-bit, in turn on the same cores, 30 December 2026. Other servers of the computer disturbed some runs. The props cannot move, so every server hurts the same ones each time: 206, then 88 (89 on stock). Lines and hulls now find where they enter a convex prop from the planes of its faces, instead of getting closer step by step.
+
+| | Stock 64-bit | Rusty 1.3.7 | Rusty 1.3.8 |
+|---|---:|---:|---:|
+| `util.BlastDamage`, 300 props side by side | 2502 | 3227 | 2781 |
+| `util.BlastDamage`, 400 props inside each other | 3673 | 6509 | 5220 |
+
+The tables above use 600 props inside each other. Stock forgets the entities past the 512th around an explosion, so it does less work there than Rusty, which hurts them all.
+
 ## Stress tests
 
 Each test starts a new server, applies one fault for about 6 seconds, then checks that the server still runs at full speed and that 4 new players can join. Cells give the tick rate during the fault and the longest time without a tick. One run each, so read them as an order of magnitude.
@@ -336,7 +349,7 @@ Other checks on 1.3.3:
 
 ## Where stock is still better
 
-- **Explosions.** One `util.BlastDamage` among hundreds of props takes about twice as long as on stock, and three times when the props are inside each other. It was 3.5 and 5.7 times in 1.2.4. Version 1.3.4 takes [a third less time](#explosions-in-134) than 1.3.3; stock was not measured again.
+- **Explosions.** One `util.BlastDamage` among hundreds of props takes [11% longer than on stock](#explosions-in-138), and 42% when the props are inside each other. It was 3.5 and 5.7 times as long in 1.2.4.
 - **Players who join.** While 4 players join at once, the longest tick was 48 and 57 ms for the first ones after a start (two runs), against 35 ms on stock 64-bit, and 28 to 58 ms for the next ones, against 36 to 37 ms. The other ticks of that moment are more regular on Rusty: 99% are under 16 to 18 ms, against 19 to 20 ms.
 - **Many HTTP requests that fail at once.** 3000 of them in one tick give a tick of 64 ms, against 21 to 24 ms.
 - **CPU during a flood**, as explained above: Rusty reads all the packets, stock does not.

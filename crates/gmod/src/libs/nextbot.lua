@@ -14,10 +14,8 @@ local dsetmt = debug.setmetatable
 local floor, sqrt, abs, min, max, atan2, deg = math.floor, math.sqrt, math.abs, math.min, math.max, math.atan2, math.deg
 
 local MASK_NPCSOLID = 33701899
-local STUCK_RADIUS = 100
 
 local function V(x, y, z) return Vector(x or 0, y or 0, z or 0) end
-local function tick() return engine.TickInterval and engine.TickInterval() or 0.015 end
 
 local function valid(e)
 	local i = IDX[e]
@@ -72,8 +70,6 @@ local function aid(a) return a and AID[a] or 0 end
 local function lid(l) return l and LID[l] or 0 end
 local function vec3(x, y, z) if x == nil then return nil end return V(x, y, z) end
 
-__lemni_navarea = area
-__lemni_navladder = ladder
 
 function AreaMeta:IsValid() local i = AID[self] return i ~= nil and N.valid(i) end
 function AreaMeta:GetID() return AID[self] or 0 end
@@ -506,7 +502,6 @@ local function nbs(e)
 	return s
 end
 
-local function bot_mask(e) local s = NB[e] return s and s.solidmask or MASK_NPCSOLID end
 
 local function loco_state(e)
 	local t = TABLES[e]

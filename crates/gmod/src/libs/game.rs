@@ -62,12 +62,6 @@ impl Default for PhysEnv {
 }
 
 #[derive(Debug, Clone)]
-pub struct CleanupRequest {
-    pub dont_send_to_clients: bool,
-    pub extra_filters: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
 pub enum EventValue {
     Int(i64),
     Float(f64),
@@ -93,7 +87,6 @@ pub struct ExtState {
     pub start_spot: Option<String>,
     pub global_states: HashMap<String, i32>,
     pub global_counters: HashMap<String, i32>,
-    pub cleanup_requests: Vec<CleanupRequest>,
     pub net_events: Vec<(String, Vec<(String, String)>)>,
     pub mounted_gmas: Vec<String>,
     pub prediction_seed: i32,
@@ -122,7 +115,6 @@ impl Default for ExtState {
             voice_last: HashMap::new(),
             global_states: HashMap::new(),
             global_counters: HashMap::new(),
-            cleanup_requests: Vec::new(),
             net_events: Vec::new(),
             mounted_gmas: Vec::new(),
             prediction_seed: -1,
@@ -162,18 +154,6 @@ impl Runtime {
         }
         sh.ext.workshop.push(id.to_string());
         true
-    }
-
-    pub fn workshop_downloads(&self) -> Vec<String> {
-        self.shared.lock().ext.workshop.clone()
-    }
-
-    pub fn precached_particle_systems(&self) -> Vec<String> {
-        self.shared.lock().ext.particle_systems.clone()
-    }
-
-    pub fn particle_manifests(&self) -> Vec<String> {
-        self.shared.lock().ext.particle_files.clone()
     }
 
     pub fn decal_list(&self) -> Vec<(String, Vec<String>)> {
@@ -228,10 +208,6 @@ impl Runtime {
 
     pub fn take_net_events(&self) -> Vec<(String, Vec<(String, String)>)> {
         std::mem::take(&mut self.shared.lock().ext.net_events)
-    }
-
-    pub fn take_cleanup_requests(&self) -> Vec<CleanupRequest> {
-        std::mem::take(&mut self.shared.lock().ext.cleanup_requests)
     }
 
     pub fn game_event_listened(&self, name: &str) -> bool {
@@ -607,21 +583,12 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     })?)?;
     game.set("CleanUpMap", lua.create_function(|lua, (dont_send, filters, callback): (Option<bool>, Option<Table>, Option<Function>)| {
         let g = lua.globals();
-        let filters_v: Vec<String> = filters.as_ref().map(|t| t.clone().sequence_values::<String>().flatten().collect()).unwrap_or_default();
         let hook: Option<Table> = g.get("hook").ok();
         let run: Option<Function> = hook.and_then(|h| h.get("Run").ok());
         if let Some(r) = &run {
             r.call::<()>("PreCleanupMap")?;
         }
-        let handler: Option<Function> = crate::ienv(lua).get("__lemni_cleanup_map").ok();
-        match handler {
-            Some(h) => {
-                h.call::<()>((dont_send.unwrap_or(false), filters.clone()))?;
-            }
-            None => {
-                ctx(lua).shared.lock().ext.cleanup_requests.push(CleanupRequest { dont_send_to_clients: dont_send.unwrap_or(false), extra_filters: filters_v });
-            }
-        }
+        crate::ienv(lua).get::<Function>("__lemni_cleanup_map")?.call::<()>((dont_send.unwrap_or(false), filters))?;
         if let Some(r) = &run {
             r.call::<()>("PostCleanupMap")?;
         }

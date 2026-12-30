@@ -400,7 +400,6 @@ function EntityMeta:GetNW2VarTable()
 	return out
 end
 EntityMeta.GetNetworked2VarTable = EntityMeta.GetNW2VarTable
-function __lemni_nw2_reset(e) NW2[e] = nil end
 
 local NWVARS = I.NWVARS
 local NWP = setmetatable({}, { __mode = "k" })
@@ -841,7 +840,6 @@ local function dissolve_think(now)
 	end
 end
 
-local BLOOD = setmetatable({}, { __mode = "k" })
 function EntityMeta:SetElasticity(e) local i = ix(self) if i then E.setnum(i, "prop:m_flElasticity", tonumber(e) or 1) end end
 function EntityMeta:GetElasticity() return num(self, "prop:m_flElasticity", 1) end
 function EntityMeta:SetFriction(f) state(self).friction = tonumber(f) or 1 end

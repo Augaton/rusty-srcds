@@ -810,21 +810,6 @@ pub fn encode(m: &Msg, w: &mut BitWriter) {
     }
 }
 
-pub fn decode_all(data: &[u8], nbits: usize, start: usize, dir: Dir) -> (Vec<Msg>, Option<MsgError>) {
-    let mut r = BitReader::with_bits(data, nbits);
-    if r.seek(start).is_err() {
-        return (Vec::new(), None);
-    }
-    let mut out = Vec::new();
-    while r.remaining() >= NETMSG_TYPE_BITS as usize {
-        match decode(&mut r, dir) {
-            Ok(m) => out.push(m),
-            Err(e) => return (out, Some(e)),
-        }
-    }
-    (out, None)
-}
-
 pub fn name(m: &Msg) -> &'static str {
     match m {
         Msg::Nop => "net_NOP",

@@ -695,7 +695,6 @@ end
 
 function C.listRecentNPCSpeech()
 	MsgN("Recent NPC speech:")
-	for _, l in ipairs(__lemni_npc_speech or {}) do MsgN(string.format("%8.3f: %s", l.t, l.text)) end
 	MsgN(string.format("Current time:  %.3f", CurTime()))
 end
 C.listrecentnpcspeech = C.listRecentNPCSpeech

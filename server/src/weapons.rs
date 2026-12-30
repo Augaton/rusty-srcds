@@ -2,7 +2,6 @@ use crate::game::{Game, EHANDLE_INVALID, TABLE_MODELPRECACHE};
 use sendtable::Value;
 
 pub const EF_BONEMERGE: i32 = 1;
-pub const EF_NOSHADOW: i32 = 16;
 pub const EF_NODRAW: i32 = 32;
 pub const EF_BONEMERGE_FASTCULL: i32 = 128;
 pub const WEAPON_IS_CARRIED: i32 = 1;

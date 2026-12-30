@@ -54,7 +54,6 @@ local function update_area_portals(e, s, open)
 end
 
 local DOOR = { input = {} }
-local function door_rotating(s) return s.rot end
 local function door_play_move(e, s, closing)
 	if hasf(s, 4096) then return end
 	if s.snd_moving_playing then estop(e, s.snd_moving_playing) end
@@ -1084,7 +1083,6 @@ local function trig_passes(e, s, o)
 	if fn and fn ~= "" then return M.passes_filter(fn, e, o) end
 	return true
 end
-__lemni_trigger_passes = trig_passes
 
 local TRIG = { input = {} }
 local function trig_enable(e, s, on)

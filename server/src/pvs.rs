@@ -33,7 +33,6 @@ pub struct Transmit {
     transmit_children: rustc_hash::FxHashMap<usize, Vec<usize>>,
     pub eyes: Vec<[f32; 3]>,
     pub spec: Vec<u16>,
-    pub stream_dist2: f32,
     pub stream_box: Vec<Option<([f32; 3], [f32; 3], f32)>>,
     pub esp_np: usize,
     pub esp_hidden: Vec<bool>,
@@ -425,7 +424,7 @@ impl Game {
                 present.insert(idx);
             }
         }
-        let mut tx = Transmit { mode, owner, root, cluster_at, cluster_ids, present, index: ViewIndex::default(), vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_dist2: sd * sd, stream_box, esp_np, esp_hidden };
+        let mut tx = Transmit { mode, owner, root, cluster_at, cluster_ids, present, index: ViewIndex::default(), vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_box, esp_np, esp_hidden };
         tx.index = tx.view_index();
         tx
     }

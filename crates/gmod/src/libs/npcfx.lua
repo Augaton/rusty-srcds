@@ -41,7 +41,7 @@ local function read_table(t, impulse)
 	return 0
 end
 
-local function len(x, y, z) return sqrt(x * x + y * y + z * z) end
+local function len(x, y, z) return (sqrt(x * x + y * y + z * z)) end
 
 local function physics_attacker(ent, dt)
 	local a = ATTACKER[ent]
@@ -171,10 +171,6 @@ local function prop_collision(prop, other, other_idx, px, py, pz, pre_my, post_m
 	timer.Simple(0, function() if valid(prop) then prop:TakeDamageInfo(dmg) end end)
 end
 
-local function is_combat_char(e)
-	return valid(e) and (e:IsNPC() or (e.IsNextBot and e:IsNextBot())) and SHADOWED[IDX[e] or -1] == e
-end
-
 local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot)
 	if not valid(other) or other:IsWorld() then return end
 	if npc:Health() <= 0 then return end
@@ -257,7 +253,6 @@ local function make_shadow(e)
 	local model = __lemni_model_info(e:GetModel() or "")
 	if model and model.mass > 0 then e:GetPhysicsObject():SetMass(model.mass) end
 end
-__lemni_make_shadow = make_shadow
 
 local HOOKED = false
 local function add_hooks()

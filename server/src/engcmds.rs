@@ -36,10 +36,6 @@ static STATIC: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     m
 });
 
-pub fn static_names() -> Vec<String> {
-    STATIC_CMDS.lines().filter_map(|l| l.split_once('\t').map(|(k, _)| k.to_string())).collect()
-}
-
 #[derive(Default)]
 pub struct EngineState {
     pub binds: Vec<(String, String)>,

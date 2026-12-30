@@ -283,7 +283,6 @@ fns! {
     net_is_p2p_available = "SteamAPI_ISteamNetworking_IsP2PPacketAvailable": fn(Net, *mut u32, i32) -> bool;
     net_read_p2p = "SteamAPI_ISteamNetworking_ReadP2PPacket": fn(Net, *mut c_void, u32, *mut u32, *mut u64, i32) -> bool;
     net_accept_p2p = "SteamAPI_ISteamNetworking_AcceptP2PSessionWithUser": fn(Net, u64) -> bool;
-    net_close_p2p = "SteamAPI_ISteamNetworking_CloseP2PSessionWithUser": fn(Net, u64) -> bool;
 }
 
 struct Inner {
@@ -457,10 +456,6 @@ impl GameServer {
 
     pub fn accept_p2p(&self, steam_id: u64) -> bool {
         self.with_net(|f, n| unsafe { (f.net_accept_p2p)(n, steam_id) }).unwrap_or(false)
-    }
-
-    pub fn close_p2p(&self, steam_id: u64) -> bool {
-        self.with_net(|f, n| unsafe { (f.net_close_p2p)(n, steam_id) }).unwrap_or(false)
     }
 
     pub fn set_product(&self, s: &str) {

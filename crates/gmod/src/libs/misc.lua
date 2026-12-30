@@ -397,12 +397,6 @@ VM.__tostring = function(m)
 	return table.concat(rows, "\n")
 end
 
-local function nrm(a)
-	a = a % 360
-	if a > 180 then a = a - 360 end
-	return a
-end
-
 do
 	local I = __lemni_int
 	local IDX, E = I and I.IDX, I and I.E

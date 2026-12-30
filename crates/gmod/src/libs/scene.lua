@@ -11,7 +11,6 @@ local lower = string.lower
 local CHAN_VOICE = 2
 local SNDLVL_TALKING = 80
 local SND_IGNORE_PHONEMES = 256
-local SND_STOP = 4
 local REQUEST_DEFERRED = -2
 local SCENE_ACTION_UNKNOWN, SCENE_ACTION_CANCEL, SCENE_ACTION_RESUME = 0, 1, 2
 local TRANSMIT_ALWAYS, TRANSMIT_NEVER = 0, 1
@@ -54,7 +53,6 @@ local function gender_of(e)
 	if base:find("^male") then return "male" end
 	return nil
 end
-__lemni_gender_of = gender_of
 
 local function gender_expand(e, s)
 	if not s:find("$gender", 1, true) then return s end
@@ -1051,15 +1049,6 @@ function __lemni_scene_remove_actor(actor, instanced_only, nonidle_only)
 	end
 end
 
-function __lemni_scene_has_speech(actor)
-	for _, sc in ipairs(ORDER) do
-		if sc.playing and sc.info and sc.info.has.speak then
-			for k = 1, #sc.info.actors do if sc.actors[k] == actor then return true end end
-		end
-	end
-	return false
-end
-
 function __lemni_permit_response(actor, len)
 	local a = ACTORS[actor]
 	if not a or (a.permit_until or 0) <= 0 then return false end
@@ -1118,7 +1107,6 @@ local function scene_ent_input(e, input, param, activator)
 	else return false end
 	return true
 end
-__lemni_scene_input = scene_ent_input
 
 local api = __lemni_mapapi
 if api and api.MC then
@@ -1158,8 +1146,3 @@ do
 	end
 end
 
-__lemni_scene_debug = function()
-	local out = {}
-	for _, sc in ipairs(ORDER) do out[#out + 1] = { file = sc.file, time = sc.time, playing = sc.playing, paused = sc.paused, ent = sc.e } end
-	return out
-end

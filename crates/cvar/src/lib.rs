@@ -158,10 +158,6 @@ impl Registry {
         self.w().overrides.insert(key(name), (default.to_string(), flags, help.to_string(), min, max));
     }
 
-    pub fn command_override(&self, name: &str) -> Option<(u32, String)> {
-        self.inner.read().overrides.get(&key(name)).map(|o| (o.1, o.2.clone()))
-    }
-
     pub fn register_bounded(&self, name: &str, default: &str, flags: u32, help: &str, min: Option<f32>, max: Option<f32>) -> bool {
         let mut g = self.w();
         let k = key(name);
@@ -205,16 +201,6 @@ impl Registry {
         }
         v.min = min;
         v.max = max;
-        true
-    }
-
-    pub fn set_command_meta(&self, name: &str, flags: u32, help: &str) -> bool {
-        let mut g = self.w();
-        let Some(c) = g.cmds.get_mut(&key(name)) else { return false };
-        c.flags = flags;
-        if !help.is_empty() {
-            c.help = help.to_string();
-        }
         true
     }
 
@@ -335,12 +321,6 @@ impl Registry {
             l.retain(|(i, _)| i != id);
         }
         l.push((id.to_string(), cb));
-    }
-
-    pub fn remove_callback(&self, name: &str, id: &str) {
-        if let Some(l) = self.w().callbacks.get_mut(&key(name)) {
-            l.retain(|(i, _)| i != id);
-        }
     }
 
     pub fn add_global_callback(&self, cb: ChangeCallback) {

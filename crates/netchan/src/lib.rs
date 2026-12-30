@@ -48,7 +48,6 @@ enum SubState {
     Free,
     ToSend,
     Waiting,
-    Dirty,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,22 +288,6 @@ impl NetChannel {
         self.flow_latency
     }
 
-    pub fn out_sequence(&self) -> i32 {
-        self.out_seq
-    }
-
-    pub fn in_sequence(&self) -> i32 {
-        self.in_seq
-    }
-
-    pub fn acked_sequence(&self) -> i32 {
-        self.out_seq_ack
-    }
-
-    pub fn reliable_buffer(&mut self) -> &mut BitWriter {
-        &mut self.reliable
-    }
-
     pub fn can_send_more_reliable(&self) -> bool {
         if self.subs.iter().any(|s| s.state == SubState::ToSend) {
             return true;
@@ -526,13 +509,8 @@ impl NetChannel {
                     self.subs[i] = SubChannel::default();
                 }
             } else if sub.send_seq <= ack {
-                match sub.state {
-                    SubState::Waiting => self.subs[i].state = SubState::ToSend,
-                    SubState::Dirty => {
-                        self.out_rel_state ^= bit;
-                        self.subs[i] = SubChannel::default();
-                    }
-                    _ => {}
+                if sub.state == SubState::Waiting {
+                    self.subs[i].state = SubState::ToSend;
                 }
             }
         }
@@ -685,14 +663,6 @@ fn finish(buf: Vec<u8>, compressed: bool, uncompressed_size: u32, limit: usize) 
     } else {
         Ok(buf)
     }
-}
-
-pub fn read_messages(data: &[u8]) -> BitReader<'_> {
-    BitReader::new(data)
-}
-
-pub fn has_message(r: &BitReader) -> bool {
-    r.remaining() >= NETMSG_TYPE_BITS as usize
 }
 
 #[cfg(test)]

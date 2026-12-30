@@ -341,10 +341,6 @@ impl Container {
     pub fn by_name(&self, name: &str) -> Option<&StringTable> {
         self.tables.iter().find(|t| t.name == name)
     }
-
-    pub fn by_name_mut(&mut self, name: &str) -> Option<&mut StringTable> {
-        self.tables.iter_mut().find(|t| t.name == name)
-    }
 }
 
 #[cfg(test)]

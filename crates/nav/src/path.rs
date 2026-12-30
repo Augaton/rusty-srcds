@@ -62,36 +62,6 @@ impl Path {
         self.segments.last().map(|s| s.pos)
     }
 
-    pub fn position_at(&self, distance: f32) -> Option<Vec3> {
-        let first = self.segments.first()?;
-        if distance <= 0.0 {
-            return Some(first.pos);
-        }
-        for w in self.segments.windows(2) {
-            let (a, b) = (&w[0], &w[1]);
-            if distance <= b.distance_from_start {
-                let t = if a.length > 0.0 { (distance - a.distance_from_start) / a.length } else { 0.0 };
-                return Some(a.pos + (b.pos - a.pos) * t.clamp(0.0, 1.0));
-            }
-        }
-        self.end_position()
-    }
-
-    pub fn closest_position(&self, near: Vec3) -> Option<Vec3> {
-        let mut best: Option<(f32, Vec3)> = None;
-        for w in self.segments.windows(2) {
-            let (a, b) = (w[0].pos, w[1].pos);
-            let ab = b - a;
-            let l2 = ab.length_sqr();
-            let t = if l2 > 0.0 { ((near - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            let p = a + ab * t;
-            let d = p.distance_sqr(near);
-            if best.map(|(bd, _)| d < bd).unwrap_or(true) {
-                best = Some((d, p));
-            }
-        }
-        best.map(|(_, p)| p).or_else(|| self.end_position())
-    }
 }
 
 #[derive(Clone, Copy)]

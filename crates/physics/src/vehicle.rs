@@ -504,11 +504,6 @@ pub fn world_to_local(p: [f32; 3], origin: [f32; 3], ang: [f32; 3]) -> [f32; 3] 
     [dot(f, d), -dot(r, d), dot(u, d)]
 }
 
-pub fn local_dir_to_world(d: [f32; 3], ang: [f32; 3]) -> [f32; 3] {
-    let (f, r, u) = angle_basis(ang);
-    add(add(mul(f, d[0]), mul(r, -d[1])), mul(u, d[2]))
-}
-
 pub fn handle_of(b: BodyId) -> RigidBodyHandle {
     let bits = b.to_bits();
     RigidBodyHandle::from_raw_parts(bits as u32, (bits >> 32) as u32)
@@ -559,17 +554,6 @@ pub(crate) fn within(v: f32, limit: f32) -> f32 {
         v.max(-limit).min(limit)
     } else {
         0.0
-    }
-}
-
-fn approach(target: f32, value: f32, speed: f32) -> f32 {
-    let delta = target - value;
-    if delta > speed {
-        value + speed
-    } else if delta < -speed {
-        value - speed
-    } else {
-        target
     }
 }
 

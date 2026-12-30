@@ -141,25 +141,6 @@ pub fn init_now(srv: &mut Server) {
     }
 }
 
-pub fn status_line() -> String {
-    let st = state();
-    match st.mode {
-        Mode::Pending => "pending".into(),
-        Mode::Lan => "LAN (no Steam)".into(),
-        Mode::Unavailable => "unavailable (insecure, not listed)".into(),
-        Mode::Insecure | Mode::Secure => {
-            let id = gs().map(|g| g.steam_id()).unwrap_or(0);
-            format!(
-                "{}{}, {} {}",
-                if st.mode == Mode::Secure { "secure" } else { "insecure" },
-                if secure() { " (VAC)" } else { "" },
-                if logged_on() { "logged on as" } else { "not logged on," },
-                if id != 0 { steam::render_steam3(id) } else { String::new() }
-            )
-        }
-    }
-}
-
 pub fn handle_incoming(data: &[u8], from: SocketAddr) -> bool {
     let (Some(gs), SocketAddr::V4(v4)) = (gs(), from) else { return false };
     let handled = gs.handle_incoming_packet(data, v4);

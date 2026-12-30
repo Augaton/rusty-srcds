@@ -21,7 +21,6 @@ local MOVETYPE_VPHYSICS = 6
 local IN_ATTACK, IN_JUMP, IN_DUCK, IN_FORWARD, IN_BACK, IN_USE, IN_MOVELEFT, IN_MOVERIGHT, IN_ATTACK2 = 1, 2, 4, 8, 16, 32, 512, 1024, 2048
 local UM_HUDTEXT, UM_HUDMSG, UM_ITEMPICKUP, UM_SHAKE, UM_FADE = 2, 5, 8, 9, 10
 
-local function inherit(base, t) local d = {} for k, v in pairs(base) do d[k] = v end if t then for k, v in pairs(t) do d[k] = v end end if base.input then d.input = {} for k, v in pairs(base.input) do d.input[k] = v end if t and t.input then for k, v in pairs(t.input) do d.input[k] = v end end end return d end
 
 local function send_um(id, target, writer)
 	local um = __lemni_um_raw
@@ -31,7 +30,6 @@ local function send_um(id, target, writer)
 	um.send()
 end
 
-local function players_list() return player.GetAll() end
 
 local PDYN = { input = {} }
 local function pdyn_play(e, s, seq, isdefault)
@@ -1522,7 +1520,6 @@ SURF.damage = function(e, s, dmg)
 		surf_die(e, s, att, v:GetNormalized())
 	end
 	if s.stype == 0 and band(dt, 4) ~= 0 and not s.broken then surf_die(e, s, att, force) end
-	local was = s.broken
 	e:SetHealth(e:Health() - dmg:GetDamage())
 	fire(e, "OnHealthChanged", att, e:Health())
 	if not s.broken then surf_die(e, s, att, dir) end

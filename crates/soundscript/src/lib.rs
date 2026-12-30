@@ -283,10 +283,6 @@ impl SoundEntry {
         let soundlevel = self.soundlevel.sample(rng).max(0.0) as u32;
         Some(ResolvedSound { wave, wave_index: index, channel: self.channel, volume, pitch, soundlevel, delay_msec: self.delay_msec })
     }
-
-    pub fn is_ranged(&self) -> bool {
-        self.volume.range != 0.0 || self.pitch.range != 0.0 || self.soundlevel.range != 0.0 || self.waves.len() > 1
-    }
 }
 
 #[derive(Debug, Default, Clone)]

@@ -6,7 +6,6 @@ use std::collections::HashMap;
 #[derive(Clone, Debug)]
 pub struct EventDesc {
     pub id: u32,
-    pub name: String,
     pub keys: Vec<(String, u32)>,
 }
 
@@ -31,7 +30,7 @@ impl EventTable {
                 let Ok(k) = r.read_cstr(256) else { break };
                 keys.push((k, ty));
             }
-            t.by_name.insert(name.to_ascii_lowercase(), EventDesc { id, name, keys });
+            t.by_name.insert(name.to_ascii_lowercase(), EventDesc { id, keys });
         }
         t
     }

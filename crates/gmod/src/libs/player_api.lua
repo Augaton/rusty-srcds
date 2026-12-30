@@ -26,10 +26,6 @@ local function pvec(p, name, dx, dy, dz)
 	if c == nil then return V(dx or 0, dy or 0, dz or 0) end
 	return V(a, b, c)
 end
-local function pang(p, name)
-	local v = pvec(p, name)
-	return A(v.x, v.y, v.z)
-end
 
 function __lemni_fire_event(name, data)
 	if __lemni_netevent then __lemni_netevent(name, data) end
@@ -879,12 +875,8 @@ function __lemni_create_engine_bot(name)
 	ENGINE_BOT = true
 	local ok, p = pcall(player.CreateNextBot, name)
 	ENGINE_BOT = false
-	if ok and IsValid(p) then E.setint(p:EntIndex(), "enginebot", 1) p.__lemni_engine_bot = true end
+	if ok and IsValid(p) then E.setint(p:EntIndex(), "enginebot", 1) end
 	return ok and p or nil
-end
-function __lemni_engine_bot_think(i)
-	local p = Entity(i)
-	if IsValid(p) and not p:Alive() then __lemni_prun("PlayerDeathThink", p) end
 end
 do
 	local BOTDATA = setmetatable({}, { __mode = "k" })
@@ -1016,7 +1008,6 @@ function player.CreateNextBot(name)
 end
 
 
-local raw_ban = PlayerMeta.Ban
 function PlayerMeta:Ban(minutes, kick)
 	minutes = tonumber(minutes) or 0
 	local sid = self:SteamID()
@@ -1063,11 +1054,6 @@ local function gs(w)
 		GG[w] = s
 	end
 	return s
-end
-local function others(ply)
-	local out = {}
-	for _, p in ipairs(player.GetHumans()) do if p ~= ply then out[#out + 1] = p end end
-	return out
 end
 local function wsound(w, ply, key)
 	local snd = SND[key]
@@ -1505,12 +1491,6 @@ function __lemni_gravgun_can_holster(ply, w)
 	local s = GG[w]
 	return not (s and s.active)
 end
-function __lemni_gravgun_force_drop(ply, w)
-	local s = GG[w]
-	if not s then return end
-	close_elements(w, ply, s)
-	detach(w, ply, s, true, false)
-end
 function __lemni_gravgun_think()
 	for w, s in pairs(GG) do
 		if s.active then
@@ -1534,10 +1514,6 @@ function __lemni_gravgun_think()
 			end
 		end
 	end
-end
-function __lemni_gravgun_held(ply, w)
-	local s = GG[w]
-	return s and s.active and s.c and s.c.ent or nil
 end
 end
 

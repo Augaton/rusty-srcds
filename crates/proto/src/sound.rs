@@ -120,16 +120,6 @@ pub mod sndlvl {
             0
         }
     }
-
-    pub fn to_attenuation(l: u32) -> f32 {
-        if l > 50 {
-            20.0 / (l as f32 - 50.0)
-        } else if l == 0 {
-            0.0
-        } else {
-            4.0
-        }
-    }
 }
 
 pub mod attn {

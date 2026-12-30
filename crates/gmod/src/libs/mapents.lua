@@ -1,7 +1,6 @@
 local I = __lemni_int
 local IDX, E, state, wrap, call_ent, SCRIPTED, CLASSES, TABLES, STATE = I.IDX, I.E, I.state, I.wrap, I.call_ent, I.SCRIPTED, I.CLASSES, I.TABLES, I.STATE
 local EntityMeta = __lemni_metas.Entity
-local PlayerMeta = __lemni_metas.Player
 local band, bor, bnot = bit.band, bit.bor, bit.bnot
 local floor, abs, min, max, sqrt = math.floor, math.abs, math.min, math.max, math.sqrt
 local lower, format = string.lower, string.format
@@ -10,13 +9,11 @@ local EF_NOSHADOW, EF_NODRAW = 16, 32
 local FSOLID_NOT_SOLID, FSOLID_TRIGGER, FSOLID_USE_TRIGGER_BOUNDS = 4, 8, 128
 local SOLID_NONE, SOLID_BSP, SOLID_BBOX, SOLID_VPHYSICS = 0, 1, 2, 6
 local SND_CHANGE_VOL, SND_CHANGE_PITCH, SND_STOP, SND_SPAWNING = 1, 2, 4, 8
-local CHAN_STATIC = 6
 local DMG_GENERIC, DMG_CRUSH, DMG_BULLET, DMG_BURN, DMG_BLAST, DMG_SHOCK = 0, 1, 2, 8, 64, 256
 local TS_AT_TOP, TS_AT_BOTTOM, TS_GOING_UP, TS_GOING_DOWN = 0, 1, 2, 3
 local USE_OFF, USE_ON, USE_SET, USE_TOGGLE = 0, 1, 2, 3
 
 local MC = {}
-__lemni_mapclasses = MC
 local NAMES = {}
 local QUEUE = {}
 local QSEQ = 0
@@ -25,7 +22,6 @@ local MOVING = {}
 local CONT = {}
 
 local function now() return CurTime() end
-local function eid(e) return IDX[e] end
 local function valid(e) return e ~= nil and e ~= NULL and IsValid(e) end
 local function isvalid(e) return e ~= nil and e ~= NULL and IsValid(e) end
 
@@ -112,7 +108,6 @@ local function find_by_name(name)
 	if not set then return {} end
 	return sorted(set)
 end
-__lemni_find_by_name = find_by_name
 function ents.FindByName(name) return find_by_name(tostring(name or "")) end
 
 local function first_player()
@@ -142,7 +137,6 @@ local function resolve(target, activator, caller, self_ent)
 	if #list > 0 then return list end
 	return ents.FindByClass(target)
 end
-__lemni_io_resolve = resolve
 
 local function parse_output(v)
 	v = tostring(v or "")
@@ -236,10 +230,6 @@ function EntityMeta:SetMapTriggerOutputs() end
 
 local function set_think(e, s, t) s.nt = t THINK[e] = true end
 
-local function sound_name(v, def)
-	if v == nil or v == "" then return def end
-	return v
-end
 local function esound(e, name, vol, level, pitch, flags, chan)
 	if not name or name == "" or name == "0" then return end
 	local i = IDX[e]
@@ -362,7 +352,6 @@ local function passes_filter(fname, caller, ent)
 	if kb(fs.lkv, "negated", false) then r = not r end
 	return r
 end
-__lemni_passes_filter = passes_filter
 
 local function hurt(ent, amount, dtype, attacker, inflictor, force)
 	if not isvalid(ent) then return end

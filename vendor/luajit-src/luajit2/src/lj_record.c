@@ -874,8 +874,11 @@ void lj_record_tailcall(jit_State *J, BCReg func, ptrdiff_t nargs)
     J->base[func+1] = TREF_FRAME;
   memmove(&J->base[-1-LJ_FR2], &J->base[func], sizeof(TRef)*(J->maxslot+1+LJ_FR2));
   /* Note: the new TREF_FRAME is now at J->base[-1] (even for slot #0). */
-  /* Tailcalls can form a loop, so count towards the loop unroll limit. */
-  if (++J->tailcalled > 64)
+  /* Tailcalls can form a loop, so there is a limit. Lemni: high, since most
+  ** methods end with a tail call, and maxrecord stops a loop too. A trace that
+  ** goes over it is given up, and its function stays in the interpreter.
+  */
+  if (++J->tailcalled > 1000)
     lj_trace_err(J, LJ_TRERR_LUNROLL);
 }
 
@@ -1433,6 +1436,25 @@ static void rec_idx_abc(jit_State *J, TRef asizeref, TRef ikey, uint32_t asize)
   emitir(IRTGI(IR_ABC), asizeref, ikey);  /* Emit regular bounds check. */
 }
 
+/* Lemni: whether this side trace starts where two traces above it start too.
+** Then the tables looked up here have many layouts: the same fields, stored
+** in another order. A side trace for each layout makes a chain that every
+** lookup has to walk, up to maxside.
+*/
+static int rec_poly(jit_State *J)
+{
+  const BCIns *pc = mref(J->cur.startpc, const BCIns);
+  TraceNo p = J->parent;
+  int n = 0;
+  while (p) {
+    GCtrace *T = traceref(J, p);
+    if (!T || mref(T->startpc, const BCIns) != pc) return 0;
+    if (++n == 2) return 1;
+    p = T->ir[REF_BASE].op1;  /* The parent of T, 0 for a root trace. */
+  }
+  return 0;
+}
+
 /* Record indexed key lookup. */
 static TRef rec_idx_key(jit_State *J, RecordIndex *ix, IRRef *rbref,
 			IRType1 *rbguard)
@@ -1486,7 +1508,7 @@ static TRef rec_idx_key(jit_State *J, RecordIndex *ix, IRRef *rbref,
   }
   if (tref_isinteger(key))  /* Hash keys are based on numbers, not ints. */
     key = emitir(IRTN(IR_CONV), key, IRCONV_NUM_INT);
-  if (tref_isk(key)) {
+  if (tref_isk(key) && !rec_poly(J)) {
     /* Optimize lookup of constant hash keys. */
     GCSize hslot = (GCSize)((char *)ix->oldv-(char *)&noderef(t->node)[0].val);
     if (hslot <= t->hmask*(GCSize)sizeof(Node) &&

@@ -55,18 +55,6 @@ impl PropType {
             _ => return None,
         })
     }
-    pub fn as_i32(self) -> i32 {
-        match self {
-            Self::Int => 0,
-            Self::Float => 1,
-            Self::Vector => 2,
-            Self::VectorXY => 3,
-            Self::String => 4,
-            Self::Array => 5,
-            Self::DataTable => 6,
-            Self::GmodTable => 7,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

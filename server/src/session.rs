@@ -91,7 +91,6 @@ pub struct Client {
     pub keys_cmd: i32,
     pub snapshot_tick: Option<i32>,
     pub signon_rec: Option<u32>,
-    pub snapshot_max_entries: u32,
     pub send_table_crc: Option<u32>,
     pub split_seq: i32,
     pub traffic: [u64; 4],
@@ -184,7 +183,6 @@ impl Client {
             keys_cmd: i32::MIN,
             snapshot_tick: None,
             signon_rec: None,
-            snapshot_max_entries: 0,
             send_table_crc: None,
             split_seq: 1,
             traffic: [0; 4],
@@ -211,10 +209,6 @@ impl Client {
             update_rate: 66.0,
             overflowed: false,
         }
-    }
-
-    pub fn entity_index(&self) -> u32 {
-        self.slot as u32 + 1
     }
 
     /// Queues messages that must arrive. A player who does not keep up is marked as overflowed, and the server

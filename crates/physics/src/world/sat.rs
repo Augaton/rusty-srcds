@@ -1,6 +1,40 @@
 use rapier3d::parry::shape::Shape;
 use rapier3d::prelude::*;
 
+/// Where a ray, of a direction of length 1, enters a shape. `Shape::cast_ray_and_get_normal` gets close to a convex hull step
+/// by step; the planes of its faces give the exact answer in one pass, which costs much less.
+pub(crate) fn cast_ray(shape: &dyn Shape, pose: &Pose, ray: &Ray, len: f32) -> Option<RayIntersection> {
+    let Some(hull) = shape.as_convex_polyhedron() else { return shape.cast_ray_and_get_normal(pose, ray, len, true) };
+    let (o, d) = (pose.inverse_transform_point(ray.origin), pose.rotation.inverse() * ray.dir);
+    let (points, corners) = (hull.points(), hull.vertices_adj_to_face());
+    let (mut enter, mut exit) = (f32::NEG_INFINITY, len);
+    let mut normal = Vector::ZERO;
+    for f in hull.faces() {
+        // How far the origin is outside of this face, and how fast the ray goes away from it.
+        let out = f.normal.dot(o - points[corners[f.first_vertex_or_edge as usize] as usize]);
+        let away = f.normal.dot(d);
+        if away.abs() < 1e-9 {
+            if out > 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = -out / away;
+        if away > 0.0 {
+            exit = exit.min(t);
+        } else if t > enter {
+            (enter, normal) = (t, f.normal);
+        }
+        if enter > exit || exit < 0.0 {
+            return None;
+        }
+    }
+    if enter <= 0.0 {
+        return shape.cast_ray_and_get_normal(pose, ray, len, true);
+    }
+    Some(RayIntersection::new(enter, pose.rotation * normal, rapier3d::parry::shape::FeatureId::Unknown))
+}
+
 pub(crate) struct Hull {
     pts: Vec<Vector>,
     normals: Vec<Vector>,
@@ -215,5 +249,37 @@ impl Hull {
             return Some(SatHit::Hit { t: t_enter, normal: n_enter });
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ray_enters_a_hull_where_its_faces_say() {
+        // A barrel of 12 sides, turned and moved.
+        let points: Vec<Vector> = (0..24).map(|i| { let a = (i % 12) as f32 * std::f32::consts::TAU / 12.0; Vector::new(0.35 * a.cos(), 0.35 * a.sin(), if i < 12 { -0.55 } else { 0.55 }) }).collect();
+        let shape = SharedShape::convex_hull(&points).unwrap();
+        let pose = Pose::new(Vector::new(3.0, -2.0, 1.0), Vector::new(0.4, 1.1, -0.7));
+        let (mut hits, mut misses) = (0, 0);
+        for i in 0..2000 {
+            let r = |k: u32| ((i * 7919 + k * 104729) % 1000) as f32 / 500.0 - 1.0;
+            let origin = Vector::new(3.0 + 3.0 * r(1), -2.0 + 3.0 * r(2), 1.0 + 3.0 * r(3));
+            let to = Vector::new(3.0 + 0.6 * r(4), -2.0 + 0.6 * r(5), 1.0 + 0.6 * r(6));
+            let ray = Ray::new(origin, (to - origin).normalize());
+            let slow = shape.cast_ray_and_get_normal(&pose, &ray, 10.0, true);
+            let fast = cast_ray(&*shape, &pose, &ray, 10.0);
+            match (slow, fast) {
+                (Some(a), Some(b)) => {
+                    hits += 1;
+                    assert!((a.time_of_impact - b.time_of_impact).abs() < 1e-3, "ray {i}: {} and {}", a.time_of_impact, b.time_of_impact);
+                }
+                (None, None) => misses += 1,
+                // Only a ray that brushes past an edge may differ.
+                (a, b) => assert!([a, b].iter().flatten().all(|h| { let p = ray.point_at(h.time_of_impact + 1e-2); !shape.contains_point(&pose, p) }), "ray {i}"),
+            }
+        }
+        assert!(hits > 500 && misses > 100, "{hits} hits, {misses} misses");
     }
 }

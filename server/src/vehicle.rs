@@ -51,7 +51,6 @@ pub struct VehicleEnt {
     pub lua_boost: f32,
     pub handbrake_released: bool,
     pub idle_ticks: u32,
-    pub hits: HashMap<usize, f64>,
     poses: Vec<(String, PoseRef)>,
     pub last_ctl: VehicleControls,
     pub wheel_base: Vec<f32>,
@@ -68,13 +67,6 @@ pub struct VehicleEnt {
 #[derive(Default)]
 pub struct Vehicles {
     pub map: HashMap<usize, VehicleEnt>,
-    pub frictions: Option<HashMap<String, (f32, String)>>,
-    pub events: Vec<VehicleEvent>,
-}
-
-#[derive(Debug, Clone)]
-pub enum VehicleEvent {
-    Impact { victim: usize, vehicle: usize, damage: f32, force: [f32; 3] },
 }
 
 fn getv(w: &World, idx: usize, n: &str) -> [f32; 3] {
@@ -546,7 +538,6 @@ impl Game {
                 handbrake_released: false,
                 snd_throttle: false,
                 idle_ticks: 0,
-                hits: HashMap::default(),
                 poses,
                 last_ctl: VehicleControls { handbrake: true, ..Default::default() },
                 wheel_base,
@@ -911,7 +902,6 @@ impl Game {
             return;
         }
         let mut map = std::mem::take(&mut self.vehicles.map);
-        let mut events = Vec::new();
         let np = self.players.len();
         for (idx, v) in map.iter_mut() {
             let idx = *idx;
@@ -991,42 +981,7 @@ impl Game {
             }
         }
         self.vehicles.map = map;
-        self.vehicles.events.extend(events);
     }
-}
-
-impl crate::server::Server {
-    pub fn dispatch_vehicle_events(&mut self) {
-        let events = std::mem::take(&mut self.game.lock().vehicles.events);
-        if events.is_empty() {
-            return;
-        }
-        let Some(rt) = &self.lua else { return };
-        let Ok(f) = gmod::ienv(&rt.lua).get::<mlua::Function>("__lemni_vehicle_impact") else { return };
-        for ev in events {
-            match ev {
-                VehicleEvent::Impact { victim, vehicle, damage, force } => {
-                    if let Err(e) = f.call::<()>((victim, vehicle, damage, force[0], force[1], force[2])) {
-                        rt.report_error(&e);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn impact_damage(speed_sqr: f32) -> f32 {
-    const TABLE: [(f32, f32); 6] = [(150.0 * 150.0, 5.0), (250.0 * 250.0, 10.0), (450.0 * 450.0, 20.0), (550.0 * 550.0, 30.0), (700.0 * 700.0, 100.0), (1000.0 * 1000.0, 500.0)];
-    let mut dmg = 0.0;
-    for (s, d) in TABLE {
-        if speed_sqr >= s {
-            dmg = d;
-        }
-    }
-    if dmg == 0.0 && speed_sqr >= 24.0 * 24.0 {
-        dmg = 1.0;
-    }
-    dmg
 }
 
 pub fn veh_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {

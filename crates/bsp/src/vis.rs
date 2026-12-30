@@ -55,11 +55,4 @@ impl Visibility {
     pub fn pas_row(&self, cluster: usize) -> Option<&[u8]> {
         self.pas.get(cluster).map(|v| v.as_slice())
     }
-
-    pub fn can_see(&self, from: usize, to: usize) -> bool {
-        match self.pvs.get(from) {
-            Some(row) => row.get(to / 8).is_some_and(|b| b & (1 << (to % 8)) != 0),
-            None => true,
-        }
-    }
 }

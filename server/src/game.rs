@@ -170,7 +170,6 @@ pub struct Game {
     pub nav_path: Option<std::path::PathBuf>,
     pub nav_bsp_size: u32,
     pub brush_bounds: Vec<([f32; 3], [f32; 3])>,
-    pub nb_solids: Option<(u32, Vec<movement::Solid>)>,
     pub vehicles: crate::vehicle::Vehicles,
     pub ai: crate::ainet::AiState,
 
@@ -260,7 +259,6 @@ impl Game {
             nav_path: None,
             nav_bsp_size: 0,
             brush_bounds: Vec::new(),
-            nb_solids: None,
             vehicles: Default::default(),
             ai: Default::default(),
 
@@ -395,7 +393,7 @@ impl Game {
             }
             None => mv.origin,
         };
-        let mut put = |w: &mut world::World, k: usize, v: Value| {
+        let put = |w: &mut world::World, k: usize, v: Value| {
             match sl[k].as_slice() {
                 [] => {}
                 [p] => w.set_index(idx, *p, v),
@@ -1029,7 +1027,7 @@ impl Engine for GameEngine {
     }
 
     fn bone_xform(&self, idx: usize, bone: usize) -> Option<[f32; 6]> {
-        let mut g = self.0.lock();
+        let g = self.0.lock();
         if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
             return None;
         }
@@ -1152,7 +1150,7 @@ impl Engine for GameEngine {
             if n.len() < 6 {
                 return EVal::Nil;
             }
-            let mut g = self.0.lock();
+            let g = self.0.lock();
             return match g.hitbox_trace(index as usize, [n[0], n[1], n[2]], [n[3], n[4], n[5]]) {
                 Some(h) => EVal::Str(format!("{} {} {}", h.group, h.hitbox, h.fraction)),
                 None => EVal::Nil,

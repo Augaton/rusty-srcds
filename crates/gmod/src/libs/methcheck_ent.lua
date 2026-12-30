@@ -1,7 +1,7 @@
 local metas = __lemni_metas
 local argerr = __lemni_argerr
 local select, tonumber, rawtype = select, tonumber, __lemni_rawtype
-local dgetmt = debug.getmetatable
+local dgetmt = __lemni_rawdgetmt
 local isV, isA, isM = isvector, isangle, __lemni_ismatrix
 local DMG, PHYS = metas.CTakeDamageInfo, metas.PhysObj
 local function isD(v) return dgetmt(v) == DMG end

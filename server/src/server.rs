@@ -63,7 +63,6 @@ pub struct Server {
     pub spawn_count: i32,
     pub net_tick: i32,
     pub frame_time: f32,
-    pub next_user_id: i32,
     pub game: Arc<Mutex<Game>>,
     pub player_template: Option<world::Ent>,
     pub lua: Option<gmod::Runtime>,
@@ -268,7 +267,6 @@ impl Server {
             spawn_count: 0,
             net_tick: 1,
             frame_time: 0.0,
-            next_user_id: 1,
             game: Arc::new(Mutex::new(Game::new(world::World::new(tables), max))),
             player_template: None,
             lua: None,
@@ -3634,7 +3632,6 @@ Server Number: {}
             lap(6, &mut pd);
             self.nav_block_frame();
             self.dispatch_physics_events();
-            self.dispatch_vehicle_events();
             lap(7, &mut pd);
             self.run_touches();
             self.acoustics_tick();

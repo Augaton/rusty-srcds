@@ -76,12 +76,6 @@ pub enum MotionType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorldMode {
-    TriMesh,
-    Convex,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConstraintKind {
     Weld,
     BallSocket,
@@ -207,7 +201,6 @@ struct BodyExtra {
     motion_lin: Vector,
     motion_ang: Vector,
     motion_on: bool,
-    volume: f32,
     buoyancy: f32,
     damp_set: bool,
     damp_lin: f32,
@@ -253,7 +246,6 @@ struct BodyState {
     motion_enabled: bool,
     collisions: bool,
     mass: f32,
-    collision_events: bool,
 }
 
 struct ConstraintState {
@@ -400,7 +392,6 @@ pub struct PhysWorld {
     max_linear_speed: f32,
     max_angular_speed: f32,
     substep_dt: f32,
-    world_mode: WorldMode,
     texinfo_surface: Vec<u16>,
     texinfo_surface2: Vec<u16>,
     bodies_gen: u64,
@@ -424,7 +415,7 @@ impl PhysWorld {
         let mut bodies = HashMap::default();
         bodies.insert(
             world_body,
-            BodyState { user_data: 0, motion: MotionType::Static, motion_enabled: false, collisions: true, mass: 0.0, collision_events: false },
+            BodyState { user_data: 0, motion: MotionType::Static, motion_enabled: false, collisions: true, mass: 0.0 },
         );
         Self {
             shadows: HashMap::default(),
@@ -469,7 +460,6 @@ impl PhysWorld {
             max_linear_speed: 4000.0,
             max_angular_speed: 7_272.728_5,
             substep_dt: 1.0 / 66.0,
-            world_mode: WorldMode::TriMesh,
             texinfo_surface: Vec::new(),
             texinfo_surface2: Vec::new(),
             bodies_gen: 0,
@@ -493,10 +483,6 @@ impl PhysWorld {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.wake_up(true);
         }
-    }
-
-    pub fn buoyancy_ratio(&self, id: BodyId) -> f32 {
-        self.extra.get(hidx(id.0)).map(|e| e.buoyancy).unwrap_or(0.0)
     }
 
     pub fn set_gravity(&mut self, g: [f32; 3]) {
@@ -524,10 +510,6 @@ impl PhysWorld {
         self.max_angular_speed = angular_deg;
     }
 
-    pub fn body_count(&self) -> usize {
-        self.world.bodies.len()
-    }
-
     pub fn active_body_count(&self) -> usize {
         self.world.islands.active_bodies().count()
     }
@@ -552,49 +534,32 @@ impl PhysWorld {
         self.brush_colliders.clear();
         self.recovery_hulls.clear();
         self.recovery_grid.clear();
-        if self.world_mode == WorldMode::TriMesh {
-            if let Some(m) = col.models.first() {
-                for hull in &m.hulls {
-                    if let Some(s) = hull_to_shape(hull).shared() {
-                        let aabb = s.compute_aabb(&Pose::IDENTITY);
-                        let (lo, hi) = (recovery_cell(aabb.mins), recovery_cell(aabb.maxs));
-                        let span = recovery_span(lo, hi);
-                        let id = self.recovery_hulls.len() as u32;
-                        if span <= 4096 {
-                            for x in lo.0..=hi.0 {
-                                for y in lo.1..=hi.1 {
-                                    for z in lo.2..=hi.2 {
-                                        self.recovery_grid.entry((x, y, z)).or_default().push(id);
-                                    }
+        if let Some(m) = col.models.first() {
+            for hull in &m.hulls {
+                if let Some(s) = hull_to_shape(hull).shared() {
+                    let aabb = s.compute_aabb(&Pose::IDENTITY);
+                    let (lo, hi) = (recovery_cell(aabb.mins), recovery_cell(aabb.maxs));
+                    let span = recovery_span(lo, hi);
+                    let id = self.recovery_hulls.len() as u32;
+                    if span <= 4096 {
+                        for x in lo.0..=hi.0 {
+                            for y in lo.1..=hi.1 {
+                                for z in lo.2..=hi.2 {
+                                    self.recovery_grid.entry((x, y, z)).or_default().push(id);
                                 }
                             }
-                        } else {
-                            self.recovery_grid.entry((i32::MIN, 0, 0)).or_default().push(id);
                         }
-                        self.recovery_hulls.push((aabb, s));
+                    } else {
+                        self.recovery_grid.entry((i32::MIN, 0, 0)).or_default().push(id);
                     }
+                    self.recovery_hulls.push((aabb, s));
                 }
             }
-        }
-        match self.world_mode {
-            WorldMode::TriMesh => {
-                if let Some(m) = col.models.first() {
-                    let (mut v, i, t) = m.mesh_tex_culled();
-                    let (i, t) = fix_tjunctions(&mut v, &i, &t);
-                    for (surf, (bv, bi)) in self.split_by_surface(&v, &i, &t) {
-                        if let Some(s) = mesh_shape(&bv, bi, TriMeshFlags::FIX_INTERNAL_EDGES) {
-                            shapes.push((s, surf));
-                        }
-                    }
-                }
-            }
-            WorldMode::Convex => {
-                if let Some(m) = col.models.first() {
-                    for (k, hull) in m.hulls.iter().enumerate() {
-                        if let Some(s) = hull_to_shape(hull).shared() {
-                            shapes.push((s, self.tex_surface(m.hull_tex.get(k).copied().unwrap_or(-1))));
-                        }
-                    }
+            let (mut v, i, t) = m.mesh_tex_culled();
+            let (i, t) = fix_tjunctions(&mut v, &i, &t);
+            for (surf, (bv, bi)) in self.split_by_surface(&v, &i, &t) {
+                if let Some(s) = mesh_shape(&bv, bi, TriMeshFlags::FIX_INTERNAL_EDGES) {
+                    shapes.push((s, surf));
                 }
             }
         }
@@ -683,21 +648,8 @@ impl PhysWorld {
             .active_hooks(if d.elasticity > 1.0 { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() })
     }
 
-    pub fn set_world_mode(&mut self, mode: WorldMode) {
-        self.world_mode = mode;
-    }
-
-    pub fn bsp_collision(&self) -> Option<&BspCollision> {
-        self.bsp.as_ref()
-    }
-
     pub fn world_collider_count(&self) -> usize {
         self.world_colliders.len()
-    }
-
-    pub fn brush_model_shape(&self, model: usize) -> Option<CollisionShape> {
-        let m = self.bsp.as_ref()?.models.get(model)?;
-        m.shape()
     }
 
     pub fn surfaces(&self) -> &SurfaceProps {
@@ -762,11 +714,11 @@ impl PhysWorld {
         let total = (total * scale).max(0.01);
         let dyn_body = motion == MotionType::Dynamic;
         self.bodies_gen += 1;
-        self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass: total, collision_events: dyn_body });
+        self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass: total });
         let (area, ang_basis) = self.world.bodies.get(h).map(|b| compound_drag_basis(&self.world.colliders, b)).unwrap_or_default();
         let e = self.extra_mut(h);
         let radius = (area[0].max(area[1]).max(area[2])).sqrt() * 2.0;
-        *e = BodyExtra { surface: first, drag_enabled: dyn_body, drag_coef: 1.0, ang_drag_coef: 1.0, area, ang_basis, radius, volume: 0.0, buoyancy: 0.0, ..Default::default() };
+        *e = BodyExtra { surface: first, drag_enabled: dyn_body, drag_coef: 1.0, ang_drag_coef: 1.0, area, ang_basis, radius, buoyancy: 0.0, ..Default::default() };
         Some(BodyId(h))
     }
 
@@ -805,14 +757,13 @@ impl PhysWorld {
         let mp = build_mass_props(&s, mass, params.unit_inertia, params.mass_center, params.inertia_scale, params.rot_inertia_limit);
         let (area, ang_basis) = drag_basis(&*s, params.ortho_areas);
         let radius = s.compute_local_bounding_sphere().radius + mp.local_com.length();
-        let volume = s.mass_properties(1.0).mass();
         let cb = self.surface_collider(ColliderBuilder::new(s), params.surface)
             .restitution_combine_rule(prop_restitution(motion, true))
             .mass_properties(mp);
         self.insert_collider(cb.build(), h);
         let dyn_body = motion == MotionType::Dynamic;
         self.bodies_gen += 1;
-        self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass, collision_events: dyn_body });
+        self.bodies.insert(h, BodyState { user_data, motion, motion_enabled: dyn_body, collisions: true, mass });
         let e = self.extra_mut(h);
         *e = BodyExtra {
             surface: params.surface,
@@ -822,7 +773,6 @@ impl PhysWorld {
             area,
             ang_basis,
             radius,
-            volume,
             buoyancy: if dyn_body { 1.0 } else { 0.0 },
             ..Default::default()
         };
@@ -895,15 +845,6 @@ impl PhysWorld {
 
     pub fn user_data(&self, id: BodyId) -> Option<u32> {
         self.bodies.get(&id.0).map(|s| s.user_data)
-    }
-
-    pub fn set_user_data(&mut self, id: BodyId, user_data: u32) {
-        if let Some(s) = self.bodies.get_mut(&id.0) {
-            s.user_data = user_data;
-        }
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.user_data = user_data as u128;
-        }
     }
 
     pub fn body_ids(&self) -> impl Iterator<Item = BodyId> + '_ {
@@ -1081,13 +1022,6 @@ impl PhysWorld {
         }
         e.motion_on = true;
         self.motion_bodies.push(id.0);
-    }
-
-    pub fn add_velocity(&mut self, id: BodyId, vel: [f32; 3]) {
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            let v = b.linvel() + to_m(vel);
-            b.set_linvel(v, true);
-        }
     }
 
     pub fn get_angular_velocity(&self, id: BodyId) -> Option<[f32; 3]> {
@@ -1278,13 +1212,6 @@ impl PhysWorld {
         }
     }
 
-    pub fn clear_forces(&mut self, id: BodyId) {
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.reset_forces(false);
-            b.reset_torques(false);
-        }
-    }
-
     pub fn set_mass(&mut self, id: BodyId, mass: f32) {
         if id.0 == self.world_body || mass.is_nan() || mass <= 0.0 {
             return;
@@ -1383,15 +1310,6 @@ impl PhysWorld {
 
     pub fn surface_of(&self, id: BodyId) -> u16 {
         self.extra(id.0).map(|e| e.surface).unwrap_or(0)
-    }
-
-    pub fn set_friction_scale(&mut self, id: BodyId, scale: f32) {
-        if !self.bodies.contains_key(&id.0) {
-            return;
-        }
-        self.extra_mut(id.0).friction_scale = bounded(scale);
-        let surf = self.surface_of(id);
-        self.set_surface(id, surf);
     }
 
     pub fn set_surface(&mut self, id: BodyId, surf: u16) {
@@ -1548,12 +1466,6 @@ impl PhysWorld {
         self.bodies.get(&id.0).is_some_and(|s| s.collisions)
     }
 
-    pub fn set_collision_events(&mut self, id: BodyId, enable: bool) {
-        let Some(st) = self.bodies.get_mut(&id.0) else { return };
-        st.collision_events = enable;
-        self.refresh_collider_flags(id.0);
-    }
-
     pub fn set_damping(&mut self, id: BodyId, linear: f32, angular: f32) {
         if self.world.bodies.get(id.0).is_none() {
             return;
@@ -1590,12 +1502,6 @@ impl PhysWorld {
             if let Some(c) = self.world.colliders.get_mut(h) {
                 c.set_contact_skin(coord_m(skin));
             }
-        }
-    }
-
-    pub fn set_ccd(&mut self, id: BodyId, enable: bool) {
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.enable_ccd(enable);
         }
     }
 
@@ -1833,13 +1739,6 @@ impl PhysWorld {
         self.insert_joint(ConstraintKind::Rope, a, b, joint, params)
     }
 
-    pub fn set_rope_length(&mut self, id: ConstraintId, length: f32, rigid: bool) {
-        let len = coord_m(length).max(0.0);
-        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            set_rope(&mut j.data, len, rigid);
-        }
-    }
-
     pub fn add_spring(&mut self, a: BodyId, b: BodyId, local_a: [f32; 3], local_b: [f32; 3], spring: SpringParams, params: ConstraintParams) -> Option<ConstraintId> {
         let relative = spring.relative_damping.clamp(0.0, MAX_SPRING_RELATIVE_DAMPING);
         let damping = spring.damping.max(0.0) + relative;
@@ -1914,19 +1813,6 @@ impl PhysWorld {
         self.insert_joint(ConstraintKind::Hinge, a, b, joint, params)
     }
 
-    pub fn set_hinge_limits(&mut self, id: ConstraintId, min_deg: f32, max_deg: f32) {
-        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            j.data.set_limits(JointAxis::AngX, [min_deg * DEG, max_deg * DEG]);
-        }
-    }
-
-    pub fn set_hinge_motor(&mut self, id: ConstraintId, target_vel_deg: f32, max_torque: f32) {
-        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            j.data.set_motor_velocity(JointAxis::AngX, target_vel_deg * DEG, 1.0);
-            j.data.set_motor_max_force(JointAxis::AngX, max_torque * INCHES_TO_METERS * INCHES_TO_METERS);
-        }
-    }
-
     pub fn add_slider(&mut self, a: BodyId, b: BodyId, world_pos_a: [f32; 3], world_pos_b: [f32; 3], params: ConstraintParams) -> Option<ConstraintId> {
         let pa = point_m(world_pos_a);
         let pb = point_m(world_pos_b);
@@ -1939,12 +1825,6 @@ impl PhysWorld {
             .local_frame2(self.pose_of(b.0).inverse() * fb)
             .build();
         self.insert_joint(ConstraintKind::Slider, a, b, joint, params)
-    }
-
-    pub fn set_slider_limits(&mut self, id: ConstraintId, min: f32, max: f32) {
-        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            j.data.set_limits(JointAxis::LinX, [coord_m(min), coord_m(max)]);
-        }
     }
 
     pub fn add_wheel_joint(&mut self, body: BodyId, wheel: BodyId, local_anchor: [f32; 3]) -> Option<ConstraintId> {
@@ -2070,20 +1950,6 @@ impl PhysWorld {
                 self.breakable_constraints.remove(&id.0);
             }
         }
-    }
-
-    pub fn set_constraint_enabled(&mut self, id: ConstraintId, enabled: bool) {
-        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            j.data.set_enabled(enabled);
-        }
-    }
-
-    pub fn constraint_ids(&self) -> impl Iterator<Item = ConstraintId> + '_ {
-        self.constraints.keys().copied().map(ConstraintId)
-    }
-
-    pub fn constraints_of(&self, id: BodyId) -> Vec<ConstraintId> {
-        self.world.impulse_joints.attached_joints(id.0).map(|(_, _, j, _)| ConstraintId(j)).collect()
     }
 
     /// Changes every time a body is created or removed.
@@ -2776,21 +2642,6 @@ impl PhysWorld {
             pos: from_m(ray.point_at(hit.time_of_impact)),
             normal: [hit.normal.x, hit.normal.y, hit.normal.z],
         })
-    }
-
-    pub fn bodies_in_box(&self, mins: [f32; 3], maxs: [f32; 3]) -> Vec<BodyId> {
-        let aabb = rapier3d::parry::bounding_volume::Aabb::new(to_m(mins), to_m(maxs));
-        let mut out: Vec<BodyId> = self
-            .world
-            .query_pipeline()
-            .intersect_aabb_conservative(aabb)
-            .filter_map(|(_, co)| co.parent())
-            .filter(|p| *p != self.world_body)
-            .map(BodyId)
-            .collect();
-        out.sort_by_key(|b| b.to_bits());
-        out.dedup();
-        out
     }
 
     pub fn raw(&self) -> &PhysicsWorld {

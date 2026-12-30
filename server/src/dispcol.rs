@@ -257,14 +257,6 @@ fn usable(v: &[[f32; 3]; 3]) -> bool {
 }
 
 impl DispCollision {
-    pub fn build(b: &bsp::Bsp) -> Option<Self> {
-        Self::build_with(b, &[])
-    }
-
-    pub fn build_with(b: &bsp::Bsp, extra: &[[[f32; 3]; 3]]) -> Option<Self> {
-        Self::build_grouped(b, extra, &[])
-    }
-
     pub fn build_grouped(b: &bsp::Bsp, extra: &[[[f32; 3]; 3]], counts: &[usize]) -> Option<Self> {
         let col = physics::BspCollision::build(b).ok()?;
         let mut disp = Vec::new();
@@ -1195,7 +1187,7 @@ impl DispCollision {
         let ginv = std::array::from_fn::<f32, 3, _>(|k| if rd[k] != 0.0 { 1.0 / rd[k] } else { f32::MAX });
         let gext = [ext[0] + DIST_EPSILON, ext[1] + DIST_EPSILON, ext[2] + DIST_EPSILON];
         let bneg = std::cell::Cell::new(false);
-        let mut test = |i: u32, best: &mut Option<DispHit>, best_i: &mut u32| {
+        let test = |i: u32, best: &mut Option<DispHit>, best_i: &mut u32| {
                 let t = &self.tris[i as usize];
                 if let Some(&fl) = self.tflags.get(i as usize) {
                     if (is_ray && fl & 2 != 0) || (!is_ray && fl & 1 != 0) {
@@ -1453,7 +1445,7 @@ mod tests {
     #[test]
     fn long_rays_match_reference() {
         let Some(b) = test_map() else { return };
-        let Some(d) = DispCollision::build(&b) else { return };
+        let Some(d) = DispCollision::build_grouped(&b, &[], &[]) else { return };
         let mut s: u64 = 0x2545f4914f6cdd1d;
         let mut rnd = || {
             s ^= s << 13;
@@ -1505,7 +1497,7 @@ mod tests {
     #[test]
     fn unsorted_candidates_match_sorted_order() {
         let Some(b) = test_map() else { return };
-        let Some(d) = DispCollision::build(&b) else { return };
+        let Some(d) = DispCollision::build_grouped(&b, &[], &[]) else { return };
         let mut s: u64 = 0x9e3779b97f4a7c15;
         let mut rnd = || {
             s ^= s << 13;

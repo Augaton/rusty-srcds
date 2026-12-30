@@ -266,11 +266,6 @@ impl NavArea {
     }
 
     #[inline]
-    pub fn has_attributes(&self, mask: u32) -> bool {
-        self.attributes & mask != 0
-    }
-
-    #[inline]
     pub fn nw_corner(&self) -> Vec3 {
         self.nw
     }
@@ -347,10 +342,6 @@ impl NavArea {
 
     pub fn is_overlapping_area(&self, o: &NavArea) -> bool {
         o.nw.x < self.se.x && o.se.x > self.nw.x && o.nw.y < self.se.y && o.se.y > self.nw.y
-    }
-
-    pub fn contains_area(&self, o: &NavArea) -> bool {
-        self.nw.x <= o.nw.x && self.se.x >= o.se.x && self.nw.y <= o.nw.y && self.se.y >= o.se.y
     }
 
     #[inline]

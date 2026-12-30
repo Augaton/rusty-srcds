@@ -3,7 +3,6 @@
 local M = __lemni_mapapi
 local I = __lemni_int
 local IDX, E, state, CLASSES, STATE = I.IDX, I.E, I.state, I.CLASSES, I.STATE
-local EntityMeta = __lemni_metas.Entity
 local MC = M.MC
 local band, bor, bnot = bit.band, bit.bor, bit.bnot
 local floor, abs, min, max, cos, rad = math.floor, math.abs, math.min, math.max, math.cos, math.rad

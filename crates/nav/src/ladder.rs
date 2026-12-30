@@ -89,10 +89,6 @@ impl NavLadder {
         ]
     }
 
-    pub fn is_connected_to(&self, area: AreaIdx) -> bool {
-        self.connected_areas().contains(&Some(area))
-    }
-
     pub fn pos_at_height(&self, height: f32) -> Vec3 {
         if height < self.bottom.z {
             return self.bottom;

@@ -188,17 +188,6 @@ impl BitWriter {
         }
     }
 
-    pub fn write_varint64(&mut self, mut v: u64) {
-        loop {
-            if v < 0x80 {
-                self.write_u8(v as u8);
-                return;
-            }
-            self.write_u8((v as u8 & 0x7f) | 0x80);
-            v >>= 7;
-        }
-    }
-
     pub fn write_signed_varint32(&mut self, v: i32) {
         self.write_varint32(((v << 1) ^ (v >> 31)) as u32);
     }
@@ -269,23 +258,6 @@ impl BitWriter {
         }
     }
 
-    pub fn write_bit_cell_coord(&mut self, f: f32, int_bits: u32, kind: CoordMpKind) {
-        let intval = cint(f.abs());
-        match kind {
-            CoordMpKind::Integral => self.write_ubits(intval as u32, int_bits),
-            CoordMpKind::Normal | CoordMpKind::LowPrecision => {
-                let (den, fbits) = if kind == CoordMpKind::LowPrecision {
-                    (COORD_DENOMINATOR_LOWPRECISION, BITCELL_FRACTIONAL_BITS_LOWPRECISION)
-                } else {
-                    (COORD_DENOMINATOR, BITCELL_FRACTIONAL_BITS)
-                };
-                let fract = cint(f * den as f32).wrapping_abs() & (den - 1);
-                self.write_ubits(intval as u32, int_bits);
-                self.write_ubits(fract as u32, fbits);
-            }
-        }
-    }
-
     pub fn write_bit_normal(&mut self, f: f32) {
         let sign = f <= -NORMAL_RESOLUTION;
         let fract = cint(f * NORMAL_DENOMINATOR as f32).wrapping_abs().min(NORMAL_DENOMINATOR);
@@ -330,16 +302,7 @@ impl BitWriter {
         self.write_bit(v[2] <= -NORMAL_RESOLUTION);
     }
 
-    pub fn write_bit_angles(&mut self, a: [f32; 3]) {
-        self.write_bit_vec3_coord(a);
-    }
-
     pub fn append(&mut self, other: &BitWriter) {
         self.write_bits_from(&other.buf, other.bit);
-    }
-
-    pub fn align_to_byte(&mut self) {
-        let pad = (8 - (self.bit & 7)) & 7;
-        self.write_bits_u64(0, pad as u32);
     }
 }

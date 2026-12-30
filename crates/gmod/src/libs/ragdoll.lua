@@ -1,12 +1,10 @@
 local I = __lemni_int
 local IDX, E, wrap, num, state, STATE, PH = I.IDX, I.E, I.wrap, I.num, I.state, I.STATE, I.PH
 local EntityMeta = FindMetaTable("Entity")
-local PlayerMeta = FindMetaTable("Player")
 local NPCMeta = FindMetaTable("NPC")
 local PhysMeta = FindMetaTable("PhysObj")
 
 local function israg_i(i) return i ~= nil and i > 0 and E.get(i, "physrag_is") == true end
-local function israg(e) return IsValid(e) and israg_i(IDX[e]) end
 local CLS = I.CLASSES
 local function pinfo(p)
 	local d = PH[p]
@@ -23,7 +21,6 @@ local function key(b, op) if b > 0 then return "physb" .. b .. "_" .. op end ret
 local function vget(i, k) local x, y, z = E.get(i, k) return Vector(x or 0, y or 0, z or 0) end
 local function aget(i, k) local x, y, z = E.get(i, k) return Angle(x or 0, y or 0, z or 0) end
 
-__lemni_ragdoll = { israg = israg }
 
 local function override(name, fn)
 	local base = PhysMeta[name]

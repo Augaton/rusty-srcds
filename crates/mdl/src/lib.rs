@@ -531,26 +531,6 @@ pub fn parse(data: &[u8]) -> Option<Model> {
 }
 
 impl Model {
-    pub fn body_value(&self, current: i32, group: usize, value: i32) -> i32 {
-        let Some(bp) = self.bodyparts.get(group) else { return current };
-        let n = bp.models.len() as i32;
-        if n == 0 || bp.base == 0 {
-            return current;
-        }
-        let value = value.clamp(0, n - 1);
-        let cur = current.wrapping_div(bp.base) % n;
-        current.wrapping_sub(cur.wrapping_mul(bp.base)).wrapping_add(value.wrapping_mul(bp.base))
-    }
-
-    pub fn body_group(&self, body: i32, group: usize) -> i32 {
-        let Some(bp) = self.bodyparts.get(group) else { return 0 };
-        let n = bp.models.len() as i32;
-        if n == 0 || bp.base == 0 {
-            return 0;
-        }
-        body.wrapping_div(bp.base) % n
-    }
-
     fn local_pose(&self, seq: &Sequence, axis: usize, norm: &[f32]) -> (usize, f32) {
         let gs = seq.group_size[axis].max(1) as usize;
         let pi = seq.param_index[axis];
