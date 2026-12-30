@@ -3210,10 +3210,16 @@ fn bombs_that_addons_create_go_off_like_stock() {
         EM.GetOwner = function() return OWNER end
         EM.AddCallback = function(_, _, f) TOUCH = f end
         EM.Remove = function() GONE = true end
-        for _, k in ipairs({ "SetModel", "SetCollisionBounds", "EmitSound", "StopSound", "SetSolid", "SetGravity", "SetMoveCollide", "SetMoveType", "SetCollisionGroup", "SetAngles", "PhysicsInit", "CallOnRemove", "DeleteOnRemove", "SetPos" }) do EM[k] = function() end end
+        for _, k in ipairs({ "SetModel", "SetCollisionBounds", "EmitSound", "StopSound", "SetSolid", "SetGravity", "SetMoveCollide", "SetMoveType", "SetCollisionGroup", "SetAngles", "PhysicsInit", "CallOnRemove", "DeleteOnRemove", "SetPos",
+            "SetElasticity", "SetFriction", "AddEffects", "AddSolidFlags" }) do EM[k] = function() end end
         EM.GetPhysicsObject = function() return NULL end
+        EM.GetUp, EM.LookupAttachment = function() return Vector(0, 0, 1) end, function() return 1 end
+        I.E.precache_model, I.grenade_heard = function() return 1 end, function() end
+        engine.TickInterval = function() return 0.015 end
+        util.TraceLine = function(q) if q.endpos == Vector(0, 0, 2048) then return BEAM end return { Hit = false } end
+        util.Decal, ParticleEffect, Color = function() end, function() end, function() end
         OWNER = { who = "owner" }
-        ents.Create = function(class) if class == "env_sprite" then return NULL end return { who = class, SetPos = function() end, Remove = function() end } end
+        ents.Create = function(class) if class == "env_sprite" or class == "info_particle_system" then return NULL end return { who = class, SetPos = function() end, SetColor = function() end, SetCollisionBounds = function() end, Remove = function() end } end
         I.explode = function(_, who, with, damage, radius) BOOM[#BOOM + 1] = (who == BOMB and "itself" or who.who) .. " " .. damage .. " " .. radius end
         local function make(class)
             n, health, saved, skin, BOOM, GONE, TOUCH, BLINKS, time = n + 1, 0, {}, 0, {}, false, nil, 0, 0
@@ -3247,7 +3253,31 @@ fn bombs_that_addons_create_go_off_like_stock() {
                 if GONE then return math.floor(time * 10) / 10 .. " s: " .. table.concat(BOOM, ", ") end
             end
         end
-        function thing(player, npc, move) return { IsPlayer = function() return player end, IsNPC = function() return npc end, GetMoveType = function() return move end } end
+        function thing(player, npc, move) return { IsPlayer = function() return player end, IsNPC = function() return npc end, IsNextBot = function() return false end, GetMoveType = function() return move end } end
+        -- When a charge explodes, and how, if `event` happens to it after `at` seconds.
+        function waits(class, at, event)
+            BEAM = { Fraction = 0.5, HitPos = Vector(0, 0, 1024), Entity = NULL }
+            local c = make(class)
+            for k = 1, 700 do
+                time = k * 0.015
+                if event and time >= at then event(c) event = nil end
+                c.cont(BOMB, state, time)
+                if GONE then return string.format("%.1f s: ", time) .. table.concat(BOOM, ", ") end
+            end
+            return "waits"
+        end
+        function hurts(damage) return function(c) local d = DamageInfo() d:SetDamage(damage) d:SetDamageType(DMG_BULLET) c.damage(BOMB, state, d) end end
+        function crosses(who, length) return function() BEAM = { Fraction = length or 0.5, HitPos = Vector(0, 0, 1024), Entity = who } end end
+        THROWER = __lemni_ent(2, 1, "npc_citizen")
+        -- What a projectile does to what it touches.
+        function touches(class, set)
+            make(class)
+            for k, v in pairs(set or {}) do saved[k] = v end
+            local who = thing(false, true, 3)
+            who.TakeDamageInfo = function(_, d) local by = d:GetAttacker() BOOM[#BOOM + 1] = (by == BOMB and "itself" or by == THROWER and "thrower" or "nobody") .. " " .. string.format("%.1f", d:GetDamage()) .. " " .. d:GetDamageType() end
+            state.fly.hit(BOMB, { Entity = who, HitPos = Vector(0, 0, 0), HitNormal = Vector(0, 0, 1) }, Vector(0, 0, -100))
+            return table.concat(BOOM, ", ") .. (GONE and " gone" or "")
+        end
         "#,
     );
     let s = |code: &str| e.run::<String>(&format!("return {code}"));
@@ -3266,6 +3296,23 @@ fn bombs_that_addons_create_go_off_like_stock() {
     assert_eq!(s("shot('npc_satchel', DMG_BULLET, 5)"), "itself 150 0", "without a radius, a shot wastes it");
     e.run::<()>("OWNER = NULL");
     assert_eq!(s("input('npc_satchel', 'explode')"), "env_explosion 150 200");
+    assert_eq!(s("waits('npc_satchel', 1, function() state.boom = CurTime() + 0.2 end)"), "1.2 s: itself 150 250", "the detonator");
+
+    assert_eq!(s("waits('npc_tripmine', 0)"), "waits");
+    let npc = "thing(false, true, 3)";
+    assert_eq!(s(&format!("waits('npc_tripmine', 0, crosses({npc}))")), "2.4 s: env_explosion 200 200", "it looks two seconds after it was placed");
+    assert_eq!(s(&format!("waits('npc_tripmine', 5, crosses({npc}))")), "5.3 s: env_explosion 200 200");
+    assert_eq!(s("waits('npc_tripmine', 5, crosses(NULL, 0.4))"), "5.3 s: env_explosion 200 200", "a prop cuts the beam");
+    assert_eq!(s("waits('npc_tripmine', 5, crosses(NULL, 0.5005))"), "waits");
+    assert_eq!(s("waits('npc_tripmine', 1, hurts(1))"), "1.3 s: env_explosion 200 200", "a shot sets it off before it looks");
+    assert_eq!(s("waits('npc_tripmine', 1, hurts(0.5))"), "waits");
+    assert_eq!(s("waits('npc_tripmine', 1, function(c) state.placed_by = { who = 'player' } hurts(5)(c) end)"), "1.3 s: player 200 200");
+
+    assert_eq!(s("waits('npc_handgrenade', 0)"), "0.1 s: itself 100 100");
+    assert_eq!(s("waits('npc_handgrenade', 0, function() __lemni_int.DATADESC_SET.m_flDetonateTime(BOMB, 2) end)"), "2.2 s: itself 100 100", "its timer");
+    assert_eq!(s("touches('grenade_spit')"), "itself 14.0 1048576, itself 6.0 131072 gone", "acid, then poison");
+    assert_eq!(s("touches('grenade_spit', { m_flDamage = 50, m_hThrower = THROWER })"), "thrower 35.0 1048576, thrower 15.0 131072 gone");
+    assert_eq!(s("touches('npc_grenade_bugbait')"), " gone", "it hurts nobody");
 }
 
 /// The value that comes back is the one of a 32-bit number, as on stock, and nothing bounds it.

@@ -1845,13 +1845,10 @@ local function bb_throw(W)
 	local src = ply:EyePos() + f * 18 + r * 12
 	local g = ents.Create("npc_grenade_bugbait")
 	if IsValid(g) then
-		g:SetModel("models/weapons/w_bugbait.mdl")
 		g:SetPos(src)
 		g:SetOwner(ply)
 		g:Spawn()
-		local eye = ply:EyePos()
-		local tr = util.TraceLine({ start = eye, endpos = eye + f * 128, filter = W.e, mask = MASK_SHOT_ })
-		__lemni_hl2_proj_add(g, { kind = "bugbait", vel = ply:GetVelocity() + f * 1000, ply = ply, grav = 1, die = W.t + 10, grace = W.t + (tr.Fraction == 1 and 0.1 or 0) })
+		g:SetLocalVelocity(ply:GetVelocity() + f * 1000)
 	end
 	W.s.redraw = true
 end
@@ -2051,7 +2048,7 @@ CL.weapon_stunstick = {
 }
 
 end
-local CHARGES = {}
+local CHARGES = {} -- the satchels, and who threw them
 do
 local SLAM_TRIP, SLAM_THROW, SLAM_ATTACH = 0, 1, 2
 local function slam_net(W)
@@ -2066,10 +2063,10 @@ local function slam_net(W)
 	nv(W, "m_bAttachSatchel", S.attachSatchel == true)
 	nv(W, "m_bAttachTripmine", S.attachTrip == true)
 end
-local function slam_charges(ply, live)
+local function slam_charges(ply)
 	local out = {}
-	for e, d in pairs(CHARGES) do
-		if IsValid(e) and d.ply == ply and d.satchel and (not live or d.live) then out[#out + 1] = e else if not IsValid(e) then CHARGES[e] = nil end end
+	for e, who in pairs(CHARGES) do
+		if not IsValid(e) then CHARGES[e] = nil elseif who == ply then out[#out + 1] = e end
 	end
 	return out
 end
@@ -2108,10 +2105,7 @@ local function slam_think(W)
 	end
 end
 local function slam_detonate(W)
-	for _, e in ipairs(slam_charges(W.ply, true)) do
-		local d = CHARGES[e]
-		d.detonate = W.t + 0.2
-	end
+	for _, e in ipairs(slam_charges(W.ply)) do state(e).boom = W.t + 0.2 end
 	esound(W.ply, "Weapon_SLAM.SatchelDetonate", true)
 	W.s.armed = false
 end
@@ -2126,25 +2120,21 @@ local function slam_start_detonate(W)
 	S.np = W.t + cur_dur(W)
 	S.ns = W.t + cur_dur(W)
 end
+-- What it places and throws is what an addon creates: projectiles.lua does the rest.
 local function slam_spawn(W, kind, pos, ang, vel)
-	local e = I.own_projectile(kind)
+	local e = ents.Create(kind)
 	if not IsValid(e) then return end
-	e:SetModel("models/weapons/w_slam.mdl")
 	e:SetPos(pos)
 	e:SetAngles(ang)
-	e:SetOwner(W.ply)
-	e:Spawn()
 	if kind == "npc_satchel" then
-		e:SetSaveValue("m_flDamage", 150)
-		CHARGES[e] = { ply = W.ply, satchel = true, live = true }
-		__lemni_hl2_proj_add(e, { kind = "satchel", vel = vel, ply = W.ply, grav = vel and 1 or nil, die = math.huge })
+		e:SetSaveValue("m_hThrower", W.ply)
+		CHARGES[e] = W.ply
 	else
-		local fwd = ang:Up()
-		CHARGES[e] = { ply = W.ply, trip = true }
-		__lemni_hl2_proj_add(e, { kind = "tripmine", ply = W.ply, dir = fwd, arm = W.t + 2.0, die = math.huge })
-		e:EmitSound("TripmineGrenade.Place")
+		state(e).placed_by = W.ply
 	end
-	return e
+	e:Spawn()
+	local ph = e:GetPhysicsObject()
+	if vel and IsValid(ph) then ph:SetVelocity(vel) end
 end
 local function slam_trip_attach(W)
 	local ply = W.ply
@@ -2308,7 +2298,7 @@ CL.weapon_slam = {
 	init = function(W) local S = W.s S.slam = SLAM_THROW S.needReload = true slam_net(W) end,
 	idle = slam_idle,
 	reload = function(W) slam_idle(W) return true end,
-	has_any = function(W) if count(W, W.a1) > 0 or #slam_charges(W.ply, true) > 0 then return true end return false end,
+	has_any = function(W) if count(W, W.a1) > 0 or #slam_charges(W.ply) > 0 then return true end return false end,
 	post = function(W)
 		local S, P, t = W.s, W.P, W.t
 		slam_think(W)
@@ -2328,7 +2318,7 @@ CL.weapon_slam = {
 	end,
 	deploy = function(W)
 		local S = W.s
-		S.armed = #slam_charges(W.ply, true) > 0
+		S.armed = #slam_charges(W.ply) > 0
 		S.slam = SLAM_THROW
 		S.needReload = false
 		local a
@@ -2627,58 +2617,6 @@ STEP.cball = function(p, dt, t)
 		return true
 	end
 	e:SetPos(to)
-	return true
-end
-STEP.bugbait = function(p, dt, t)
-	local e = p.e
-	if t > p.die then e:Remove() return false end
-	local tr, to = proj_move(p, dt, { e, p.ply })
-	if tr.Hit and (t >= p.grace or tr.Entity ~= p.ply) then
-		e:EmitSound("GrenadeBugBait.Splat")
-		e:Remove()
-		return false
-	end
-	e:SetPos(to)
-	return true
-end
-STEP.satchel = function(p, dt, t)
-	local e = p.e
-	local d = CHARGES[e]
-	if d and d.detonate and t >= d.detonate then
-		CHARGES[e] = nil
-		I.grenade_heard(e:GetPos())
-		proj_explode(p, e:GetPos(), 150, 250)
-		return false
-	end
-	if p.vel and p.grav then
-		local tr, to = proj_move(p, dt, { e, p.ply }, MASK_SOLID_)
-		if tr.Hit then
-			e:SetPos(tr.HitPos + tr.HitNormal * 2)
-			if tr.HitNormal.z > 0.7 then p.vel = nil else p.vel = (p.vel - tr.HitNormal * (2 * p.vel:Dot(tr.HitNormal))) * 0.3 end
-		else
-			e:SetPos(to)
-		end
-	end
-	return true
-end
-STEP.tripmine = function(p, dt, t)
-	local e = p.e
-	if t < p.arm then return true end
-	local src = e:GetPos()
-	local tr = util.TraceLine({ start = src, endpos = src + p.dir * 2048, filter = e, mask = MASK_SHOT_ })
-	if not p.armed then
-		p.armed = true
-		p.len = tr.Fraction
-		e:EmitSound("TripmineGrenade.Activate")
-		return true
-	end
-	local hitlive = IsValid(tr.Entity) and (tr.Entity:IsPlayer() or tr.Entity:IsNPC())
-	if hitlive or abs(tr.Fraction - p.len) > 0.001 then
-		CHARGES[e] = nil
-		I.grenade_heard(src)
-		proj_explode(p, src + p.dir * 8, 150, 200)
-		return false
-	end
 	return true
 end
 local function proj_step()

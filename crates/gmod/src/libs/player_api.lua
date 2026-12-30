@@ -329,26 +329,10 @@ end
 function PlayerMeta:ExitLadder()
 	if self:GetMoveType() == (MOVETYPE_LADDER or 9) then self:SetMoveType(MOVETYPE_WALK or 2) end
 end
+-- Despite its name, it only sets off satchels, as on stock.
 function PlayerMeta:DetonateTripmines()
-	for _, cls in ipairs({ "npc_satchel", "npc_tripmine" }) do
-		for _, e in ipairs(ents.FindByClass(cls)) do
-			if IsValid(e) and (e:GetOwner() == self or e:GetInternalVariable("m_hThrower") == self) then
-				e:Fire("Explode", "", 0, self, self)
-				-- The input of a satchel is enough.
-				if cls == "npc_tripmine" then
-					local d = __lemni_newdmg()
-					d:SetDamage(150)
-					d:SetDamageType(DMG_BLAST or 64)
-					d:SetAttacker(self)
-					d:SetInflictor(e)
-					util.BlastDamageInfo(d, e:GetPos(), 200)
-					local ed = EffectData()
-					ed:SetOrigin(e:GetPos())
-					util.Effect("Explosion", ed)
-					e:Remove()
-				end
-			end
-		end
+	for _, e in ipairs(ents.FindByClass("npc_satchel")) do
+		if e:GetOwner() == self or e:GetInternalVariable("m_hThrower") == self then e:Fire("Explode", "", 0, self, self) end
 	end
 end
 function PlayerMeta:DoAttackEvent() self:DoAnimationEvent(PLAYERANIMEVENT_ATTACK_PRIMARY or 0, 0) end

@@ -466,7 +466,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "hunter_flechette" => "CPhysicsProp",
         "rpg_missile" => "CRpgRocket",
         "apc_missile" => "CBaseCombatCharacter",
-        "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" | "npc_contactgrenade" | "grenade_helicopter" => "CBaseGrenade",
+        "npc_grenade_frag" | "grenade_ar2" | "npc_satchel" | "npc_tripmine" | "npc_grenade_bugbait" | "npc_contactgrenade" | "npc_handgrenade" | "grenade_spit" | "grenade_helicopter" => "CBaseGrenade",
         "env_laserdot" => "CLaserDot",
         "env_flare" => "CFlare",
         "env_smoketrail" => "SmokeTrail",

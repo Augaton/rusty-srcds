@@ -28,6 +28,11 @@ local function thrower(e)
 	local t = e:GetInternalVariable("m_hThrower")
 	return IsValid(t) and t or nil
 end
+-- The engine counts the time to the next look of an entity in whole ticks, the nearest number of them.
+local function in_ticks(seconds)
+	local tick = engine.TickInterval()
+	return CurTime() + (math.floor(seconds / tick + 0.5) - 0.5) * tick
+end
 -- Damage and radius are those of the entity, which an addon may set, unless the class has its own.
 local function explode(e, damage, radius)
 	local s, o = state(e), e:GetOwner()
@@ -36,6 +41,7 @@ local function explode(e, damage, radius)
 	radius = radius or tonumber(s.radius) or s.radius and setting(s.radius, 250) or e:GetInternalVariable("m_DmgRadius")
 	local pos = e:GetPos()
 	e:SetSaveValue("m_takedamage", 0)
+	if s.itself then e:EmitSound("BaseGrenade.Explode") end
 	-- The blast of a rocket is an entity of its own, which is said to attack when the rocket has no owner.
 	local blast = s.lights_up and (attacker == e or s.by_blast) and ents.Create("env_explosion") or nil
 	if IsValid(blast) then
@@ -48,7 +54,8 @@ local function explode(e, damage, radius)
 	e:Remove()
 end
 -- Only the damage of the types in `only` counts, and never that of the types in `never`: it pushes the projectile.
-local function hurt(only, never)
+-- `ends` replaces the explosion.
+local function hurt(only, never, ends)
 	return function(e, s, d)
 		if s.weapon_moves or e:GetInternalVariable("m_takedamage") ~= 2 then return end
 		local kind = d:GetDamageType()
@@ -59,7 +66,7 @@ local function hurt(only, never)
 		end
 		if d:GetDamage() <= 0 then return true end
 		e:SetHealth(e:Health() - math.floor(d:GetDamage()))
-		if e:Health() <= 0 then explode(e) end
+		if e:Health() <= 0 then (ends or explode)(e) end
 		return true
 	end
 end
@@ -290,10 +297,17 @@ MC.grenade_helicopter = { brushphys = false, damage = hurt(nil, 64), -- DMG_BLAS
 	end,
 }
 
--- A satchel waits for its input Explode, or for a shot: that blast has the radius of the entity, 0 unless an addon sets it.
+-- What goes off without a known attacker is said to be hurt by an entity of its own.
+local function blows(e, attacker, at, radius)
+	local blast = ents.Create("env_explosion")
+	blast:SetPos(at)
+	I.explode(at, IsValid(attacker) and attacker or blast, e, tonumber((e:GetInternalVariable("m_flDamage"))) or 0, radius)
+	blast:Remove()
+end
+-- A satchel waits for its input Explode, for the detonator of the weapon, which sets `boom`, or for a shot: that blast has
+-- the radius of the entity, 0 unless an addon sets it.
 MC.npc_satchel = { brushphys = false, damage = hurt(),
 	init = function(e, s)
-		if s.weapon_moves then return end
 		prepare(e, "models/weapons/w_slam.mdl", 6)
 		e:PhysicsInit(6)
 		e:SetSolid(BBOX)
@@ -302,6 +316,7 @@ MC.npc_satchel = { brushphys = false, damage = hurt(),
 		e:SetCollisionGroup(WEAPON_GROUP)
 		local ph = e:GetPhysicsObject()
 		if IsValid(ph) then ph:Wake() end
+		CONT[e] = true
 		local glow = ents.Create("env_sprite")
 		if not IsValid(glow) then return end
 		for k, v in pairs({ model = "sprites/redglow1.vmt", scale = "0.2", rendermode = "5", rendercolor = "255 255 255", renderamt = "255", renderfx = "10" }) do glow:SetKeyValue(k, v) end
@@ -310,17 +325,173 @@ MC.npc_satchel = { brushphys = false, damage = hurt(),
 		glow:Spawn()
 		e:DeleteOnRemove(glow)
 	end,
-	input = { explode = function(e, s)
-		local o = e:GetOwner()
-		local blast = ents.Create("env_explosion")
-		blast:SetPos(e:GetPos())
+	input = { explode = function(e)
 		local own = tonumber((e:GetInternalVariable("m_DmgRadius"))) or 0
-		I.explode(e:GetPos(), thrower(e) or IsValid(o) and o or blast, e, tonumber((e:GetInternalVariable("m_flDamage"))) or 0, 200)
-		blast:Remove()
+		if own <= 0 then e:EmitSound("BaseGrenade.Explode") end
+		blows(e, thrower(e) or e:GetOwner(), e:GetPos(), 200)
 		if not IsValid(e) then return end
 		if own > 0 then explode(e) else e:Remove() end
 	end },
+	cont = function(e, s, now)
+		if not s.boom or now < s.boom then return end
+		I.grenade_heard(e:GetPos())
+		explode(e, nil, 250)
+	end,
 }
+
+-- A tripmine lights its beam two seconds after it was placed, straight up from it. A character in the beam, a change of
+-- its length or any damage sets it off, a quarter of a second later.
+local BEAM_LENGTH = 2048
+local function beam_of(e, s) return util.TraceLine({ start = e:GetPos(), endpos = s.far, filter = e, mask = MASK_SHOT }) end
+local function show_beam(e, to)
+	local beam = ents.Create("beam")
+	if not IsValid(beam) then return end
+	local i, mine = I.IDX[beam], I.IDX[e]
+	local from = e:GetPos() - to
+	beam:SetPos(to)
+	beam:SetColor(Color(255, 55, 52, 64))
+	for k, v in pairs({ m_nModelIndex = I.E.precache_model("sprites/laserbeam.vmt") or 0, m_nRenderMode = 2, m_nBeamType = 1, m_nNumBeamEnts = 2 }) do I.E.setint(i, "prop:" .. k, v) end
+	for k, v in pairs({ m_fWidth = 0.35, m_fEndWidth = 0.35, m_fHaloScale = 10, m_fSpeed = 25.6 }) do I.E.setnum(i, "prop:" .. k, v) end
+	-- The client draws it from here to the mine.
+	I.E.setint(i, "handle:m_hAttachEntity.001", mine)
+	I.E.setint(i, "prop:m_nAttachIndex.001", e:LookupAttachment("beam_attach"))
+	beam:SetCollisionBounds(V(math.min(from.x, 0), math.min(from.y, 0), math.min(from.z, 0)), V(math.max(from.x, 0), math.max(from.y, 0), math.max(from.z, 0)))
+	e:DeleteOnRemove(beam)
+end
+local function mine_trips(e)
+	e:SetSaveValue("m_takedamage", 0)
+	state(e).boom = in_ticks(0.25)
+end
+MC.npc_tripmine = { brushphys = false, damage = hurt(nil, nil, mine_trips),
+	init = function(e, s)
+		prepare(e, "models/weapons/w_slam.mdl", 4)
+		e:PhysicsInit(6)
+		e:SetSolid(BBOX)
+		e:SetCollisionBounds(V(-4, -4, -2), V(4, 4, 2))
+		grenade(e, s, 1, 200, 0)
+		e:SetCollisionGroup(WEAPON_GROUP)
+		e:SetSaveValue("m_nBody", 3)
+		e:AddEffects(16) -- EF_NOSHADOW
+		local ph = e:GetPhysicsObject()
+		if IsValid(ph) then ph:EnableMotion(false) end
+		s.dir, s.looks_at = e:GetUp(), in_ticks(2.08)
+		s.far = e:GetPos() + s.dir * BEAM_LENGTH
+		e:EmitSound("TripmineGrenade.Place")
+		CONT[e] = true
+	end,
+	cont = function(e, s, now)
+		if s.boom then
+			if now < s.boom then return end
+			I.grenade_heard(e:GetPos())
+			blows(e, s.placed_by, e:GetPos() + s.dir * 8, 200)
+			if IsValid(e) then e:Remove() end
+			return
+		end
+		if now < s.looks_at then return end
+		local tr = beam_of(e, s)
+		if not s.length then
+			s.length, s.looks_at = tr.Fraction, in_ticks(0.1)
+			e:EmitSound("TripmineGrenade.Activate")
+			show_beam(e, tr.HitPos)
+			return
+		end
+		s.looks_at = in_ticks(0.05)
+		local who = tr.Entity
+		if IsValid(who) and (who:IsPlayer() or who:IsNPC() or who:IsNextBot()) or math.abs(tr.Fraction - s.length) > 0.001 then mine_trips(e) end
+	end,
+}
+
+-- Its timer is a time from now when an addon sets it, 0 by default. It looks at it every tenth of a second, and explodes at
+-- the next look, from the ground when it is near.
+I.DATADESC.m_flDetonateTime = function(e) local s = I.STATE[e] return s and s.detonates_at and s.detonates_at - CurTime() end
+I.DATADESC_SET.m_flDetonateTime = function(e, v) state(e).detonates_at = CurTime() + (tonumber(v) or 0) end
+MC.npc_handgrenade = { brushphys = false,
+	init = function(e, s)
+		prepare(e, "models/weapons/w_grenade.mdl", 4)
+		fly(e, s, 1)
+		e:SetMoveCollide(1)
+		e:SetElasticity(1)
+		e:SetFriction(0.8)
+		e:SetAngles(Angle(90, e:GetAngles().y, 0))
+		grenade(e, s, 0, 100, 100)
+		e:SetSaveValue("m_takedamage", 0)
+		s.looks_at = CurTime()
+		CONT[e] = true
+	end,
+	cont = function(e, s, now)
+		if now < s.looks_at then return end
+		if s.over then
+			local above = e:GetPos() + V(0, 0, 8)
+			local tr = util.TraceLine({ start = above, endpos = above - V(0, 0, 32), filter = e, mask = MASK_SHOT_HULL })
+			if tr.Hit and not tr.StartSolid then e:SetPos(tr.HitPos + tr.HitNormal * 0.6) end
+			explode(e)
+			return
+		end
+		s.looks_at, s.over = in_ticks(0.1), now >= (s.detonates_at or 0)
+	end,
+}
+
+-- The spit of an antlion worker only hurts what it touches: 70 % of its damage is acid, the rest poison.
+MC.grenade_spit = { brushphys = false,
+	init = function(e, s)
+		prepare(e, "models/spitball_large.mdl", 0)
+		fly(e, s, 1, function(_, tr, vel)
+			local o, wet = tr.Entity, bit.band(tr.Contents or 0, CONTENTS_WATER) ~= 0
+			if IsValid(o) then
+				local poison = setting("sk_antlion_worker_spit_grenade_poison_ratio", 0.3)
+				local owner, damage = e:GetOwner(), tonumber((e:GetInternalVariable("m_flDamage"))) or 0
+				for _, part in ipairs({ { 1048576, 1 - poison }, { 131072, poison } }) do -- DMG_ACID, DMG_POISON
+					if not IsValid(o) or not IsValid(e) then break end
+					local d = DamageInfo()
+					d:SetDamage(damage * part[2])
+					d:SetDamageType(part[1])
+					d:SetInflictor(e)
+					d:SetAttacker(thrower(e) or IsValid(owner) and owner or e)
+					d:SetDamagePosition(tr.HitPos)
+					d:SetDamageForce(vel)
+					o:TakeDamageInfo(d)
+				end
+			elseif not tr.HitSky and not wet then
+				util.Decal("BeerSplash", tr.HitPos + tr.HitNormal, tr.HitPos - tr.HitNormal * 8, e)
+			end
+			if not IsValid(e) then return end
+			e:EmitSound("GrenadeSpit.Hit")
+			ParticleEffect((wet or IsValid(o) and o:IsPlayer()) and "antlion_spit_player" or "antlion_spit", e:GetPos(), e:GetAngles())
+			e:Remove()
+		end)
+		s.fly.mask = bit.bor(MASK_SOLID, CONTENTS_WATER)
+		grenade(e, s, 1, setting("sk_antlion_worker_spit_grenade_dmg", 20), setting("sk_antlion_worker_spit_grenade_radius", 40))
+		e:SetCollisionGroup(PROJECTILE_GROUP)
+		e:SetSaveValue("m_takedamage", 0)
+		e:SetFriction(0.8)
+		e:AddSolidFlags(16) -- FSOLID_NOT_STANDABLE
+		e:AddEffects(16 + 64) -- EF_NOSHADOW, EF_NORECEIVESHADOW
+		s.hisses_at = CurTime() + 0.1
+		CONT[e] = true
+		local trail = ents.Create("info_particle_system")
+		if not IsValid(trail) then return end
+		trail:SetKeyValue("effect_name", "antlion_spit_trail")
+		trail:SetKeyValue("start_active", "1")
+		trail:SetPos(e:GetPos())
+		trail:SetParent(e)
+		trail:Spawn()
+		trail:Activate()
+		e:DeleteOnRemove(trail)
+	end,
+	cont = function(e, s, now)
+		if now < s.hisses_at then return end
+		CONT[e] = nil
+		local hiss = "npc/antlion/antlion_poisonball" .. math.random(1, 2) .. ".wav"
+		e:EmitSound(hiss)
+		e:CallOnRemove("lemni_hiss", function() e:StopSound(hiss) end)
+	end,
+}
+MC.npc_grenade_bugbait = { brushphys = false, init = function(e, s)
+	prepare(e, "models/weapons/w_bugbait.mdl", 2)
+	fly(e, s, 0, function() e:EmitSound("GrenadeBugBait.Splat") e:Remove() end)
+	grenade(e, s, 0, 0, 100)
+	e:SetSaveValue("m_takedamage", 0)
+end }
 -- The end of a laser that an addon places is lit from the start.
 MC.env_laserdot = { init = function(e) e:SetSaveValue("m_bIsOn", true) end }
 

@@ -3909,13 +3909,17 @@ fn precise_sleep(d: Duration) -> bool {
 }
 
 /// Real time between two ticks. A time scale changes how often the server ticks, not how long a tick lasts in the
-/// game. As on a stock server, it speeds the game up five times at most, and even at zero a tick still runs every
-/// second.
+/// game. As on a stock server, it speeds the game up five times at most, and even at zero ticks still run: every 1.1
+/// second at 66 ticks per second.
 fn tick_wait(interval: Duration, scale: f32) -> Duration {
-    const SLOWEST: f64 = 1.0;
-    let interval = interval.as_secs_f64();
-    let wait = if scale > 0.0 { interval / scale as f64 } else { SLOWEST };
-    Duration::from_secs_f64(wait.clamp(interval / 5.0, SLOWEST.max(interval)))
+    let (interval, scale) = (interval.as_secs_f64(), scale as f64);
+    if scale >= 1.0 {
+        return Duration::from_secs_f64(interval / scale.min(5.0));
+    }
+    // Measured on stock at 33 and 66 ticks per second: the wait grows a little less than time slows down, up to a longest one.
+    let slowest = interval * 10_000.0;
+    let slower = if scale > 0.0 { (1.0 / scale).min(slowest) } else { slowest };
+    Duration::from_secs_f64((interval * slower - slower * slower / 20_000.0).max(interval))
 }
 
 fn wait_until(deadline: Instant) {
@@ -3941,8 +3945,9 @@ mod tests {
     #[test]
     fn a_time_scale_changes_how_often_the_server_ticks() {
         let wait = |scale: f32| (tick_wait(Duration::from_micros(15_000), scale).as_secs_f64() * 1e6).round() as u64;
-        assert_eq!([1.0, 0.5, 0.1, 2.0].map(wait), [15_000, 30_000, 150_000, 7_500]);
+        assert_eq!([1.0, 0.5, 0.1, 0.02, 2.0].map(wait), [15_000, 29_800, 145_000, 625_000, 7_500]);
         assert_eq!([5.0, 50.0, f32::INFINITY].map(wait), [3_000; 3], "five times faster at most, as on stock");
-        assert_eq!([0.001, 0.0, -1.0, f32::NAN].map(wait), [1_000_000; 4], "it never stops for good");
+        assert_eq!([0.001, 0.0, -1.0, f32::NAN].map(wait), [1_125_000; 4], "it never stops for good");
+        assert_eq!(tick_wait(Duration::from_secs(1) / 33, 0.01).as_millis(), 2_530, "at 33 ticks per second");
     }
 }
