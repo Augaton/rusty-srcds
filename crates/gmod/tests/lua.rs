@@ -1019,6 +1019,7 @@ fn npcs_hear_like_stock() {
             for k, v in pairs(more or {}) do st[k] = v end
             I.add_hint(kind, Vector(100, 0, 0), 400, 1, owner, channel)
             st.conds = AI.gather(st, NOW)
+            AI.wake(st, NOW)
             return st.npcstate, AI.heard(st) and AI.select_base(st) or ""
         end
         "#,
@@ -1052,6 +1053,41 @@ fn npcs_hear_like_stock() {
     assert_eq!(e.run::<(f64, f64)>("local p = AI.sound_source(N.NPCS[205].sound) return p.x, p.y"), (0.0, 700.0));
 }
 
+/// A noise only wakes an idle NPC up when it interrupts its schedule: a forced move goes on to its end, and an NPC that has just
+/// finished turns to the noise without being alert.
+#[test]
+fn a_noise_does_not_stop_a_forced_move() {
+    let _alone = alone();
+    let e = npc_env("npc_forced_move_noise");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        function N.nearest_player() end
+        I.E.sight_block = function() end
+        for name in pairs(AI.T) do AI.T[name] = function() end end
+        function AI.run_task() end -- every task goes on
+        function DOES(sched, task, kind)
+            local st = PUT(NPC, "npc_citizen", 0, 0, { npcstate = 1, squad = nil })
+            local list = select(2, I.hints())
+            for k = #list, 1, -1 do list[k] = nil end
+            AI.set_sched(st, sched, 100)
+            st.cur.ti, st.cur.started = task, true
+            I.add_hint(kind, Vector(100, 0, 0), 400, 1)
+            st.conds = AI.gather(st, 100)
+            AI.maintain(st, 100)
+            return st.cur.name, st.npcstate
+        end
+        "#,
+    );
+    for (code, name, state) in [
+        ("'SCHED_FORCED_GO_RUN', 5, 1", "SCHED_FORCED_GO_RUN", 1), ("'SCHED_FORCED_GO_RUN', 5, 8", "SCHED_FORCED_GO_RUN", 1), ("'SCHED_FORCED_GO', 5, 16", "SCHED_FORCED_GO", 1),
+        ("'SCHED_FORCED_GO_RUN', 6, 1", "SCHED_ALERT_FACE_BESTSOUND", 1), // it has just arrived
+        ("'SCHED_IDLE_STAND', 3, 1", "SCHED_ALERT_FACE_BESTSOUND", 2), ("'SCHED_IDLE_STAND', 3, 4", "SCHED_ALERT_FACE_BESTSOUND", 1),
+    ] {
+        assert_eq!(e.run::<(String, i64)>(&format!("return DOES({code})")), (name.into(), state), "{code}");
+    }
+}
+
 /// A soldier that only heard something stays where it is; in a squad, the nearest to a fight goes and looks, once.
 #[test]
 fn one_soldier_of_a_squad_looks_for_the_fight() {
@@ -1073,6 +1109,7 @@ fn one_soldier_of_a_squad_looks_for_the_fight() {
             local out = {}
             for k, s in ipairs({ st, other }) do
                 s.conds = AI.gather(s, 100)
+                AI.wake(s, 100)
                 out[k] = (class == "npc_metropolice" and AI.select_police or AI.select_combine)(s)
             end
             return out[1], out[2]

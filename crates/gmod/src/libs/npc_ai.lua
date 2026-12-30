@@ -850,14 +850,13 @@ function AI.sound_source(h)
 	if h.owned and IsValid(h.owner) and (kind == 16 or kind == 1024 or bit.band(h.type, 0x1000000) ~= 0 or kind == 8 and bit.band(h.type, 0x100000) ~= 0) then return h.owner:GetPos() end
 	return V(h.x, h.y, h.z)
 end
--- A fight, a danger or a bullet wakes an idle NPC up. It then stays alert until it has stood still for 20 seconds.
+-- What an NPC hears now.
 function AI.listen(st, C, now)
 	local h = AI.best_sound(st, C)
 	if not h then return end
 	st.sound = h
 	if IsValid(st.enemy) then return end
 	if C.COND_HEAR_COMBAT or C.COND_HEAR_DANGER or C.COND_HEAR_BULLET_IMPACT then
-		if st.npcstate == ST_IDLE and st.brain == "sched" and bit.band(h.type, 25) ~= 0 then st.npcstate, st.roused, st.by_ear = ST_ALERT, true, true end
 		__lemni_fire_output(st.e, "OnHearCombat", st.e)
 	end
 	if st.npcstate == ST_ALERT then st.alert_until = max(st.alert_until or 0, now + 23) end
@@ -962,6 +961,16 @@ AI.has = has
 -- Whether it heard something it turns to. A headcrab that is alert does not turn to the impacts of bullets.
 function AI.heard(st)
 	return has(st, "COND_HEAR_DANGER") or has(st, "COND_HEAR_COMBAT") or has(st, "COND_HEAR_WORLD") or has(st, "COND_HEAR_PLAYER") or has(st, "COND_HEAR_BULLET_IMPACT") and not (HEADCRAB[st.class] and st.npcstate == ST_ALERT)
+end
+
+-- A fight, a danger or a bullet wakes an idle NPC up when it interrupts its schedule: one that was sent somewhere goes on, and one
+-- that has just finished turns to the sound but stays idle (CAI_BaseNPC::ShouldSelectIdealState). Once awake, it is alert until it
+-- has stood still for 20 seconds.
+function AI.wake(st, now)
+	if st.npcstate ~= ST_IDLE or IsValid(st.enemy) or st.cur and st.cur.ti > #st.cur.def.tasks then return false end
+	if not (has(st, "COND_HEAR_COMBAT") or has(st, "COND_HEAR_DANGER") or has(st, "COND_HEAR_BULLET_IMPACT")) then return false end
+	st.npcstate, st.by_ear, st.alert_until = ST_ALERT, true, max(st.alert_until or 0, now + 23)
+	return true
 end
 
 local ZOMBIE = { npc_zombie = true, npc_zombie_torso = true, npc_fastzombie = true, npc_fastzombie_torso = true, npc_poisonzombie = true, npc_zombine = true }
@@ -2323,7 +2332,7 @@ function AI.maintain(st, now)
 				for c in pairs(def.ints) do list[#list + 1] = c end
 				def.intlist = list
 			end
-			need = AI.gives_room(st, cur) or st.roused
+			need = AI.gives_room(st, cur)
 			for k = 1, #list do
 				local c = list[k]
 				if conds[c] == true and not ((c == "COND_LIGHT_DAMAGE" or c == "COND_HEAVY_DAMAGE") and AI.unshaken(st, cur)) then need = true break end
@@ -2332,13 +2341,14 @@ function AI.maintain(st, now)
 		if need then
 			-- Without a schedule given to it, an NPC leaves its script (NPC_STATE_SCRIPT).
 			if st.npcstate == ST_SCRIPT then st.npcstate, st.alert_until = IsValid(st.enemy) and ST_COMBAT or ST_ALERT, now + 5 end
-			st.roused = nil
 			local cl = AI.CLASS[st.class]
-			local name = cur and cur.failed and (cl and cl.fail and cl.fail(st, cur.name) or st.fail_sched)
+			-- One that wakes up chooses anew, even after a failure.
+			local failed = not AI.wake(st, now) and cur and cur.failed
+			local name = failed and (cl and cl.fail and cl.fail(st, cur.name) or st.fail_sched)
 			AI.vacate(st)
 			if name then
 				-- The way out of the schedule that failed.
-			elseif cur and cur.failed then
+			elseif failed then
 				name = cur.name == "SCHED_FAIL" and "SCHED_IDLE_STAND" or "SCHED_FAIL"
 			else
 				name = (cl and cl.select or AI.select_base)(st)
