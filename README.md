@@ -112,7 +112,7 @@ All the options and console commands are in [Configuration and console commands]
 
 ## Differences with the stock server
 
-The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.9: what was found by playing the same scenes on both servers. It is not a complete list.
+The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.10: what was found by playing the same scenes on both servers. It is not a complete list.
 
 **Binary modules**
 
