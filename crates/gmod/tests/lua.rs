@@ -3002,6 +3002,125 @@ fn the_engine_does_not_call_the_entity_functions_that_an_addon_redefines() {
     assert_eq!(e.run::<i64>("return redefined"), 1, "Lua code still calls the redefined one");
 }
 
+/// A rocket from `ents.Create`, without a weapon. The positions are those of the stock server, from where it was created.
+#[test]
+fn a_rocket_that_an_addon_creates_flies_like_stock() {
+    let _alone = alone();
+    let e = env("addon_rocket", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_mapapi", "__lemni_mapents_tick"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        local E, ROCKET = I.E, __lemni_mapapi.MC.rpg_missile
+        local n, movetype, at, ang, saved = 4, {}, {}, {}, {}
+        E.serial = function() return 1 end
+        E.get, E.setnum, E.setvec, E.setstr = function() end, function() end, function() end, function() end
+        E.setint = function(i, k, v) if k == "movetype" then movetype[i] = v end end
+        IsValid = function(e) return e ~= nil and e ~= NULL and I.IDX[e] ~= 0 and not GONE end
+        EM.GetMoveType = function(e) return movetype[I.IDX[e]] or 0 end
+        EM.GetPos, EM.SetPos = function(e) return at[e] end, function(e, v) at[e] = v end
+        EM.GetAngles, EM.SetAngles = function(e) return ang[e] end, function(e, a) ang[e] = a end
+        EM.GetForward = function(e) return ang[e]:Forward() end
+        EM.GetParent, EM.GetOwner = function() return NULL end, function(e) return OWNED and OWNER or NULL end
+        EM.IsNPC, EM.IsNextBot = function() return false end, function() return false end
+        EM.OBBMins, EM.OBBMaxs = function() return Vector(0, 0, 0) end, function() return Vector(0, 0, 0) end
+        EM.GetCollisionGroup, EM.GetModel, EM.GetGravity = function() return 0 end, function() return "" end, function() return 1 end
+        EM.SetSaveValue, EM.GetInternalVariable = function(e, k, v) saved[k] = v end, function(e, k) return saved[k] end
+        EM.Remove = function() GONE = true end
+        for _, k in ipairs({ "SetModel", "SetCollisionBounds", "EmitSound", "StopSound", "SetHealth", "SetSolid", "SetGravity", "SetMoveCollide" }) do EM[k] = function() end end
+        GetConVar, GetConVarNumber = function() end, function() return 600 end
+        I.missile_smoke = function() end
+        I.explode = function(_, who, with, dmg, radius) BLAST = { dmg, radius } end
+        local function clear(q) return { Hit = WALL ~= nil and q.endpos.x > WALL, HitPos = q.endpos } end
+        util.TraceHull = clear
+        util.TraceLine = function(q) LINES = true return clear(q) end
+        OWNER = { WorldSpaceCenter = function() return Vector(-3000, -2100, 18) end }
+        DOT = { GetPos = function() return Vector(1500, 1200, 60) end, GetOwner = function() return OWNER end, GetInternalVariable = function() return LIT end }
+        ents.FindByClass = function(class) return class == "env_laserdot" and { DOT } or {} end
+        local time = 0
+        CurTime = function() return time end
+        function launch(owned, lit)
+            n, GONE, BLAST, WALL, LINES, OWNED, LIT, time = n + 1, false, nil, nil, false, owned, lit, 0
+            R = __lemni_ent(n, 1, "rpg_missile")
+            R:SetPos(Vector(0, 0, 60)) R:SetAngles(Angle(0, 0, 0))
+            ROCKET.init(R, I.state(R))
+        end
+        function fly(ticks)
+            for _ = 1, ticks do
+                time = time + 0.015
+                ROCKET.cont(R, I.state(R), time)
+                if not GONE then __lemni_mapents_tick(time, 0.015) end
+                if GONE then break end
+            end
+            return { at[R].x, at[R].y, at[R].z }
+        end
+        "#,
+    );
+    let near = |at: Vec<f64>, stock: [f64; 3], what: &str| {
+        let apart = at.iter().zip(stock).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+        assert!(apart < 5.0, "{what}: {at:?} instead of {stock:?}");
+    };
+    // On stock, these positions were read before the step of the tick: one step less here.
+    e.run::<()>("launch(false, true)");
+    near(e.run("return fly(16)"), [0.0, 0.0, 40.0], "it falls");
+    near(e.run("return fly(10)"), [157.0, 0.0, 33.0], "it lights up after 0.3 s");
+    assert!(e.run::<bool>("return LINES"), "once lit, it looks for hitboxes");
+    near(e.run("return fly(107)"), [2565.0, 0.0, 33.0], "the laser of somebody else does not guide it");
+    e.run::<()>("launch(true, true)");
+    near(e.run("return fly(26)"), [148.0, 45.0, 35.0], "it turns to the laser of its owner");
+    near(e.run("return fly(13)"), [342.0, 261.0, 45.0], "and follows it");
+    near(e.run("launch(true, false) return fly(26)"), [157.0, 0.0, 33.0], "a laser that is off");
+    e.run::<()>("R:SetSaveValue('m_flDamage', 50) WALL = 400 fly(60)");
+    assert_eq!(e.run::<Vec<f64>>("return BLAST"), [50.0, 200.0], "it explodes with the damage that the addon chose");
+}
+
+/// The speeds are those of the stock server: a fifth is left, reflected by the hitbox.
+#[test]
+fn a_grenade_bounces_on_characters() {
+    let _alone = alone();
+    let e = env("grenade_bounce", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        I = __lemni_int
+        local EM = __lemni_metas.Entity
+        I.E.serial = function() return 1 end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        engine.TickInterval = function() return 0.015 end
+        BODY = { TakeDamageInfo = function(_, d) HURT = { d:GetDamage(), d:GetDamageType(), d:GetDamageForce().x } end }
+        PH = { IsAsleep = function() return false end, GetVelocity = function() return VEL end, SetVelocity = function(_, v) VEL = v end, GetMass = function() return 1 end }
+        PH.GetAngleVelocity, PH.SetAngleVelocity = function() return Vector(100, 0, 0) end, function(_, v) SPIN = v.x end
+        EM.GetPhysicsObject, EM.GetPos = function() return PH end, function() return Vector(-15, 0, 25) end
+        EM.GetOwner, EM.GetCollisionGroup = function() return NULL end, function() return 11 end
+        G = __lemni_ent(5, 1, "npc_grenade_frag")
+        -- `box`: the line crosses its collision box. `physics`: the two groups collide.
+        function throw(box, physics, line)
+            VEL, HURT, SPIN = Vector(700, 0, 0), nil, nil
+            util.TraceHull = function(q) assert(q.endpos.x == -4.5) return { Entity = box and (not q.collisiongroup or physics) and BODY or NULL } end
+            util.TraceLine = function() return line or { Entity = NULL } end
+            I.grenade_bounces(P, G)
+            return { VEL.x, VEL.y, VEL.z }
+        end
+        HIT = { Entity = BODY, HitNormal = Vector(-0.984, -0.174, 0) }
+        INSIDE = { Entity = BODY, StartSolid = true, HitNormal = Vector(0, 0, 0) }
+        P = {}
+        "#,
+    );
+    let speed = |call: &str| e.run::<Vec<f64>>(&format!("return throw({call})")).iter().map(|v| v.round() as i64).collect::<Vec<_>>();
+    assert_eq!(speed("true, false, HIT"), [-131, -48, 0]);
+    assert_eq!(e.run::<(Vec<f64>, f64)>("return HURT, SPIN"), (vec![0.1, 1.0, 700.0], -50.0), "it hurts a little");
+    assert_eq!(speed("true, true, HIT"), [700, 0, 0], "physics stops it already");
+    assert_eq!(speed("true, false"), [700, 0, 0], "between two hitboxes");
+    assert_eq!(speed("false, false, HIT"), [700, 0, 0], "over the box of somebody who crouches");
+    assert_eq!((speed("true, false, INSIDE"), speed("true, false, INSIDE")), (vec![-140, 0, 0], vec![700, 0, 0]), "from the inside, it turns back once");
+}
+
 /// The numbers are those of the stock server, played with the same entities.
 #[test]
 fn what_flies_falls_slides_bounces_and_rests() {

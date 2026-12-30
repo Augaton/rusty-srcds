@@ -17,22 +17,7 @@ const FSOLID_TRIGGER: i32 = 0x8;
 
 const CG_NONE: i32 = 0;
 const CG_DEBRIS: i32 = 1;
-const CG_DEBRIS_TRIGGER: i32 = 2;
-const CG_INTERACTIVE_DEBRIS: i32 = 3;
-const CG_INTERACTIVE: i32 = 4;
 const CG_PLAYER: i32 = 5;
-const CG_BREAKABLE_GLASS: i32 = 6;
-const CG_VEHICLE: i32 = 7;
-const CG_PLAYER_MOVEMENT: i32 = 8;
-const CG_NPC: i32 = 9;
-const CG_IN_VEHICLE: i32 = 10;
-const CG_WEAPON: i32 = 11;
-const CG_VEHICLE_CLIP: i32 = 12;
-const CG_PROJECTILE: i32 = 13;
-const CG_DOOR_BLOCKER: i32 = 14;
-const CG_PASSABLE_DOOR: i32 = 15;
-const CG_DISSOLVING: i32 = 16;
-const CG_PUSHAWAY: i32 = 17;
 
 const STUCK_RADIUS: f32 = 100.0;
 const SLOPE_LIMIT: f32 = 0.6;
@@ -698,55 +683,6 @@ fn rot_aabb(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f32; 3], [f32; 3
     (lo, hi)
 }
 
-pub fn should_collide(mut c0: i32, mut c1: i32) -> bool {
-    if c0 > c1 {
-        std::mem::swap(&mut c0, &mut c1);
-    }
-    if (c0 == CG_PLAYER || c0 == CG_PLAYER_MOVEMENT) && c1 == CG_PUSHAWAY {
-        return false;
-    }
-    if c0 == CG_DEBRIS && c1 == CG_PUSHAWAY {
-        return true;
-    }
-    if c0 == CG_IN_VEHICLE || c1 == CG_IN_VEHICLE {
-        return false;
-    }
-    if c1 == CG_DOOR_BLOCKER && c0 != CG_NPC {
-        return false;
-    }
-    if c0 == CG_PLAYER && c1 == CG_PASSABLE_DOOR {
-        return false;
-    }
-    if c0 == CG_DEBRIS || c0 == CG_DEBRIS_TRIGGER {
-        return false;
-    }
-    if (c0 == CG_DISSOLVING || c1 == CG_DISSOLVING) && c0 != CG_NONE {
-        return false;
-    }
-    if c0 == CG_INTERACTIVE_DEBRIS && c1 == CG_INTERACTIVE_DEBRIS {
-        return false;
-    }
-    if c0 == CG_INTERACTIVE_DEBRIS && (c1 == CG_PLAYER_MOVEMENT || c1 == CG_PLAYER) {
-        return false;
-    }
-    if c0 == CG_BREAKABLE_GLASS && c1 == CG_BREAKABLE_GLASS {
-        return false;
-    }
-    if c1 == CG_INTERACTIVE && c0 != CG_NONE {
-        return false;
-    }
-    if c1 == CG_PROJECTILE && (c0 == CG_DEBRIS || c0 == CG_WEAPON || c0 == CG_PROJECTILE) {
-        return false;
-    }
-    if c1 == CG_WEAPON && (c0 == CG_VEHICLE || c0 == CG_PLAYER || c0 == CG_NPC) {
-        return false;
-    }
-    if c0 == CG_VEHICLE_CLIP || c1 == CG_VEHICLE_CLIP {
-        return c0 == CG_VEHICLE;
-    }
-    true
-}
-
 impl All {
     fn sol(&self, id: i32) -> Option<&Sol> {
         if id <= 0 {
@@ -788,7 +724,7 @@ impl All {
         if s.group == CG_DEBRIS && mask & CONTENTS_DEBRIS == 0 {
             return false;
         }
-        should_collide(group, s.group)
+        physics::trace_groups_collide(group, s.group)
     }
 
     fn should_hit(&self, s: &Sol, me: u32, f: Filt, mask: i32) -> bool {
@@ -803,7 +739,7 @@ impl All {
                 if s.group == CG_DEBRIS && mask & CONTENTS_DEBRIS == 0 {
                     return false;
                 }
-                if !should_collide(group, s.group) {
+                if !physics::trace_groups_collide(group, s.group) {
                     return false;
                 }
                 s.id != me

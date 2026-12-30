@@ -1527,7 +1527,7 @@ end
 -- The rocket of a player or of an NPC. `passes`: only the world stops it until it lights up. `laser` returns what
 -- I.laser_end returns, or nothing while the rocket is not guided.
 function I.fire_missile(owner, pos, dir, dmg, passes, laser, weapon)
-	local m = ents.Create("rpg_missile")
+	local m = I.own_projectile("rpg_missile")
 	if not IsValid(m) then return end
 	m:SetModel("models/weapons/w_missile_launch.mdl")
 	m:SetPos(pos)
@@ -1554,7 +1554,7 @@ end
 local function rpg_laser(W)
 	local S, ply = W.s, W.ply
 	if not S.guiding or S.hideGuiding then
-		if IsValid(S.dot) then E.setint(IDX[S.dot], "prop:m_bIsOn", 0) end
+		if IsValid(S.dot) then S.dot:SetSaveValue("m_bIsOn", false) end
 		return
 	end
 	local src = ply:GetShootPos()
@@ -1564,7 +1564,7 @@ local function rpg_laser(W)
 	E.setvec(W.i, "prop:m_vecLaserDot", pos.x, pos.y, pos.z)
 	if IsValid(S.dot) then
 		S.dot:SetPos(pos)
-		E.setint(IDX[S.dot], "prop:m_bIsOn", 1)
+		S.dot:SetSaveValue("m_bIsOn", true)
 	end
 end
 local DOTS = setmetatable({}, { __mode = "k" })
@@ -1612,7 +1612,7 @@ local function rpg_suppress(W, st)
 		rpg_start_guiding(W)
 		if not IsValid(S.dot) then return end
 	end
-	E.setint(IDX[S.dot], "prop:m_bIsOn", st and 0 or 1)
+	S.dot:SetSaveValue("m_bIsOn", not st)
 end
 local function rpg_reload(W)
 	if count(W, W.a1) <= 0 then return false end
@@ -1702,6 +1702,7 @@ local function frag_create(W, src, ang, vel, angvel)
 	g:SetOwner(W.ply)
 	g:Spawn()
 	if g.PhysicsInit then g:PhysicsInit(SOLID_VPHYSICS or 6) end
+	g:SetCollisionGroup(11) -- COLLISION_GROUP_WEAPON
 	local ph = g:GetPhysicsObject()
 	if IsValid(ph) then
 		ph:Wake()
@@ -2457,6 +2458,39 @@ function I.grenade_flies(p, e, vel, t)
 	p.warn_at, p.warn_radius = t + 0.05, min((p.warn_radius or 100) + 15, 310)
 	I.add_hint(8, e:GetPos() + (vel or e:GetVelocity()) * 0.5, p.warn_radius, 0.2, e, 2) -- SOUNDENT_CHANNEL_REPEATED_DANGER
 end
+-- Physics lets a grenade go through the characters, whose collision group ignores its own. The engine looks for them on the way of its
+-- next step, with a line that has to cross their collision box and one of their hitboxes, and makes it bounce.
+function I.grenade_bounces(p, e)
+	local ph = e:GetPhysicsObject()
+	if not IsValid(ph) or ph:IsAsleep() then return end
+	local from, vel, owner = e:GetPos(), ph:GetVelocity(), e:GetOwner()
+	local zero = Vector(0, 0, 0)
+	local q = { start = from, endpos = from + vel * tick(), mins = zero, maxs = zero, filter = { e, owner }, ignoreworld = true, mask = 0x2000001 } -- CONTENTS_MONSTER, CONTENTS_SOLID
+	local met = util.TraceHull(q).Entity
+	if not IsValid(met) then p.inside = false return end
+	q.collisiongroup = e:GetCollisionGroup()
+	if util.TraceHull(q).Entity == met then return end -- physics stops it
+	q.collisiongroup = nil
+	local tr = util.TraceLine(q)
+	if tr.Entity ~= met then p.inside = false return end
+	if tr.StartSolid then
+		if not p.inside then ph:SetVelocity(vel * -0.2) end
+		p.inside = true
+		return
+	end
+	p.inside = false
+	local d = __lemni_newdmg()
+	d:SetDamage(0.1)
+	d:SetDamageType(1) -- DMG_CRUSH
+	d:SetAttacker(IsValid(owner) and owner or e)
+	d:SetInflictor(e)
+	d:SetDamagePosition(from)
+	d:SetDamageForce(vel * ph:GetMass())
+	met:TakeDamageInfo(d)
+	if not IsValid(ph) then return end
+	ph:SetVelocity((vel - tr.HitNormal * (2 * vel:Dot(tr.HitNormal))) * 0.2)
+	ph:SetAngleVelocity(ph:GetAngleVelocity() * -0.5)
+end
 -- Grenades and charges are heard for longer than the other explosions.
 function I.grenade_heard(pos) I.add_hint(1, pos, 1024, 3) end -- SOUND_COMBAT
 -- The red light of a grenade and its trail.
@@ -2473,6 +2507,8 @@ function I.grenade_glow(g)
 	util.SpriteTrail(g, fuse, Color(255, 0, 0, 255), true, 8, 1, 0.5, 0, "sprites/bluelaser1.vmt")
 end
 STEP.frag = function(p, dt, t)
+	I.grenade_bounces(p, p.e)
+	if not IsValid(p.e) then return false end
 	I.grenade_lies(p, p.e, p.fuse, t)
 	if t >= p.fuse then
 		I.grenade_heard(p.e:GetPos())

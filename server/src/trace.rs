@@ -367,7 +367,7 @@ fn trace_candidate(g: &Game, bidx: &[ClassIdx], idx: usize) -> Option<(Cand, boo
     let mut radius = -1.0f32;
     let mut bounded = false;
     if let Some(ci) = bidx.get(e.class) {
-        if ci.solid_type.is_none() || ci.origin.is_none() || fi(e, ci.collision_group) == COLLISION_GROUP_VEHICLE_CLIP {
+        if ci.solid_type.is_none() || ci.origin.is_none() {
             return None;
         }
         if let (Some(po), Some(pmn), Some(pmx)) = (ci.origin, ci.mins, ci.maxs) {
@@ -433,7 +433,6 @@ const PLAYER_REJECT_RADIUS: f32 = 400.0;
 const GRID_CELL: f32 = 256.0;
 const GRID_MARGIN: f32 = 48.0;
 const GRID_LARGE: f32 = 4096.0;
-const COLLISION_GROUP_VEHICLE_CLIP: i32 = 12;
 /// The grid covers the largest map the engine can load, 16384 units each way from the origin.
 const GRID_MIN: f32 = -16384.0;
 const GRID_AXIS: i32 = 128;
@@ -1495,7 +1494,7 @@ mod tests {
                 match random(16) {
                     12 => g.world.set_dontsend(idx, random(2) == 0),
                     13 => { g.world.set(idx, "moveparent", Value::Int(random(2) as i32 * 5)); }
-                    14 => { g.world.set(idx, "m_CollisionGroup", Value::Int(random(2) as i32 * COLLISION_GROUP_VEHICLE_CLIP)); }
+                    14 => { g.world.set(idx, "m_CollisionGroup", Value::Int(random(2) as i32 * 12)); }
                     15 => { g.world.set(idx, "m_nModelIndex", Value::Int(random(3) as i32)); }
                     0 => g.world.remove(idx),
                     1 => {

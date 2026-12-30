@@ -34,7 +34,7 @@ impl movement::SolidShape for HullSolid {
 }
 
 pub fn ignores_players(collision_group: i32) -> bool {
-    matches!(collision_group, 1 | 2 | 10 | 11 | 12 | 15 | 20)
+    !physics::trace_groups_collide(8, collision_group) // COLLISION_GROUP_PLAYER_MOVEMENT
 }
 
 fn geti(g: &Game, idx: usize, k: &str) -> i32 {

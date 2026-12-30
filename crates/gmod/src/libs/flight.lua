@@ -60,7 +60,8 @@ end
 
 local function push(e, r, move)
 	local from = e:GetPos()
-	local tr = util.TraceHull({ start = from, endpos = from + move, mins = e:OBBMins(), maxs = e:OBBMaxs(), filter = { e, e:GetOwner() }, mask = MASK_SOLID, collisiongroup = e:GetCollisionGroup() })
+	-- Hulls meet collision boxes, lines meet hitboxes.
+	local tr = (r.line and util.TraceLine or util.TraceHull)({ start = from, endpos = from + move, mins = e:OBBMins(), maxs = e:OBBMaxs(), filter = { e, e:GetOwner() }, mask = MASK_SOLID, collisiongroup = e:GetCollisionGroup() })
 	if not tr.AllSolid then e:SetPos(tr.HitPos) end
 	if tr.Hit and not r.hit then start_touch(e, r, tr) end
 	return tr

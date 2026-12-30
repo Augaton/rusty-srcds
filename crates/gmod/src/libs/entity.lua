@@ -5571,6 +5571,7 @@ local function fire_rocket(ply, w)
 	ply:RemoveAmmo(1, id)
 	local r = ents.Create("rpg_missile")
 	if not IsValid(r) then return end
+	state(r).weapon_moves = true
 	r:SetModel("models/weapons/w_missile_launch.mdl")
 	local dir = ply:GetAimVector()
 	r:SetPos(ply:GetShootPos() + dir * 32)
