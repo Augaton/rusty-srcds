@@ -584,10 +584,7 @@ fn read_sol(g: &Game, idx: usize, nplayers: usize) -> Option<Sol> {
     sol.combat = player || npc;
     if player {
         let Some(Some(_)) = g.players.get(idx - 1) else { return None };
-        if !sol.alive {
-            return None;
-        }
-        if matches!(geti(g, idx, "movetype"), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
+        if !sol.alive || !crate::trace::solid_player(geti(g, idx, "m_nSolidType"), geti(g, idx, "m_usSolidFlags")) {
             return None;
         }
         let o = crate::vehicle::abs_origin(&g.world, idx);
@@ -2637,6 +2634,22 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As on stock: a nextbot goes around or stops against a player in noclip, and goes through one that is not solid.
+    #[test]
+    fn a_player_in_noclip_is_an_obstacle() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        g.players[0] = Some(crate::game::PlayerSlot::new(Default::default()));
+        let class = g.world.class_index("CGMOD_Player").unwrap();
+        g.world.spawn_at(1, class, None);
+        for (movetype, solid, flags, there) in [(2, 2, 16, true), (8, 2, 16, true), (8, 2, 16 | FSOLID_NOT_SOLID, false), (10, 2, 16 | FSOLID_NOT_SOLID, false), (2, 0, 16, false)] {
+            for (name, v) in [("movetype", movetype), ("m_nSolidType", solid), ("m_usSolidFlags", flags)] {
+                g.world.set(1, name, Value::Int(v));
+            }
+            assert_eq!(read_sol(&g, 1, 1).is_some(), there, "movetype {movetype}, solid {solid}, flags {flags}");
+        }
+    }
 
     #[test]
     fn the_solids_follow_every_change() {

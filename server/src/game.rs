@@ -2297,8 +2297,8 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
             g.reset_player_health(idx);
             g.world.set(idx, "m_fEffects", Value::Int(fx & !(crate::weapons::EF_NODRAW | 8)));
             g.world.set(idx, "deadflag", Value::Int(0));
-            let sf = geti(g, "m_usSolidFlags");
-            g.world.set(idx, "m_usSolidFlags", Value::Int(sf & !4));
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+            g.world.set(idx, "m_CollisionGroup", Value::Int(5));
             g.world.set(idx, "m_hRagdoll", Value::Int(EHANDLE_INVALID as i32));
             g.world.set(idx, "m_flFallVelocity", Value::Float(0.0));
             g.world.set(idx, "m_bDucked", Value::Int(0));
@@ -2703,5 +2703,23 @@ mod tests {
         let engine = GameEngine(Arc::new(Mutex::new(g)));
         assert!(engine.set_inner(1, "velocity", EVal::Vec([100.0, 0.0, 5.0])));
         assert_eq!(engine.0.lock().players[0].as_ref().unwrap().mv.velocity, [100.0, 0.0, 5.0]);
+    }
+
+    /// As on stock, whatever a script had done to it before.
+    #[test]
+    fn a_player_that_spawns_is_solid_again() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(World::new(Arc::new(reg)), 1);
+        g.players[0] = Some(PlayerSlot::new(Default::default()));
+        let class = g.world.class_index("CGMOD_Player").unwrap();
+        g.world.spawn_at(1, class, None);
+        for (name, v) in [("m_nSolidType", 0), ("m_usSolidFlags", 16 | crate::mapsim::FSOLID_NOT_SOLID), ("m_CollisionGroup", 10)] {
+            g.world.set(1, name, Value::Int(v));
+        }
+        let engine = GameEngine(Arc::new(Mutex::new(g)));
+        assert!(engine.set_inner(1, "respawn", EVal::Int(1)));
+        let g = engine.0.lock();
+        let now = ["m_nSolidType", "m_usSolidFlags", "m_CollisionGroup"].map(|name| g.world.get(1, name).cloned());
+        assert_eq!(now, [2, 16, 5].map(|v| Some(Value::Int(v))));
     }
 }

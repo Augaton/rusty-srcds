@@ -615,6 +615,11 @@ thread_local! {
     static WORK: std::cell::RefCell<(Vec<(u32, u32, f32)>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
 }
 
+/// Whether anything can meet a living player with these `m_nSolidType` and `m_usSolidFlags`. One who spectates is not solid.
+pub fn solid_player(solid_type: i32, solid_flags: i32) -> bool {
+    solid_type != 0 && solid_flags & FSOLID_NOT_SOLID == 0
+}
+
 fn should_collide(a: i32, b: i32) -> bool {
     physics::trace_groups_collide(a, b)
 }
@@ -866,10 +871,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
             let is_player = idx <= nplayers;
             if is_player {
-                if g.players[idx - 1].is_none() || fi(e, cix.life_state) != 0 {
-                    continue;
-                }
-                if matches!(fi(e, cix.movetype), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
+                // A player in noclip is met like any other: only its solidity counts, not how it moves.
+                if g.players[idx - 1].is_none() || fi(e, cix.life_state) != 0 || !solid_player(fi(e, cix.solid_type), fi(e, cix.solid_flags)) {
                     continue;
                 }
             } else {
@@ -1134,7 +1137,6 @@ pub struct SolidEntry {
 
 struct SolidIdx {
     life: usize,
-    movetype: usize,
     flags: usize,
     moveparent: usize,
     solid_type: usize,
@@ -1157,7 +1159,6 @@ fn solid_index(g: &Game) -> &'static Vec<SolidIdx> {
                 let f = |n: &str| c.index.get(n).copied().unwrap_or(usize::MAX);
                 SolidIdx {
                     life: f("m_lifeState"),
-                    movetype: f("movetype"),
                     flags: f("m_fFlags"),
                     moveparent: f("moveparent"),
                     solid_type: f("m_nSolidType"),
@@ -1218,7 +1219,10 @@ pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
         let is_player = idx <= nplayers;
         let si = &sidx[e.class];
         if is_player {
-            if g.players[idx - 1].is_none() || vi(e, si.life) != 0 || matches!(vi(e, si.movetype), 8 | 10) {
+            if g.players[idx - 1].is_none() || vi(e, si.life) != 0 || !solid_player(vi(e, si.solid_type), vi(e, si.solid_flags)) || crate::pvphys::ignores_players(vi(e, si.group)) {
+                continue;
+            }
+            if crate::vehicle::parent_of(&g.world, idx).is_some() {
                 continue;
             }
             let o = vv(e, si.origin);
@@ -1278,8 +1282,7 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
     if vi(e, si.solid_type) == 0 || vi(e, si.solid_flags) & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
         return None;
     }
-    let cg = vi(e, si.group);
-    if matches!(cg, 1 | 2 | 10 | 11 | 12 | 15 | 20) {
+    if crate::pvphys::ignores_players(vi(e, si.group)) {
         return None;
     }
     let origin = vv(e, si.origin);
@@ -1604,6 +1607,46 @@ mod tests {
         }
         assert_eq!((shoot(0.0, 46.0, 0.0, shot), shoot(24.0, 22.0, 0.0, shot)), ((1, 1), (1, 4)), "the head and the arm of the player");
         assert_eq!((shoot(500.0, 46.0, 0.0, shot), shoot(524.0, 22.0, 0.0, shot)), (NOTHING, NOTHING), "those of the entity");
+    }
+
+    /// Each case is what stock does: how a player moves does not matter, only whether it is solid.
+    #[test]
+    fn a_player_in_noclip_is_met_like_any_other() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        g.players[0] = Some(crate::game::PlayerSlot::new(Default::default()));
+        let class = g.world.class_index("CGMOD_Player").unwrap();
+        g.world.spawn_at(1, class, None);
+        g.world.set(1, "m_vecMins", Value::Vector([-16.0, -16.0, 0.0]));
+        g.world.set(1, "m_vecMaxs", Value::Vector([16.0, 16.0, 72.0]));
+        const BBOX: i32 = 2;
+        let (walk, noclip, observer) = (2, 8, 10);
+        let (player, in_vehicle) = (5, 10);
+        let not_standable = 16;
+        for (movetype, solid, flags, group, met) in [
+            (walk, BBOX, not_standable, player, true),
+            (noclip, BBOX, not_standable, player, true),
+            (observer, BBOX, not_standable, player, true),
+            // What `Spectate` does, and noclip after it.
+            (observer, BBOX, not_standable | FSOLID_NOT_SOLID, player, false),
+            (noclip, BBOX, not_standable | FSOLID_NOT_SOLID, player, false),
+            (walk, BBOX, not_standable | FSOLID_NOT_SOLID, player, false),
+            (walk, 0, not_standable, player, false),
+            (noclip, 0, not_standable, player, false),
+            (noclip, BBOX, not_standable | FSOLID_TRIGGER, player, true),
+            // In a seat.
+            (noclip, BBOX, not_standable, in_vehicle, false),
+        ] {
+            for (name, v) in [("movetype", movetype), ("m_nSolidType", solid), ("m_usSolidFlags", flags), ("m_CollisionGroup", group)] {
+                g.world.set(1, name, Value::Int(v));
+            }
+            let state = (movetype, solid, flags, group);
+            for half in [0.0, 8.0] {
+                let r = trace(&g, &TraceQuery { start: [0.0, -100.0, 40.0], end: [0.0, 100.0, 40.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, ignore_world: true, ..Default::default() });
+                assert_eq!(r.entity == 1, met, "a trace {half} wide, {state:?}");
+            }
+            assert_eq!(movement_solids(&g, 0).len(), met as usize, "somebody who walks, {state:?}");
+        }
     }
 
     #[test]
