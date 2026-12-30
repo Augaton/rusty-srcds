@@ -507,7 +507,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "npc_barney" => "CNPC_Barney",
         "npc_puppet" => "CNPC_Puppet",
         "npc_rocket_turret" => "CNPC_RocketTurret",
-        "gib" | "helicopter_chunk" | "prop_thumper" | "combine_mine" | "grenade_helicopter" => "CBaseAnimating",
+        "gib" | "raggib" | "helicopter_chunk" | "prop_thumper" | "combine_mine" | "grenade_helicopter" => "CBaseAnimating",
         _ if classname.starts_with("npc_") && !classname.starts_with("npc_maker") && classname != "npc_template_maker" && classname != "npc_bullseye" => "CAI_BaseNPC",
         _ if classname.starts_with("item_") && classname != "item_dynamic_resupply" => "CBaseAnimating",
         _ => return None,

@@ -120,8 +120,10 @@ The goal is to behave like the stock server, so that addons and maps need no cha
 
 **NPCs**
 
-- The strider does not walk and has no cannon, the hunter does not charge, and the attack helicopter drops no bombs. The large units leave no smoke when they are damaged.
+- The strider does not walk and has no cannon, and the attack helicopter drops no bombs. The large units leave no smoke when they are damaged.
 - The barnacle catches nobody.
+- NPCs hear grenades and other dangers, but neither shots nor footsteps: one that has its back to a player does not turn around.
+- A zombie is never cut in two. A wounded hunter does not dodge to the side.
 
 **Weapons**
 

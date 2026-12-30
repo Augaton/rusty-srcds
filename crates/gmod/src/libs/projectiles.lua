@@ -86,7 +86,6 @@ MC.npc_grenade_frag = { brushphys = false, damage = hurt(64 + 8), -- DMG_BLAST, 
 	end,
 }
 
--- The addon that shot it decides of its damage: 0 by default.
 -- The grenade that `thrower` throws: its blast is the thrower's, and neither shots nor other blasts set it off.
 function I.throw_grenade(thrower, pos, vel, spin, fuse)
 	local g = ents.Create("npc_grenade_frag")
@@ -103,6 +102,7 @@ function I.throw_grenade(thrower, pos, vel, spin, fuse)
 	if IsValid(ph) then ph:SetVelocity(vel) ph:AddAngleVelocity(spin) end
 	return g
 end
+-- The addon that shot it decides of its damage: 0 by default.
 MC.crossbow_bolt = { brushphys = false,
 	init = function(e, s)
 		if s.weapon_moves then return end

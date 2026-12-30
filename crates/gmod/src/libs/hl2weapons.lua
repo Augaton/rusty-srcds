@@ -293,6 +293,8 @@ local function decay_punch(P, ft)
 	end
 end
 function PlayerMeta:ViewPunch(a) if a then view_punch(self, a.p or a[1] or 0, a.y or a[2] or 0, a.r or a[3] or 0) end end
+-- Each wound tips the view up by two degrees, whatever it was.
+function E.hurt_view(ply) local P = pst(ply) P.pa[1] = -2 punch_net(ply, P) end
 function PlayerMeta:ViewPunchReset(tol) view_punch_reset(self, tol) end
 function PlayerMeta:GetViewPunchAngles() local P = pst(self) return Angle(P.pa[1], P.pa[2], P.pa[3]) end
 function PlayerMeta:SetViewPunchAngles(a) local P = pst(self) P.pa[1], P.pa[2], P.pa[3] = f32(a.p), f32(a.y), f32(a.r) punch_net(self, P) end

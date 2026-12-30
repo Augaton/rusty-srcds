@@ -112,7 +112,10 @@ local SCHED_DEFS = {
 	SCHED_HUNTER_FAIL_IMMEDIATE = { t = { { "TASK_WAIT", "0" } }, i = {  } },
 	SCHED_HUNTER_CHANGE_POSITION = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "720432" }, { "TASK_RUN_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_HUNTER_CHANGE_POSITION_FINISH" } }, i = { "COND_ENEMY_DEAD", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_HEAR_DANGER", "COND_HEAR_MOVE_AWAY", "COND_NEW_ENEMY" } },
 	SCHED_HUNTER_PATROL_RUN = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "720432" }, { "TASK_RUN_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_REASONABLE", "0" }, { "TASK_WAIT_RANDOM", "3" } }, i = { "COND_ENEMY_DEAD", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_HEAR_DANGER", "COND_NEW_ENEMY", "COND_SEE_ENEMY", "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2" } },
-	SCHED_HUNTER_RANGE_ATTACK2 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_RANGE_ATTACK1", "0" } }, i = { "COND_NEW_ENEMY" } },
+	SCHED_HUNTER_RANGE_ATTACK2 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_HUNTER_PRE_RANGE_ATTACK2", "0" }, { "TASK_RANGE_ATTACK2", "0" }, { "TASK_SET_ACTIVITY", "ACTIVITY:ACT_IDLE" }, { "TASK_WAIT", "0.4" }, { "TASK_WAIT_RANDOM", "0.2" } }, i = {  } }, -- once it shoots, nothing stops it
+	SCHED_HUNTER_MELEE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_MELEE_ATTACK1", "0" } }, i = {  } },
+	SCHED_HUNTER_CHARGE_ENEMY = { t = { { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_HUNTER_FAIL_CHARGE_ENEMY" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_HUNTER_CHARGE", "0" } }, i = { "COND_TASK_FAILED", "COND_ENEMY_DEAD" } },
+	SCHED_HUNTER_FAIL_CHARGE_ENEMY = { t = { { "TASK_HUNTER_CHARGE_DELAY", "10" } }, i = {  } },
 	SCHED_HUNTER_CHANGE_POSITION_FINISH = { t = { { "TASK_FACE_ENEMY", "0" }, { "TASK_WAIT_FACE_ENEMY_RANDOM", "5" } }, i = { "COND_ENEMY_DEAD", "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_HEAR_DANGER", "COND_HEAR_MOVE_AWAY", "COND_NEW_ENEMY" } },
 	SCHED_HUNTER_CHASE_ENEMY = { t = { { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_ESTABLISH_LINE_OF_FIRE" }, { "TASK_STOP_MOVING", "0" }, { "TASK_GET_CHASE_PATH_TO_ENEMY", "300" }, { "TASK_RUN_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_FACE_ENEMY", "0" } }, i = { "COND_NEW_ENEMY", "COND_ENEMY_DEAD", "COND_ENEMY_UNREACHABLE", "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_TOO_CLOSE_TO_ATTACK", "COND_LOST_ENEMY" } },
 	SCHED_HUNTER_COMBAT_FACE = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_SET_ACTIVITY", "ACTIVITY:ACT_IDLE" }, { "TASK_WAIT_FACE_ENEMY", "1" } }, i = { "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_NEW_ENEMY", "COND_ENEMY_DEAD" } },
@@ -165,6 +168,9 @@ local SCHED_DEFS = {
 	SCHED_ZOMBIE_WANDER_STANDOFF = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "480384" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_WAIT_PVS", "0" } }, i = { "COND_NEW_ENEMY", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_ENEMY_DEAD", "COND_CAN_RANGE_ATTACK1", "COND_CAN_MELEE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK2", "COND_ZOMBIE_RELEASECRAB" } },
 	SCHED_ZOMBIE_WANDER_FAIL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WAIT", "1" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_ZOMBIE_WANDER_MEDIUM" } }, i = { "COND_NEW_ENEMY", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_ENEMY_DEAD", "COND_CAN_RANGE_ATTACK1", "COND_CAN_MELEE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK2", "COND_ZOMBIE_RELEASECRAB" } },
 	SCHED_ZOMBIE_MELEE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_MELEE_ATTACK1", "0" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_ZOMBIE_POST_MELEE_WAIT" } }, i = { "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE" } },
+	SCHED_ZOMBIE_POISON_RANGE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_RANGE_ATTACK1", "0" } }, i = { "COND_NO_PRIMARY_AMMO" } },
+	SCHED_ZOMBIE_POISON_RANGE_ATTACK2 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_PLAY_PRIVATE_SEQUENCE_FACE_ENEMY", "ACTIVITY:ACT_ZOMBIE_POISON_THREAT" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_RANGE_ATTACK2", "0" } }, i = { "COND_NO_PRIMARY_AMMO" } },
+	SCHED_ZOMBINE_PULL_GRENADE = { t = { { "TASK_PLAY_SEQUENCE", "ACTIVITY:ACT_ZOMBINE_GRENADE_PULL" } }, i = {  } },
 	SCHED_ZOMBIE_POST_MELEE_WAIT = { t = { { "TASK_ZOMBIE_WAIT_POST_MELEE", "0" } }, i = {  } },
 	SCHED_ZOMBIE_BASH_DOOR = { t = { { "TASK_SET_ACTIVITY", "ACTIVITY:ACT_ZOMBIE_TANTRUM" }, { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_TAKE_COVER_FROM_ENEMY" }, { "TASK_ZOMBIE_YAW_TO_DOOR", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_ZOMBIE_ATTACK_DOOR", "0" } }, i = { "COND_ZOMBIE_RELEASECRAB", "COND_ENEMY_DEAD", "COND_NEW_ENEMY", "COND_DOOR_OPENED" } },
 	SCHED_ZOMBIE_WANDER_ANGRILY = { t = { { "TASK_WANDER", "480240" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "4" } }, i = { "COND_ZOMBIE_RELEASECRAB", "COND_ENEMY_DEAD", "COND_NEW_ENEMY", "COND_DOOR_OPENED" } },
@@ -272,7 +278,7 @@ local ST_IDLE, ST_ALERT, ST_COMBAT, ST_SCRIPT, ST_DEAD = 1, 2, 3, 4, 7
 -- In a script, the animation belongs to the script (CAI_BaseNPC::MaintainActivity): the tasks do not change it, and
 -- those that are an animation wait for the end of the script.
 local function play(st, ...) return st.npcstate ~= ST_SCRIPT and I.play(st, ...) end
-local ANIM_TASKS = { TASK_RELOAD = true, TASK_RANGE_ATTACK1 = true, TASK_MELEE_ATTACK1 = true, TASK_MELEE_ATTACK2 = true, TASK_SMALL_FLINCH = true, TASK_BIG_FLINCH = true,
+local ANIM_TASKS = { TASK_RELOAD = true, TASK_RANGE_ATTACK1 = true, TASK_RANGE_ATTACK2 = true, TASK_MELEE_ATTACK1 = true, TASK_MELEE_ATTACK2 = true, TASK_SMALL_FLINCH = true, TASK_BIG_FLINCH = true,
 	TASK_PLAY_SEQUENCE = true, TASK_PLAY_SEQUENCE_FACE_ENEMY = true, TASK_PLAY_PRIVATE_SEQUENCE = true, TASK_PLAY_PRIVATE_SEQUENCE_FACE_ENEMY = true, TASK_PLAY_SEQUENCE_FACE_TARGET = true }
 
 local AI = { defs = {}, sched_id = {}, sched_name = {}, COND_NAMES = {}, warned = {} }
@@ -318,7 +324,7 @@ end
 local function by_number(names, n) return names[own_number(n)] end
 
 local SLOT = { ATTACK1 = 0, ATTACK2 = 1, INVESTIGATE_SOUND = 2, EXCLUSIVE_HANDSIGN = 3, EXCLUSIVE_RELOAD = 4, PICKUP_WEAPON1 = 5, PICKUP_WEAPON2 = 6, SPECIAL_ATTACK = 7,
-	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15, POLICE_CHARGE = 16 }
+	GRENADE1 = 10, GRENADE2 = 11, ATTACK_OCCLUDER = 12, OVERWATCH = 13, CHASE_1 = 14, CHASE_2 = 15, POLICE_CHARGE = 16, ZOMBINE_SPRINT1 = 17, ZOMBINE_SPRINT2 = 18, HUNTER_CHARGE = 19 }
 AI.SLOT = SLOT
 local SLOTS = {}
 AI.SLOTS = SLOTS
@@ -647,18 +653,18 @@ function AI.hint_pos(st, h)
 end
 
 local function has_gun(st) return st.wdef ~= nil and st.wdef.t ~= "melee" end
-local function innate_range(st) return st.def.leap ~= nil or st.def.zap ~= nil end
+local function innate_range(st) return st.def.leap ~= nil or st.def.zap ~= nil or __lemni_int.E.nest_left(st) end
 local function innate_melee(st) return st.melee ~= nil end
-local HEADCRAB = { npc_headcrab = true, npc_headcrab_fast = true, npc_headcrab_black = true }
+local HEADCRAB = { npc_headcrab = true, npc_headcrab_fast = true, npc_headcrab_black = true, npc_headcrab_poison = true }
 
 -- Every condition of AI.gather, not met: a table of the right size from the start, and always of the same shape.
 local function no_conds()
 	return {
 		COND_SEE_ENEMY = false, COND_HAVE_ENEMY_LOS = false, COND_ENEMY_OCCLUDED = false, COND_NEW_ENEMY = false, COND_ENEMY_DEAD = false, COND_SEE_FEAR = false,
 		COND_ENEMY_FACING_ME = false, COND_BEHIND_ENEMY = false, COND_TOO_CLOSE_TO_ATTACK = false, COND_TOO_FAR_TO_ATTACK = false, COND_ENEMY_TOO_FAR = false, COND_NOT_FACING_ATTACK = false,
-		COND_CAN_RANGE_ATTACK1 = false, COND_CAN_MELEE_ATTACK1 = false, COND_CAN_MELEE_ATTACK2 = false, COND_WEAPON_HAS_LOS = false, COND_WEAPON_SIGHT_OCCLUDED = false, COND_WEAPON_BLOCKED_BY_FRIEND = false, COND_WEAPON_PLAYER_IN_SPREAD = false, COND_ENEMY_UNREACHABLE = false,
+		COND_CAN_RANGE_ATTACK1 = false, COND_CAN_RANGE_ATTACK2 = false, COND_CAN_MELEE_ATTACK1 = false, COND_CAN_MELEE_ATTACK2 = false, COND_WEAPON_HAS_LOS = false, COND_WEAPON_SIGHT_OCCLUDED = false, COND_WEAPON_BLOCKED_BY_FRIEND = false, COND_WEAPON_PLAYER_IN_SPREAD = false, COND_ENEMY_UNREACHABLE = false,
 		COND_LOST_ENEMY = false, COND_NO_PRIMARY_AMMO = false, COND_LOW_PRIMARY_AMMO = false, COND_HEAVY_DAMAGE = false, COND_LIGHT_DAMAGE = false,
-		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false,
+		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false, COND_ZOMBINE_GRENADE = false, COND_HEADCRAB_ILLEGAL_GROUNDENT = false,
 	}
 end
 -- How far the enemy is, how well the NPC faces it, how much it looks away from the NPC, and its height above it.
@@ -740,7 +746,7 @@ function AI.claw_conditions(st, C, en, now, dist, dot, dz)
 		end
 	end
 	-- Too near to pounce and unable to strike, because of the angle or of a friend in the way: it takes a step back.
-	C.COND_TOO_CLOSE_TO_ATTACK = close
+	if pounce then C.COND_TOO_CLOSE_TO_ATTACK = close end
 	if now < (st.next_melee or 0) then return end
 	local reach, fwd = md.reach, e:GetForward()
 	if md.ahead then
@@ -763,6 +769,17 @@ function AI.claw_conditions(st, C, en, now, dist, dot, dz)
 	local hit = util.TraceHull({ start = from, endpos = from + fwd * reach, mins = V(-w, -w, -w), maxs = V(w, w, w), filter = e, mask = MASK_NPCSOLID }).Entity
 	if IsValid(hit) and (hit == en or hit:IsNPC() or (hit:Health() > 0 and hit:GetClass():find("^prop_"))) then C.COND_CAN_MELEE_ATTACK1 = true return end
 	C.COND_TOO_FAR_TO_ATTACK = not quiet
+end
+
+-- Whether a headcrab stands on an NPC or on a player: it has to get off.
+function AI.on_somebody(st)
+	local on = st.stand
+	if not st.onground or not IsValid(on) or not (on:IsNPC() or on:IsPlayer()) then return false end
+	local pos = st.e:GetPos()
+	if I.trace_hull(st, pos, pos - V(0, 0, 2)).Entity == on then return true end
+	-- What it stood on is gone: it falls.
+	st.onground, st.stand = false, nil
+	return false
 end
 
 -- Those that run from danger: the others do not listen to it.
@@ -819,7 +836,7 @@ function AI.gather(st, now)
 				elseif dot < (zp.dot or 0.65) then C.COND_NOT_FACING_ATTACK = true
 				else C.COND_CAN_RANGE_ATTACK1 = true end
 			end
-			if st.class == "npc_vortigaunt" then -- it does not strike
+			if st.class == "npc_vortigaunt" or st.class == "npc_hunter" and AI.hero(en) then -- it does not strike
 			elseif innate_melee(st) and st.melee.reach then AI.claw_conditions(st, C, en, now, dist, dot, dz)
 			elseif innate_melee(st) and st.melee.within then AI.swing_conditions(st, C, en, now, dist, dot, dz)
 			elseif innate_melee(st) then
@@ -830,6 +847,7 @@ function AI.gather(st, now)
 					C.COND_TOO_FAR_TO_ATTACK = true
 				end
 			end
+			if __lemni_int.E.nest_left(st) then AI.nest_conditions(st, C, now, dist, dot) end
 		end
 		-- Once met, it stays until the next schedule.
 		C.COND_ENEMY_UNREACHABLE = I.unreachable(st, en, now) or st.conds ~= nil and st.conds.COND_ENEMY_UNREACHABLE == true
@@ -847,6 +865,7 @@ function AI.gather(st, now)
 		st.hurt = nil
 	end
 	if st.task_failed then C.COND_TASK_FAILED = true end
+	if HEADCRAB[st.class] and AI.on_somebody(st) then C.COND_HEADCRAB_ILLEGAL_GROUNDENT = true end
 	if AI.HEARS_DANGER[st.class] and #__lemni_int.HINTS > 0 and st.npcstate ~= ST_SCRIPT then
 		local eye = I.eye_of(st)
 		local h = __lemni_int.nearest_hint(8, eye, e) -- SOUND_DANGER
@@ -889,6 +908,9 @@ AI.GIVES_ROOM = { npc_citizen = true, npc_alyx = true, npc_barney = true, npc_vo
 AI.ROOM_SCHEDS = { SCHED_HIDE_AND_RELOAD = true, SCHED_RELOAD = true, SCHED_STANDOFF = true, SCHED_TAKE_COVER_FROM_ENEMY = true, SCHED_COMBAT_FACE = true, SCHED_ALERT_FACE = true, SCHED_COMBAT_STAND = true, SCHED_ALERT_FACE_BESTSOUND = true, SCHED_ALERT_STAND = true }
 AI.BURNS = { npc_combine_s = "SCHED_COMBINE_BURNING_STAND", npc_metropolice = "SCHED_METROPOLICE_BURNING_STAND" }
 function AI.gives_room(st, cur)
+	local C = st.conds
+	-- A zombine that pulls its grenade and a headcrab that stands on somebody drop everything else.
+	if C.COND_ZOMBINE_GRENADE == true or C.COND_HEADCRAB_ILLEGAL_GROUNDENT == true and cur.name ~= "SCHED_HEADCRAB_HOP_RANDOMLY" then return true end
 	-- Soldiers and policemen on fire drop what they do, stand and burn.
 	if st.lit and AI.BURNS[st.class] and cur.name ~= AI.BURNS[st.class] and st.e:IsOnFire() and not (st.moving and st.class == "npc_metropolice") then return true end
 	return (st.conds.COND_HEAR_MOVE_AWAY or st.conds.COND_PC_HURTBYFIRE) == true and AI.GIVES_ROOM[st.class] and (cur.def.ints.COND_GIVE_WAY or AI.ROOM_SCHEDS[cur.name]) and true or false
@@ -959,6 +981,7 @@ function AI.select_base(st)
 			if not st.squad or AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_RANGE_ATTACK1" end
 			return "SCHED_COMBAT_FACE"
 		end
+		if has(st, "COND_CAN_RANGE_ATTACK2") and AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_RANGE_ATTACK2" end
 		if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
 		if has(st, "COND_NOT_FACING_ATTACK") then return "SCHED_COMBAT_FACE" end
 		if has_gun(st) then return "SCHED_MOVE_TO_WEAPON_RANGE" end
@@ -1318,12 +1341,12 @@ function AI.translate_police(st, name)
 	return name
 end
 
--- With no way to its enemy, a fast zombie gives it up. A poison zombie still has headcrabs to throw: it looks for a place
+-- With no way to its enemy, a fast zombie gives it up. A poison zombie that still has headcrabs to throw looks for a place
 -- to throw them from, and gives up when there is none.
 local FAST = { npc_fastzombie = true, npc_fastzombie_torso = true }
 function AI.select_zombie(st)
 	if st.npcstate == ST_COMBAT and IsValid(st.enemy) then
-		if has(st, "COND_ENEMY_UNREACHABLE") and st.class ~= "npc_poisonzombie" and not (has(st, "COND_ENEMY_DEAD") or has(st, "COND_CAN_MELEE_ATTACK1") or has(st, "COND_CAN_RANGE_ATTACK1")) then
+		if has(st, "COND_ENEMY_UNREACHABLE") and not __lemni_int.E.nest_left(st) and not (has(st, "COND_ENEMY_DEAD") or has(st, "COND_CAN_MELEE_ATTACK1") or has(st, "COND_CAN_RANGE_ATTACK1")) then
 			if FAST[st.class] then
 				I.lose(st, CurTime())
 				st.conds.COND_SEE_ENEMY = false -- it would stop the wandering at once
@@ -1341,6 +1364,13 @@ function AI.select_zombie(st)
 end
 
 function AI.select_headcrab(st)
+	if has(st, "COND_HEADCRAB_ILLEGAL_GROUNDENT") then return "SCHED_HEADCRAB_HOP_RANDOMLY" end
+	-- One that just lost its nest hides, and waits where it is hidden.
+	if st.panic then
+		if not st.memory.INCOVER then return "SCHED_TAKE_COVER_FROM_ENEMY" end
+		st.panic = nil
+		return "SCHED_HEADCRAB_AMBUSH"
+	end
 	-- A fast one jumps as soon as it can, before it shows anything.
 	if st.class == "npc_headcrab_fast" and st.npcstate == ST_COMBAT and has(st, "COND_CAN_RANGE_ATTACK1") and (not st.squad or AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2)) then return "SCHED_RANGE_ATTACK1" end
 	if st.npcstate == ST_ALERT and not IsValid(st.enemy) and not has(st, "COND_LIGHT_DAMAGE") and not has(st, "COND_HEAVY_DAMAGE") then
@@ -1352,28 +1382,55 @@ end
 function AI.translate_headcrab(st, name)
 	if name == "SCHED_RANGE_ATTACK1" then return st.class == "npc_headcrab_fast" and "SCHED_FAST_HEADCRAB_RANGE_ATTACK1" or "SCHED_HEADCRAB_RANGE_ATTACK1"
 	elseif name == "SCHED_WAKE_ANGRY" then return I.has_act(st, "ACT_HEADCRAB_THREAT_DISPLAY") and "SCHED_HEADCRAB_WAKE_ANGRY" or "SCHED_HEADCRAB_WAKE_ANGRY_NO_DISPLAY"
-	elseif name == "SCHED_FAIL_TAKE_COVER" then return "SCHED_ALERT_FACE"
+	elseif name == "SCHED_FAIL_TAKE_COVER" then
+		if not st.panic or CurTime() <= st.panic then return "SCHED_ALERT_FACE" end
+		st.panic = nil
+		return "SCHED_CHASE_ENEMY"
 	elseif name == "SCHED_CHASE_ENEMY_FAILED" and IsValid(st.enemy) and has(st, "COND_SEE_ENEMY") then return "SCHED_COMBAT_PATROL" end
 	return name
 end
 
--- Between two volleys a hunter moves to another place, and faces its enemy as it goes. Two at most fire at the same enemy.
+-- The hunters that fight the enemy of this one hold their fire for a time between these two.
+function AI.hunters_wait(st, least, most)
+	local now = CurTime()
+	for _, o in pairs(NPCS) do if o.class == "npc_hunter" and o.enemy == st.enemy then o.next_attack = max(o.next_attack or 0, now + least + random() * (most - least)) end end
+end
+-- The friends of the player who matter to a story (CLASS_PLAYER_ALLY_VITAL): a hunter spares them.
+function AI.hero(ent)
+	local o = NPCS[AIX(ent)]
+	return o ~= nil and o.e == ent and o.cls == 3
+end
+-- A hunter rams an enemy in view, neither too near nor too far, if nothing stands in between.
+function AI.may_charge(st, en)
+	if CurTime() < (st.next_charge or 0) or not has(st, "COND_SEE_ENEMY") or AI.hero(en) then return false end
+	local from, to = st.e:GetPos(), en:GetPos()
+	local dx, dy = to.x - from.x, to.y - from.y
+	local d = sqrt(dx * dx + dy * dy)
+	if d < 256 or d > 1024 then return false end
+	local k = (d - st.maxs.x) / d
+	local mt = __lemni_ainet.move_limit(AI.p(st), 0, from.x, from.y, from.z, from.x + dx * k, from.y + dy * k, to.z, 147467, -1) -- MASK_NPCSOLID_BRUSHONLY
+	return abs(to.z - mt.z) < 70 and (mt.ok or mt.obstructed < 64)
+end
+-- Between two volleys a hunter claws, charges or moves to another place. Two at most fire at the same enemy.
 function AI.select_hunter(st)
 	local en = st.enemy
 	if st.npcstate ~= ST_COMBAT or not IsValid(en) or has(st, "COND_ENEMY_DEAD") or I.disp(st, en) == D_FR then
 		local b = AI.select_base(st)
 		return b == "SCHED_IDLE_STAND" and st.npcstate == ST_IDLE and "SCHED_HUNTER_PATROL" or b
 	end
-	if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_MELEE_ATTACK1" end
+	if has(st, "COND_CAN_MELEE_ATTACK1") then return "SCHED_HUNTER_MELEE_ATTACK1" end
+	local charge = not has(st, "COND_NEW_ENEMY") and AI.may_charge(st, en)
+	if charge and random(100) < 25 and AI.occupy(st, SLOT.HUNTER_CHARGE) then return "SCHED_HUNTER_CHARGE_ENEMY" end
 	if has(st, "COND_CAN_RANGE_ATTACK1") then
-		local now, n = CurTime(), 0
+		local n = 0
 		for _, o in pairs(NPCS) do if o ~= st and o.class == "npc_hunter" and o.enemy == en and o.cur and o.cur.name == "SCHED_HUNTER_RANGE_ATTACK2" and not o.dead then n = n + 1 end end
 		if n < 2 then
-			for _, o in pairs(NPCS) do if o.class == "npc_hunter" and o.enemy == en then o.next_attack = max(o.next_attack or 0, now + 0.25 + random() * 0.7) end end
+			AI.hunters_wait(st, 0.25, 0.95)
 			return "SCHED_HUNTER_RANGE_ATTACK2"
 		end
 	end
 	if has(st, "COND_TOO_CLOSE_TO_ATTACK") then return "SCHED_MOVE_AWAY_FROM_ENEMY" end
+	if charge and AI.occupy(st, SLOT.HUNTER_CHARGE) then return "SCHED_HUNTER_CHARGE_ENEMY" end
 	if has(st, "COND_ENEMY_OCCLUDED") or has(st, "COND_ENEMY_TOO_FAR") or has(st, "COND_TOO_FAR_TO_ATTACK") or has(st, "COND_NOT_FACING_ATTACK") then return "SCHED_HUNTER_CHASE_ENEMY" end
 	return "SCHED_HUNTER_CHANGE_POSITION"
 end
@@ -1394,6 +1451,7 @@ function AI.select_antlion(st)
 end
 
 function AI.translate_zombie(st, name)
+	if name == "SCHED_RANGE_ATTACK1" and st.nest then return "SCHED_ZOMBIE_POISON_RANGE_ATTACK1" elseif name == "SCHED_RANGE_ATTACK2" and st.nest then return "SCHED_ZOMBIE_POISON_RANGE_ATTACK2" end
 	if name == "SCHED_MELEE_ATTACK1" and st.class == "npc_fastzombie" then return "SCHED_FASTZOMBIE_MELEE_ATTACK1" end
 	if name == "SCHED_MELEE_ATTACK1" and st.class == "npc_fastzombie_torso" then return "SCHED_FASTZOMBIE_TORSO_MELEE_ATTACK1" end
 	if name == "SCHED_CHASE_ENEMY" then return AI.defs.SCHED_ZOMBIE_CHASE_ENEMY and "SCHED_ZOMBIE_CHASE_ENEMY" or name end
@@ -1402,7 +1460,7 @@ function AI.translate_zombie(st, name)
 	-- As measured on stock: it waits for a second before it tries again.
 	if name == "SCHED_FAIL_TAKE_COVER" or name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_FAIL" end
 	if name == "SCHED_COMBAT_FACE" and has(st, "COND_ENEMY_UNREACHABLE") and not FAST[st.class] then return "SCHED_TAKE_COVER_FROM_ENEMY" end
-	if name == "SCHED_ESTABLISH_LINE_OF_FIRE" and st.class ~= "npc_poisonzombie" or name == "SCHED_MOVE_TO_WEAPON_RANGE" then return "SCHED_ZOMBIE_CHASE_ENEMY" end
+	if name == "SCHED_ESTABLISH_LINE_OF_FIRE" and not __lemni_int.E.nest_left(st) or name == "SCHED_MOVE_TO_WEAPON_RANGE" then return "SCHED_ZOMBIE_CHASE_ENEMY" end
 	return name
 end
 
@@ -1461,7 +1519,7 @@ end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
 AI.CLASS.npc_metropolice = { select = AI.flee_or(AI.select_police), translate = AI.translate_police }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
-AI.CLASS.npc_poisonzombie.fail = function(st) return st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end
+AI.CLASS.npc_poisonzombie.fail = function(st) return st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and __lemni_int.E.nest_left(st) and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_headcrab, translate = AI.translate_headcrab } end
 AI.CLASS.npc_antlion = { select = AI.select_antlion }
 for _, c in ipairs({ "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
@@ -1637,9 +1695,14 @@ T.TASK_CLEAR_LASTPOSITION = function(st) st.lastpos = nil return true end
 T.TASK_STORE_POSITION_IN_SAVEPOSITION = function(st) st.savepos = st.e:GetPos() return true end
 T.TASK_STORE_ENEMY_POSITION_IN_SAVEPOSITION = function(st) st.savepos = enemy_pos(st) or st.savepos return true end
 T.TASK_SOUND_IDLE = function(st) I.emit(st, I.snd_of(st, "idle")) return true end
+local LOCATES = { npc_citizen = true, npc_barney = true, npc_vortigaunt = true, npc_fisherman = true }
 T.TASK_SOUND_WAKE = function(st, _, now)
 	-- Unless it did when it found its enemy, just before.
 	if now - (st.last_alert or -100) > 1 then I.emit(st, I.snd_of(st, "alert")) end
+	-- The companions of the player take half a second to find where their enemy is, except Alyx.
+	if LOCATES[st.class] then st.ts = { until_t = now + 0.5 } return nil end
+	-- Alyx does not wait, but her first shot does: she takes longer with a weapon that is not her own.
+	if st.class == "npc_alyx" and IsValid(st.weapon) then st.next_fire = max(st.next_fire or 0, now + (st.weapon:GetClass() == "weapon_alyxgun" and 0.5 or 1.5)) end
 	return true
 end
 T.TASK_SOUND_ANGRY = T.TASK_SOUND_WAKE
@@ -1710,7 +1773,20 @@ end
 T.TASK_COMBINE_SET_STANDING = function(st, a) st.crouching = tonumber(a) ~= 1 return true end
 T.TASK_GET_PATH_TO_ENEMY_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_ENEMY_LKP_LOS = los_task(nil)
-T.TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS = los_task(nil)
+-- Straight at the enemy, if nothing stops it before it is near enough for its weapon.
+T.TASK_GET_PATH_TO_RANGE_ENEMY_LKP_LOS = function(st, a)
+	local en = st.enemy
+	if not IsValid(en) then return false end
+	local range = st.wdef and st.wdef.range or st.def.leap and st.def.leap.max or st.def.zap and st.def.zap.range or 2000
+	local most = tonumber(a) or 0
+	if most > 0 then range = min(range, most) end
+	local dist = geometry(st.e, en)
+	if dist <= range then return true end
+	local pos, to = st.e:GetPos(), en:GetPos()
+	local mt = __lemni_ainet.move_limit(AI.p(st), 0, pos.x, pos.y, pos.z, to.x, to.y, to.z, MASK_NPCSOLID, -1)
+	if mt.ok then return set_path(st, to) end
+	return mt.total - mt.obstructed >= dist - range and set_path(st, V(mt.x, mt.y, mt.z))
+end
 T.TASK_GET_FLANK_RADIUS_PATH_TO_ENEMY_LOS = los_task(1)
 T.TASK_GET_FLANK_ARC_PATH_TO_ENEMY_LOS = los_task(2)
 T.TASK_MOVE_TO_TARGET_RANGE = function(st, a)
@@ -1780,7 +1856,9 @@ T.TASK_WAIT_UNTIL_NO_DANGER_SOUND = function(st) st.ts = { danger = true } retur
 T.TASK_PC_WAITOUT_MORTAR = T.TASK_WAIT_UNTIL_NO_DANGER_SOUND
 T.TASK_GET_PATH_TO_BESTSOUND = function() return false end
 T.TASK_GET_PATH_TO_BESTSCENT = function() return false end
-local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.crouching = false st.run = run if st.def.norun then st.run = false end return true end end
+local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.crouching = false st.run = run
+	-- A zombine walks, except when it sprints.
+	if st.def.norun or st.class == "npc_zombine" and CurTime() >= (st.sprint_until or 0) then st.run = false end return true end end
 T.TASK_RUN_PATH = run_task(true)
 T.TASK_WALK_PATH = run_task(false)
 T.TASK_RUN_PATH_FLEE = function(st, a) st.run = true st.flee = true st.ts = { within = tonumber(a) or 100 } return nil end
@@ -1841,11 +1919,23 @@ T.TASK_METROPOLICE_DIE_INSTANTLY = T.TASK_COMBINE_DIE_INSTANTLY
 T.TASK_WAIT_RANDOM = function(st, a, now) st.ts = { until_t = now + random() * (tonumber(a) or 0) } return nil end
 T.TASK_WAIT_FACE_ENEMY_RANDOM = function(st, a, now) st.ts = { until_t = now + random() * (tonumber(a) or 0), face_enemy = true } return nil end
 T.TASK_WAIT_INDEFINITE = function(st) st.ts = { forever = true } return nil end
-T.TASK_SET_ACTIVITY = function(st, a)
+local WAKES = { SCHED_WAKE_ANGRY = true, SCHED_HEADCRAB_WAKE_ANGRY = true, SCHED_HEADCRAB_WAKE_ANGRY_NO_DISPLAY = true }
+T.TASK_SET_ACTIVITY = function(st, a, now)
 	local name = type(a) == "table" and a.act or a
 	-- In a script, the sequence that an addon plays holds the schedule until the addon ends it.
 	if st.npcstate == ST_SCRIPT and st.act_seq and st.act_seq ~= st.seq then st.ts = { sequence = true } return nil end
-	if name == "ACT_IDLE" then st.ts_idle = true play(st, IsValid(st.enemy) and "angry" or "idle") return true end
+	if name == "ACT_IDLE" then
+		local key = IsValid(st.enemy) and "angry" or "idle"
+		-- One that wakes up takes its guard before it does anything else, with the animation that leads there if its model has one.
+		if WAKES[st.cur.name] and st.cur.ti == 2 then
+			local lead = st.class == "npc_vortigaunt" and I.has_act(st, "ACT_VORTIGAUNT_TO_ACTION") and play(st, "ACT_VORTIGAUNT_TO_ACTION", true) and I.act_dur(st) or I.transition(st, key)
+			if not lead then play(st, key) end
+			st.ts = { until_t = now + (lead or 0.05) }
+			return nil
+		end
+		play(st, key)
+		return true
+	end
 	if type(name) == "string" then play(st, name, true) end
 	return true
 end
@@ -1879,10 +1969,13 @@ T.TASK_PLAY_SEQUENCE_FACE_ENEMY = function(st, a, now) local r = T.TASK_PLAY_SEQ
 T.TASK_PLAY_PRIVATE_SEQUENCE = T.TASK_PLAY_SEQUENCE
 T.TASK_PLAY_PRIVATE_SEQUENCE_FACE_ENEMY = T.TASK_PLAY_SEQUENCE_FACE_ENEMY
 T.TASK_PLAY_SEQUENCE_FACE_TARGET = T.TASK_PLAY_SEQUENCE
+local POSED = {}
 T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	local en = st.enemy
 	if not IsValid(en) then return false end
 	I.face(st, en:GetPos())
+	-- The events of the animation throw the headcrab of a poison zombie.
+	if st.nest then play(st, "ACT_RANGE_ATTACK1", true) st.ts = { anim = true, moves = true } return nil end
 	if st.def.leap then I.start_leap(st, en, now, st.def.leap) st.ts = { leap = true, t0 = now } return nil end
 	if st.def.zap then
 		local zp = st.def.zap
@@ -1896,12 +1989,34 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	if not has_gun(st) then return false end
 	-- No burst begins before the end of the rest that follows the last one. Soldiers only rest on the run.
 	if st.class ~= "npc_combine_s" and now < (st.next_fire or 0) then return false end
+	-- Some first take the pose that they shoot from.
+	local lead = a ~= POSED and I.transition(st, "attack")
+	if lead then st.ts = { posed = now + lead } return nil end
 	I.start_burst(st, en, now)
 	st.face_target = true
 	st.ts = { burst = true, t0 = now }
 	return nil
 end
-T.TASK_RANGE_ATTACK2 = function() return true end
+T.TASK_RANGE_ATTACK2 = function(st)
+	if not st.nest then return true end
+	play(st, "ACT_RANGE_ATTACK2", true)
+	st.ts = { anim = true, moves = true }
+	return nil
+end
+-- A headcrab jumps off whom it stands on, in any direction: it gets away even when a wall stops it at first.
+T.TASK_HEADCRAB_HOP_OFF_NPC = function(st, a, now)
+	if not st.onground then return true end
+	local x, y = 0, 0
+	while x == 0 and y == 0 do x, y = random(-1, 1), random(-1, 1) end
+	local vel = V(x, y, 0):GetNormalized() * 200
+	vel.z = 200
+	st.attack = nil
+	st.leap = { vel = vel, t0 = now, hit = true }
+	st.onground, st.stand = false, nil
+	st.e:SetPos(st.e:GetPos() + V(0, 0, 1))
+	st.ts = { hop = true }
+	return nil
+end
 T.TASK_SPECIAL_ATTACK1 = function() return true end
 T.TASK_SPECIAL_ATTACK2 = function() return true end
 T.TASK_MELEE_ATTACK1 = function(st, a, now)
@@ -1975,6 +2090,7 @@ function AI.run_task(st, name, a, now)
 		end
 		return true
 	end
+	if ts.run then return ts.run(st, ts, now) end
 	if ts.face_enemy and IsValid(st.enemy) then I.face(st, st.enemy:GetPos()) end
 	if ts.face_at then I.face(st, ts.face_at) end
 	if ts.until_seen and (not IsValid(st.enemy) or AI.looks_at(st.enemy, st.e)) then return true end
@@ -1984,6 +2100,10 @@ function AI.run_task(st, name, a, now)
 		ts.cycle = st.cycle
 	end
 	if ts.face then if abs(math.NormalizeAngle((st.ideal_yaw or st.yaw) - st.yaw)) < 5 then return true end return nil end
+	if ts.posed then
+		if now >= ts.posed then return T.TASK_RANGE_ATTACK1(st, POSED, now) end
+		return nil
+	end
 	if ts.first then
 		if now >= ts.first then return T.TASK_RELOAD(st, nil, now) end
 		return nil
@@ -2002,11 +2122,12 @@ function AI.run_task(st, name, a, now)
 	end
 	if ts.danger then return not (st.conds and st.conds.COND_HEAR_DANGER) or nil end
 	if ts.forever then return nil end
+	if ts.hop then return st.onground or nil end
 	if ts.units then if st.e:GetPos():Distance(ts.from) >= ts.units or not st.moving then I.stop_move(st) return true end return nil end
 	if ts.within then if st.goal and st.goal:Distance(st.e:GetPos()) <= ts.within or not st.moving then return true end return nil end
 	if ts.burst then
-		-- A soldier stays in place until the end of its last shot, even once its rocket is gone.
-		if not st.firing then return st.class ~= "npc_combine_s" or now >= st.next_shot or nil end
+		-- A soldier stays in place until the end of its last shot, even once its rocket is gone, and so does anyone with a shotgun.
+		if not st.firing then return not I.whole_shots(st) or now >= st.next_shot or nil end
 		if now - max(ts.t0, st.next_shot) > 5 then st.firing = false return true end
 		return nil
 	end
@@ -2015,7 +2136,7 @@ function AI.run_task(st, name, a, now)
 		if at and not at.didhit and now >= at.hit then at.didhit = true I.do_melee_hit(st, at) end
 		if not at or now >= at.done then
 			st.attack = nil
-			if at and at.md.reach then st.next_melee = at.hit + (at.md.cooldown or 0) else st.next_attack = now + ((at and at.md.cooldown) or 0.5) end
+			if not (at and at.md.reach) then st.next_attack = now + ((at and at.md.cooldown) or 0.5) end
 			return true
 		end
 		return nil
@@ -2147,10 +2268,12 @@ BRAINS.sched = function(st, now)
 	if st.attack and not (st.ts and (st.ts.melee or st.ts.zap or st.ts.leap)) then
 		local a = st.attack
 		if a.kind == "melee" and not a.didhit and now >= a.hit then a.didhit = true I.do_melee_hit(st, a) end
-		if now >= (a.done or 0) then st.attack = nil end
+		if now >= (a.done or 0) or a.thrown and not st.leap then st.attack = nil end
 	end
 	AI.gather(st, now)
 	AI.check_flinches(st, now)
+	local before = AI.CLASS[st.class] and AI.CLASS[st.class].before
+	if before then before(st, now) end
 	local script = st.npcstate == ST_SCRIPT
 	if IsValid(st.enemy) then if not script then st.npcstate = ST_COMBAT end st.lookat = st.enemy else AI.idle_look(st, now) end
 	AI.maintain(st, now)

@@ -520,7 +520,7 @@ fn npc_env(name: &str) -> Env {
     let e = env(name, cvar::Registry::new());
     let ienv = gmod::ienv(&e.rt.lua);
     let g = e.rt.lua.globals();
-    for (name, from) in [("N", "__lemni_npc"), ("AI", "__lemni_npc_ai"), ("I", "__lemni_int"), ("__lemni_metas", "__lemni_metas"), ("__lemni_mapapi_test", "__lemni_mapapi")] {
+    for (name, from) in [("N", "__lemni_npc"), ("AI", "__lemni_npc_ai"), ("I", "__lemni_int"), ("__lemni_metas", "__lemni_metas"), ("__lemni_mapapi_test", "__lemni_mapapi"), ("AINET", "__lemni_ainet"), ("HIDDEN_API", "__lemni_ehidden")] {
         g.set(name, ienv.get::<mlua::Value>(from).unwrap()).unwrap();
     }
     let wrap: mlua::Function = ienv.get("__lemni_ent").unwrap();
@@ -882,10 +882,12 @@ fn soldiers_let_their_animation_end_between_two_shots() {
     assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 3"), (3, 26, 13));
     assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 6"), (6, 65, 13), "a burst of more than 5 seconds");
     assert_eq!(burst("'npc_combine_s', 'weapon_rpg', 0.133, 1"), (1, 0, 9));
-    assert_eq!(burst("'npc_citizen', 'weapon_shotgun', 1.5, 3"), (3, 14, 0), "the others only wait for their weapon");
+    assert_eq!(burst("'npc_citizen', 'weapon_shotgun', 1.5, 3"), (3, 26, 13), "anyone does with a shotgun");
+    assert_eq!(burst("'npc_citizen', 'weapon_ar2', 1.5, 3"), (3, 2, 0), "the others only wait for their weapon");
 }
 
-/// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy.
+/// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy. It
+/// needs a moment to react to one that it sees for the first time, unless it is a zombie or a headcrab.
 #[test]
 fn npcs_fight_the_nearest_enemy() {
     let _alone = alone();
@@ -899,12 +901,25 @@ fn npcs_fight_the_nearest_enemy() {
         function FIGHTS(a, b, priority, ints, begins)
             NOW = NOW + 1
             PUT(A, "npc_zombie", a) PUT(B, "npc_zombie", b)
-            local st = PUT(NPC, "npc_citizen", 0, 0, { enemy = A, mem = { [A] = { first = 0, last = NOW } }, entrel = { [A] = { D_HT, 0 }, [B] = { D_HT, priority } }, cur = { chosen = not begins, def = { ints = ints } } })
+            local st = PUT(NPC, "npc_citizen", 0, 0, { enemy = A, mem = { [A] = { first = 0, last = NOW }, [B] = { first = 0, last = NOW } }, entrel = { [A] = { D_HT, 0 }, [B] = { D_HT, priority } }, cur = { chosen = not begins, def = { ints = ints } } })
             N.sense(st, NOW)
             return st.enemy == A and "A" or st.enemy == B and "B" or "none"
         end
+        -- How long after it first sees an enemy it has it as such.
+        function REACTS(cls, state)
+            PUT(A, "npc_zombie", 400) PUT(B, "npc_zombie", -1e5)
+            local st = PUT(NPC, "npc_citizen", 0, 0, { cls = cls, npcstate = state, entrel = { [A] = { D_HT, 0 }, [B] = { D_LI, 0 } } })
+            for i = 0, 10 do
+                NOW, st.next_sense = 200 + i / 20 + i / 1e6, 0
+                N.sense(st, NOW)
+                if st.enemy == A then return i * 5 end
+            end
+        end
         "#,
     );
+    for (code, want) in [("2, 1", 30), ("2, 2", 10), ("9, 3", 10), ("19, 1", 0), ("12, 1", 0)] {
+        assert_eq!(e.run::<i64>(&format!("return REACTS({code})")), want, "hundredths of a second for {code}");
+    }
     let fights = |code: &str| e.run::<String>(&format!("return FIGHTS({code})"));
     assert_eq!(fights("400, 380, 0, { COND_NEW_ENEMY = true }"), "B", "a little nearer is enough");
     assert_eq!(fights("380, 400, 0, { COND_NEW_ENEMY = true }"), "A");
@@ -1257,6 +1272,184 @@ fn claws_strike_when_their_animation_does() {
     ] {
         assert_eq!(e.run::<String>(&format!("return CAN({code})")), want, "{code}");
     }
+    e.run::<()>(
+        r#"
+        __lemni_metas.Entity.IsPlayer = function(e) return e == A and PLAYER end
+        __lemni_metas.Entity.TakeDamageInfo = function(_, d) TOOK[#TOOK + 1] = d:GetDamage() end
+        __lemni_metas.Entity.EmitSound = function() end
+        function N.play() return true end
+        __lemni_metas.Entity.Crouching = function() return false end
+        function I.E.shove(_, _, hand) TOOK[#TOOK + 1] = hand end
+        function I.E.claw_victims() return { A } end
+        -- What the blows of an animation with these events do to A, a player or not.
+        function BLOWS(class, player, ...)
+            PLAYER, TOOK = player, {}
+            PUT(A, "npc_citizen", 40)
+            local events, md = {}, N.DEFS[class].melee or N.NW.weapon_stunstick.melee
+            for i, name in ipairs({ ... }) do events[i] = { name = name, cycle = i / 10 } end
+            local a = { kind = "melee", target = A, md = md, t0 = 0, dur = 1, hit = 0, blow = 1, blows = N.blows({ events = events }) or nil }
+            local st = PUT(NPC, class, 0, 0, { enemy = A, melee = md })
+            for _ = 1, math.max(#events, 1) do N.do_melee_hit(st, a) end
+            return table.concat(TOOK, " ")
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', true, 'AE_ZOMBIE_ATTACK_LEFT', 'AE_ZOMBIE_ATTACK_RIGHT'", "10 LEFT 10 RIGHT"), ("'npc_zombie', true, 'AE_ZOMBIE_ATTACK_BOTH'", "25 BOTH"),
+        ("'npc_poisonzombie', false, 'AE_ZOMBIE_ATTACK_BOTH'", "25"), ("'npc_metropolice', true", "10"), ("'npc_metropolice', false", "40"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return BLOWS({code})")), want, "{code}");
+    }
+}
+
+/// A headcrab outlives its zombie when a bullet kills it elsewhere than in the head. Its body falls when a shot in the head, a
+/// blast or a strong bullet does.
+#[test]
+fn zombies_release_their_headcrab() {
+    let _alone = alone();
+    let e = npc_env("npc_crabs");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        function CurTime() return 100 end
+        for _, name in ipairs({ "SetBodygroup", "SetModel", "SetOwner", "SetPos", "SetAngles", "Spawn", "Activate", "SetKeyValue", "SetColor" }) do M[name] = function() end end
+        M.LookupAttachment, M.GetSpawnFlags, M.GetColor, M.GetAngles, M.IsOnFire = function() return 0 end, function() return 0 end, function() end, function() return Angle(0, 0, 0) end, function() return false end
+        function HIDDEN_API.BecomeRagdollOnClient() BODY = true end
+        function util.TraceHull() return { Hit = false } end
+        -- What the dead zombie leaves.
+        function LEAVES(class, kind, head, part)
+            MADE, BODY = nil, false
+            function ents.Create(name) MADE = name if name ~= "raggib" then PUT(B, name, 0) end return B end
+            local st = PUT(NPC, class, 0, 0, { wound_head = head, wound_part = part })
+            local d = DamageInfo()
+            d:SetDamageType(kind)
+            N.DEFS[class].died(st, d)
+            return (MADE or "nothing") .. (BODY and " falls" or "")
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', 2", "npc_headcrab"), ("'npc_fastzombie', 2", "npc_headcrab_fast"), ("'npc_poisonzombie', 2", "npc_headcrab_poison"), ("'npc_zombine', 2, false, 0.5", "npc_headcrab"),
+        ("'npc_zombie', 2, true, 0.5", "raggib falls"), ("'npc_zombie', 2, true, 0.1", "nothing"), ("'npc_zombie', 64", "raggib falls"), ("'npc_zombie', 1073741826", "raggib falls"),
+        ("'npc_zombie', 128", "nothing"), ("'npc_zombie', 4194306", "nothing"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return LEAVES({code})")), want, "{code}");
+    }
+}
+
+/// A poison zombie lets a headcrab leap off its back at an enemy next to it and throws it farther away, up to 800 units, as long
+/// as it has one. A zombine pulls its grenade next to its enemy, once.
+#[test]
+fn zombies_have_attacks_of_their_own() {
+    let _alone = alone();
+    let e = npc_env("npc_nest");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        function NEST(dist, dot, wait)
+            local C, st = {}, { next_crab = wait and 101 or 99 }
+            AI.nest_conditions(st, C, NOW, dist, dot)
+            return (C.COND_CAN_RANGE_ATTACK1 and "leaps " or "") .. (C.COND_CAN_RANGE_ATTACK2 and "throws " or "") .. (C.COND_TOO_FAR_TO_ATTACK and "far" or "")
+        end
+        FIRE = false
+        __lemni_metas.Entity.IsOnFire = function() return FIRE end
+        __lemni_metas.Entity.VisibleVec = function() return true end
+        function N.nearest_player(_, r) return A end
+        -- Whether a zombine that thinks for `time` seconds in front of its enemy pulls its grenade, and does it again.
+        function PULLS(dist, more)
+            NOW = NOW + 100
+            PUT(A, "npc_citizen", dist)
+            local st, C, n = PUT(NPC, "npc_zombine", 0, 0, { enemy = A }), AI.CLASS.npc_zombine, 0
+            for k, v in pairs(more or {}) do st[k] = v end
+            for _ = 1, 400 do
+                NOW = NOW + 0.1
+                st.conds = { COND_HAVE_ENEMY_LOS = true }
+                C.before(st, NOW)
+                if st.conds.COND_ZOMBINE_GRENADE then n = n + 1 if C.select(st) ~= "SCHED_ZOMBINE_PULL_GRENADE" then return -1 end end
+            end
+            return n
+        end
+        "#,
+    );
+    for (code, want) in [("200, 1", "leaps "), ("253, 1", "leaps throws "), ("500, 1", "throws "), ("900, 1", "far"), ("200, 0.5", ""), ("200, 1, true", "")] {
+        assert_eq!(e.run::<String>(&format!("return NEST({code})")), want, "{code}");
+    }
+    assert!(e.run::<bool>("return I.E.nest_left({ nest = { n = 1 } }) and not I.E.nest_left({ nest = { n = 0 } }) and not I.E.nest_left({})"));
+    assert!(e.run::<i64>("return PULLS(20)") >= 3, "every ten seconds, until its animation does pull it");
+    assert_eq!(e.run::<i64>("return PULLS(300)"), 0, "too far");
+    assert_eq!(e.run::<i64>("return PULLS(20, { has_pulled = true })"), 0, "it has only one");
+    assert_eq!(e.run::<i64>("FIRE = true return PULLS(20)"), 0, "it burns");
+}
+
+/// A hunter claws, rams its enemy a quarter of the time, fires a volley or moves. It neither claws nor rams the heroes of a story.
+#[test]
+fn hunters_choose_their_attack_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_hunters");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        function N.disp() return D_HT end
+        CLEAR = true
+        function AINET.move_limit() return { ok = CLEAR, obstructed = 500, z = 0 } end
+        -- How often it takes each schedule out of 1000 choices.
+        function PICKS(dist, conds, more, cls)
+            local out = {}
+            for i = 1, 1000 do
+                PUT(A, "npc_citizen", dist, 0, { cls = cls or 2 })
+                local st = PUT(NPC, "npc_hunter", 0, 0, { enemy = A })
+                for k, v in pairs(more or {}) do st[k] = v end
+                st.conds = { COND_SEE_ENEMY = true }
+                for _, c in ipairs(conds) do st.conds[c] = true end
+                local s = AI.select_hunter(st):gsub("SCHED_HUNTER_", "")
+                out[s] = (out[s] or 0) + 1
+            end
+            local list = {}
+            for s, n in pairs(out) do list[#list + 1] = s .. (n == 1000 and "" or n > 180 and n < 300 and " sometimes" or " often") end
+            table.sort(list)
+            return table.concat(list, ", ")
+        end
+        "#,
+    );
+    let fires = "{ 'COND_CAN_RANGE_ATTACK1' }";
+    for (code, want) in [
+        ("60, { 'COND_CAN_MELEE_ATTACK1', 'COND_CAN_RANGE_ATTACK1' }".to_string(), "MELEE_ATTACK1"),
+        (format!("500, {fires}"), "CHARGE_ENEMY sometimes, RANGE_ATTACK2 often"),
+        (format!("200, {fires}"), "RANGE_ATTACK2"),
+        (format!("1100, {fires}"), "RANGE_ATTACK2"),
+        (format!("500, {fires}, {{ next_charge = 101 }}"), "RANGE_ATTACK2"),
+        (format!("500, {fires}, nil, 3"), "RANGE_ATTACK2"),
+        ("500, { 'COND_CAN_RANGE_ATTACK1', 'COND_NEW_ENEMY' }".to_string(), "RANGE_ATTACK2"),
+        ("500, {}".to_string(), "CHARGE_ENEMY"),
+        ("200, {}".to_string(), "CHANGE_POSITION"),
+        ("200, { 'COND_ENEMY_OCCLUDED' }".to_string(), "CHASE_ENEMY"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return PICKS({code})")), want, "{code}");
+    }
+    assert_eq!(e.run::<String>(&format!("CLEAR = false return PICKS(500, {fires})")), "RANGE_ATTACK2", "something stands in between");
+}
+
+/// What a player loses to poison comes back, 10 points every 2 seconds, and a new dose adds to the first one.
+#[test]
+fn poison_wears_off() {
+    let _alone = alone();
+    let e = npc_env("npc_poison");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        HP, LATER = 100, nil
+        M.Health, M.SetHealth, M.GetMaxHealth, M.IsValid = function() return HP end, function(_, hp) HP = hp end, function() return 100 end, function() return true end
+        M.Alive = function() return HP > 0 end
+        function timer.Simple(_, f) LATER = f end
+        function BITE(n) HP = HP - n I.E.poisoned(A, n) end
+        function STEP() local f = LATER LATER = nil if f then f() end return HP end
+        "#,
+    );
+    assert_eq!(e.run::<Vec<f64>>("BITE(25) return { STEP(), STEP(), STEP(), STEP() }"), [85.0, 95.0, 100.0, 100.0]);
+    assert_eq!(e.run::<Vec<f64>>("BITE(25) STEP() BITE(25) return { HP, STEP(), STEP(), STEP(), STEP(), STEP() }"), [60.0, 70.0, 80.0, 90.0, 100.0, 100.0]);
+    assert!(e.run::<bool>("HP = 100 BITE(100) return STEP() == 0 and LATER == nil"), "not after its death");
 }
 
 /// How near each class has to be to strike, and between which distances a headcrab jumps.
@@ -1789,10 +1982,11 @@ fn npcs_give_up_enemies_they_cannot_reach() {
         function FOE:GetPos() return self.at end
         FOE.EyePos = FOE.GetPos
         -- What an NPC of this class has as an enemy after 6 seconds, thinking ten times a second.
-        function AFTER(class, sees)
+        function AFTER(class, sees, nest)
             NOW, TRIES = 0, 0
             local st = { class = class, enemy = FOE, npcstate = 3, yaw = 0, mem = { [FOE] = { first = -9, last = 0, pos = FOE.at } }, memory = {}, def = { zap = class == "npc_vortigaunt" and {} or nil }, melee = { range = 50 }, radius = 16, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72) }
             if class == "npc_alyx" then st.wdef = N.NW.weapon_pistol st.clip = 18 end
+            if nest then st.nest = { n = nest } end
             st.e = { GetPos = function() return Vector(0, 0, 0) end, Health = function() return 40 end, GetMaxHealth = function() return 40 end }
             for _ = 1, 60 do
                 NOW = NOW + 0.1
@@ -1807,7 +2001,8 @@ fn npcs_give_up_enemies_they_cannot_reach() {
         ("'npc_alyx', false", "gives it up, state 2"),
         ("'npc_alyx', true", "keeps it, state 3"),
         ("'npc_vortigaunt', false", "gives it up, state 2"),
-        ("'npc_poisonzombie', false", "gives it up, state 2"),
+        ("'npc_poisonzombie', false, 3", "gives it up, state 2"),
+        ("'npc_poisonzombie', false, 0", "keeps it, state 3"),
         ("'npc_fastzombie', false", "gives it up, state 2"),
         ("'npc_zombie', false", "keeps it, state 3"),
     ] {

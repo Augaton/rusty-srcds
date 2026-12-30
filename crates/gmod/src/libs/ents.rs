@@ -801,6 +801,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     crate::iload(&lua, include_str!("entity_api.lua"), "=lemni_entity_api").exec()?;
     crate::iload(&lua, include_str!("flight.lua"), "=lemni_flight").exec()?;
     crate::iload(&lua, include_str!("projectiles.lua"), "=lemni_projectiles").exec()?;
+    crate::iload(&lua, include_str!("npc_attacks.lua"), "=lemni_npc_attacks").exec()?;
     crate::iload(&lua, include_str!("kvtempl.lua"), "=lemni_kvtempl").exec()?;
     crate::iload(&lua, include_str!("player_api.lua"), "=lemni_player_api").exec()?;
     crate::iload(&lua, include_str!("stockcmds.lua"), "=lemni_stockcmds").exec()?;

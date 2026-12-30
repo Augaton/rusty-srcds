@@ -3289,6 +3289,21 @@ E.push_player = function(ply, dmg, attacker, damage)
 	ply:SetLocalVelocity(ply:GetVelocity() + push)
 end
 
+-- What poison took comes back, 10 points every 2 seconds and 100 at most after the last dose (CBasePlayer::CheckTimeBasedDamage).
+E.poisoned = function(ply, amount)
+	local s = state(ply)
+	local dose = { left = (s.poison and s.poison.left or 0) + amount, turns = 10 }
+	s.poison = dose
+	local function recover()
+		if not valid(ply) or s.poison ~= dose or not ply:Alive() then return end
+		local part, hp, most = math.min(dose.left, 10), ply:Health(), ply:GetMaxHealth()
+		dose.left, dose.turns = dose.left - part, dose.turns - 1
+		if hp < most then ply:SetHealth(math.min(hp + part, most)) end
+		if dose.left > 0 and dose.turns > 0 then timer.Simple(2, recover) end
+	end
+	timer.Simple(1.95, recover)
+end
+
 local function player_die(ply, dmg)
 	local i = IDX[ply]
 	if not i or not E.alive_i(i) then return end
@@ -3298,6 +3313,7 @@ local function player_die(ply, dmg)
 	if not IsValid(inflictor) and inflictor ~= game.GetWorld() then inflictor = attacker end
 	local active = ply:GetActiveWeapon()
 	E.setint(i, "die", 1)
+	state(ply).poison = nil
 	if __lemni_physgun_drop then __lemni_physgun_drop(ply, false) end
 	__lemni_prun("DoPlayerDeath", ply, attacker, dmg)
 	local drop = __lemni_prun("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
@@ -3359,6 +3375,8 @@ function EntityMeta:TakeDamageInfo(dmg)
 		if hp < 1 and self.__lemni_buddha then hp = 1 end
 		E.setint(i, "health", hp)
 		E.push_player(self, dmg, attacker, taken)
+		if bit.band(dt, DMG_FALL_) == 0 then E.hurt_view(self) end
+		if hp > 0 and bit.band(dt, DMG_POISON_) ~= 0 then E.poisoned(self, whole) end
 		__lemni_hrun("PlayerHurt", self, IsValid(attacker) and attacker or game.GetWorld(), hp, taken)
 		if hp <= 0 then player_die(self, dmg) end
 		return IsValid(attacker) or attacker == game.GetWorld()

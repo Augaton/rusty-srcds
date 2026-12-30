@@ -399,7 +399,7 @@ impl<'a> Probe<'a> {
         let mut t = self.trace_hull_box(up, down, mins, maxs, mask);
         let mut in_obj = false;
         if t.startsolid {
-            if t.ent > 0 && matches!(self.w.ent_kind(t.ent), EntKind::Physics | EntKind::Vehicle | EntKind::Npc) && len(sub(start, self.c.origin)) < 0.1 {
+            if t.ent > 0 && matches!(self.w.ent_kind(t.ent), EntKind::Physics | EntKind::Vehicle | EntKind::Npc | EntKind::Player) && len(sub(start, self.c.origin)) < 0.1 {
                 in_obj = true;
             }
             up[2] = start[2] + MOVE_HEIGHT_EPSILON;
@@ -481,7 +481,8 @@ impl<'a> Probe<'a> {
                     break;
                 }
                 let kind = self.w.ent_kind(res.blocker);
-                if kind != EntKind::Physics && kind != EntKind::Vehicle && kind != EntKind::Npc {
+                // On the stock server an NPC also gets out of a player, unlike in the public code.
+                if !matches!(kind, EntKind::Physics | EntKind::Vehicle | EntKind::Npc | EntKind::Player) {
                     break;
                 }
                 if actual_start != args.start {

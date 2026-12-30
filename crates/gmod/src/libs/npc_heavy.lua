@@ -57,11 +57,12 @@ do
 	for _, c in ipairs(ZOMBIES) do
 		TRACED[c] = function(dmg, t, group, st)
 			if st and group == 1 then st.headshot = true end
+			if st and st.frag then E.zombine_hit(st, dmg, group) end
 			if band(t, DMG_BUCKSHOT) ~= 0 then dmg:ScaleDamage(0.625) end
 		end
 	end
 	-- The shot of a gravity gun kills a bird, and takes a third of the health of a headcrab.
-	for c, part in pairs({ npc_crow = 1, npc_pigeon = 1, npc_seagull = 1, npc_headcrab = 3, npc_headcrab_fast = 3, npc_headcrab_black = 3 }) do
+	for c, part in pairs({ npc_crow = 1, npc_pigeon = 1, npc_seagull = 1, npc_headcrab = 3, npc_headcrab_fast = 3, npc_headcrab_black = 3, npc_headcrab_poison = 3 }) do
 		TRACED[c] = function(dmg, t, _, st) if st and band(t, DMG_PHYSGUN) ~= 0 then dmg:SetDamage(st.e:GetMaxHealth() / part) end end
 	end
 	E.npc_traced = function(ent, dmg, group)
@@ -83,8 +84,10 @@ do
 	-- What is left of a wound after the hooks, with or without a trace.
 	local function set_resist(classes, f) for _, c in ipairs(classes) do DEFS[c].resist = f end end
 	set_resist(ZOMBIES, function(st, dmg, amt)
-		local t, head = dmg:GetDamageType(), st.headshot
+		local t, head, most = dmg:GetDamageType(), st.headshot, max(st.e:GetMaxHealth(), 1)
 		st.headshot = nil
+		-- Hurt by a fifth of its health, a poison zombie throws its next headcrab at once.
+		if st.nest and amt >= most * 0.2 then st.next_crab = CurTime() end
 		if band(t, DMG_BURN) ~= 0 then
 			-- One that burns only suffers from its own flames; the others catch fire after a tenth of their health in 5 seconds.
 			if st.e:IsOnFire() then return band(t, DMG_DIRECT) ~= 0 and amt or 0 end
@@ -94,7 +97,9 @@ do
 			if st.burnt >= st.e:GetMaxHealth() * 0.1 then st.e:Ignite(100) end
 		end
 		-- Bullets do half of their damage outside the head, those of a shotgun or of a sniper aside.
-		return not head and band(t, bor(DMG_BULLET, DMG_BUCKSHOT, DMG_SNIPER)) == DMG_BULLET and amt * 0.5 or amt
+		if not head and band(t, bor(DMG_BULLET, DMG_BUCKSHOT, DMG_SNIPER)) == DMG_BULLET then amt = amt * 0.5 end
+		st.wound_head, st.wound_part = head, min(amt / most, 1) -- for its headcrab, if it dies
+		return amt
 	end)
 	set_resist({ "npc_headcrab", "npc_headcrab_fast", "npc_headcrab_black" }, function(st, dmg, amt)
 		local t = dmg:GetDamageType()
@@ -1046,66 +1051,203 @@ define("npc_combinedropship", {
 	end,
 })
 
--- The hunter keeps the schedules of npc_ai.lua. Its ranged attack is a volley of flechettes.
+-- The hunter keeps the schedules of npc_ai.lua. It shoots its volleys of flechettes with its legs planted, claws, and
+-- charges an enemy to ram it.
 do
-local HUNTER = DEFS.npc_hunter
+local HUNTER, T, NPCS = DEFS.npc_hunter, AI.T, N.NPCS
+local START, RUN, STOP, CRASH = "ACT_HUNTER_CHARGE_START", "ACT_HUNTER_CHARGE_RUN", "ACT_HUNTER_CHARGE_STOP", "ACT_HUNTER_CHARGE_CRASH"
 HUNTER.zap = { min = 100, range = 1200, dot = 0.8 } -- hunter_flechette_min_range, hunter_flechette_max_range; it tells npc_ai.lua that a ranged attack exists
-local PLANT, RAISE = 0.85, 0.45
 
-HUNTER.tick = function(st, now)
-	local v = st.volley
-	if not v or st.dead or not IsValid(v.target) then st.volley, ACTIVE[st] = nil, nil return end
-	if v.raise and now >= v.raise then
-		v.raise = nil
-		N.play(st, "ACT_RANGE_ATTACK2", true)
-	end
-	if now < v.next then return end
-	v.next = now + 0.1
-	v.left = v.left - 1
-	if v.left <= 0 then st.volley = nil end
-	v.shots = v.shots + 1
-	-- One barrel, then the other.
-	local a, top = Angle(0, st.yaw, 0), v.left % 2 == 0
-	local src = st.e:GetPos() + a:Forward() * 40 + a:Right() * 7 + V(0, 0, top and 73 or 61)
-	-- The first ones pass beside the enemy.
-	local aim = (aim_point(v.target) - src):Angle()
-	aim.y = aim.y + v.side * (v.shots <= 2 and 4.8 or v.shots == 3 and 1.5 or 0)
-	local dir = jitter(aim:Forward(), 1.4)
-	st.e:EmitSound("NPC_Hunter.FlechetteShoot")
-	muzzle_flash(st, "HunterMuzzleFlash", src, st.e:LookupAttachment(top and "top_eye" or "bottom_eye"))
-	local f = ents.Create("hunter_flechette")
-	if not IsValid(f) then return end
-	f:SetPos(src)
-	f:SetAngles(dir:Angle())
-	f:SetOwner(st.e)
-	f:Spawn()
-	f:SetVelocity(dir * setting("hunter_flechette_speed", 2000))
+-- Whether its current animation has its legs in the ground.
+local function planted(st)
+	local l = st.m and st.m.seqbyact.act_hunter_idle_planted
+	return l ~= nil and st.si ~= nil and st.si.entry == st.m.sequences[l[1] + 1].entry
 end
+HUNTER.translate = function(st, key)
+	-- It takes its legs out of the ground to turn.
+	if key == "idle" or key == "angry" then return planted(st) and not (st.ts and st.ts.face) and "ACT_HUNTER_IDLE_PLANTED" or key end
+	if key ~= "run" and key ~= "walk" then return key end
+	-- It prowls when its enemy is near.
+	local m = IsValid(st.enemy) and st.mem[st.enemy]
+	return m and m.pos:DistToSqr(st.e:GetPos()) < 512 * 512 and "ACT_HUNTER_WALK_ANGRY" or key
+end
+HUNTER.turning = function(st) return st.ts and st.ts.phase == RUN and 5 or planted(st) and not (st.ts and st.ts.face) and 0 or nil end
 
-local base_attack = AI.T.TASK_RANGE_ATTACK1
-AI.T.TASK_RANGE_ATTACK1 = function(st, a, now)
-	if st.def ~= HUNTER then return base_attack(st, a, now) end
-	local en = st.enemy
-	if not IsValid(en) then return false end
-	N.face(st, en:GetPos())
-	-- It plants its legs first, unless it has not moved since the last volley.
-	local at, plant = st.e:GetPos(), 0
-	if not st.planted or st.planted:DistToSqr(at) > 1 then
-		plant = PLANT
-		st.e:ResetSequence("plant")
+-- One flechette, from one barrel then from the other. True when the enemy is too far to its side to be aimed at.
+local function flechette(st, en, ts)
+	local e, n = st.e, ts.shots
+	ts.shots, st.top = n + 1, not st.top
+	local id = e:LookupAttachment(st.top and "bottom_eye" or "top_eye")
+	local at = e:GetAttachment(id)
+	local src, pos, to = at and at.Pos or e:EyePos(), e:GetPos(), en:GetPos()
+	-- It shoots at the feet of the heroes, to move them away.
+	local aim = AI.hero(en) and to or N.body_target(en, true)
+	if n < 3 and pos:DistToSqr(to) > 200 * 200 then
+		-- The first three miss: before the feet of an enemy that looks at it, beside one that turns its back, and across the
+		-- view of the others.
+		local look = Angle(0, en:GetAngles().y, 0)
+		local dot = look:Forward():Dot(e:GetForward())
+		if dot < -0.8 then aim = pos + (to - pos) * (0.7 + 0.1 * n)
+		else aim = en:EyePos() + (dot > 0.8 and look:Right() * ts.side or look:Forward()) * (36 * (3 - n)) end
+	elseif st.conds.COND_SEE_ENEMY ~= true and st.mem[en] then
+		aim = aim + (st.mem[en].pos - to)
 	end
-	st.planted = at
-	local count = floor(setting("hunter_flechette_volley_size", 8))
-	local first = now + plant + RAISE
-	local over = first + count * 0.1
-	st.volley = { target = en, raise = now + plant, next = first, left = count, shots = 0, side = random(2) == 1 and 1 or -1 }
-	st.next_attack = over + 1 + random()
-	ACTIVE[st] = true
-	-- `attack` keeps the scheduler from playing another animation over this one.
-	st.attack = { kind = "volley", done = over }
-	st.ts = { until_t = over + 0.4 + random() * 0.2, face_enemy = true }
+	local a = (aim - src):Angle()
+	local off = norm(a.y - st.yaw)
+	local far = abs(off) > 60
+	if far then a.y = st.yaw + (off > 0 and 60 or -60) end
+	local dir = E.apply_spread(a:Forward(), 0.0349, 1) -- VECTOR_CONE_4DEGREES
+	e:EmitSound("NPC_Hunter.FlechetteShoot")
+	muzzle_flash(st, "HunterMuzzleFlash", src, id)
+	local f = ents.Create("hunter_flechette")
+	if IsValid(f) then
+		f:SetPos(src)
+		f:SetAngles(dir:Angle())
+		f:SetOwner(e)
+		f:Spawn()
+		f:SetVelocity(dir * setting("hunter_flechette_speed", 2000))
+	end
+	return far
+end
+local function volley(st, ts, now)
+	if ts.raise and now >= ts.raise then ts.raise = nil N.play(st, "ACT_RANGE_ATTACK2", true) end
+	if now < ts.next then return nil end
+	local en = st.enemy
+	if IsValid(en) and ts.left > 0 then
+		ts.wide = flechette(st, en, ts) and ts.wide + 1 or 0
+		ts.left, ts.next = ts.left - 1, now + setting("hunter_flechette_delay", 0.1)
+		if ts.left > 0 and ts.wide < 3 then return nil end
+	end
+	AI.hunters_wait(st, 1, 2)
+	return true
+end
+-- Between two volleys from the same place it takes the time to growl.
+T.TASK_HUNTER_PRE_RANGE_ATTACK2 = function(st)
+	if not planted(st) then return true end
+	N.play(st, "ACT_HUNTER_ANGRY", true)
+	st.ts = { anim = true }
 	return nil
 end
+local base_attack = T.TASK_RANGE_ATTACK2
+T.TASK_RANGE_ATTACK2 = function(st, a, now)
+	if st.def ~= HUNTER then return base_attack(st, a, now) end
+	if not IsValid(st.enemy) then return false end
+	-- The first flechette does not wait for the legs to be planted.
+	local lead = N.transition(st, "ACT_RANGE_ATTACK2")
+	st.ts = { anim = true, run = volley, raise = now + (lead or 0), next = now + setting("hunter_first_flechette_delay", 0.5),
+		left = floor(setting("hunter_flechette_volley_size", 8)), shots = 0, wide = 0, side = random(2) == 1 and 1 or -1 }
+	return nil
+end
+
+-- The charge. Its animations carry it, and it only turns a little: it goes on past an enemy that steps aside.
+local function go(st, ts, phase)
+	ts.phase, ts.cycle = phase, 0
+	N.play(st, phase, true)
+end
+local function ram(st, ent)
+	local e, way, ply = st.e, (ent:WorldSpaceCenter() - st.e:WorldSpaceCenter()):GetNormalized(), ent:IsPlayer()
+	if ply then
+		ent:ViewPunch(Angle(20, 20, -30))
+		E.setint(IDX[ent], "groundentity_clear", 1)
+		ent:SetLocalVelocity(V(way.x * 250, way.y * 250, 128))
+		ent:ScreenFade(1, Color(128, 0, 0, 128), 1, 0.1) -- SCREENFADE.IN
+	end
+	local d = DamageInfo()
+	d:SetAttacker(e) d:SetInflictor(e)
+	d:SetDamage(ply and setting("sk_hunter_dmg_charge", 20) or 250)
+	d:SetDamageType(DMG_CLUB)
+	d:SetDamageForce(way * 52500) d:SetDamagePosition(ent:WorldSpaceCenter())
+	ent:TakeDamageInfo(d)
+	if ply then ent:SetVelocity(e:GetForward() * 400 + V(0, 0, 200)) end
+end
+-- What it does when it runs into something: the animation that ends the charge, or nil when it runs on.
+local function impact(st, en, ent, now)
+	local e = st.e
+	if not IsValid(ent) then
+		-- The enemy itself may be what stopped it, on a step.
+		local way = en:WorldSpaceCenter() - e:WorldSpaceCenter()
+		local near = way:LengthSqr() < 156 * 156
+		way.z = 0
+		if not near or way:GetNormalized():Dot(e:GetForward()) <= 0.8 or not e:Visible(en) then return CRASH end
+		ent = en
+	end
+	local living = ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot()
+	if living and N.disp(st, ent) == 1 and now >= (st.next_ram or 0) then -- D_HT
+		e:EmitSound("NPC_Hunter.ChargeHitEnemy")
+		ram(st, ent)
+		st.next_ram = now + 2
+		return IsValid(ent) and not ent:IsPlayer() and N.alive(ent) and CRASH or STOP
+	end
+	if ent:GetClass() == "npc_hunter" then return STOP end
+	if living then return nil end
+	local ph = ent:GetMoveType() == 6 and ent:GetPhysicsObject() -- MOVETYPE_VPHYSICS
+	local light = IsValid(ph) and ph:IsMoveable() and ph:GetMass() < 300
+	if ent:Health() > 0 and (not ph or light and ent:Health() <= 50) then ram(st, ent) end
+	if not light then return CRASH end
+	-- It runs through what weighs less than half of itself, and throws it ahead.
+	if IsValid(ent) then
+		st.from = { IDX[ent], st.idx, e = ent }
+		ph:ApplyForceCenter(e:GetForward() * ph:GetMass() * 400)
+	end
+	return nil
+end
+-- How far it has to turn to go round what stands before it, on one side or the other.
+local function steer(st, pos)
+	local reach, side = st.e:GetSequenceGroundSpeed(st.seq) * 0.15, 0
+	local mins, filter = V(st.mins.x, st.mins.y, 36), { st.e, st.from and st.from.e }
+	for s = -1, 1, 2 do
+		local tr = util.TraceHull({ start = pos, endpos = pos + Angle(0, st.yaw + 45 * s, 0):Forward() * reach, mins = mins, maxs = st.maxs, filter = filter, mask = MASK_NPCSOLID })
+		side = side + s * (1 - tr.Fraction)
+	end
+	return -deg(atan2(side * 0.5, 1))
+end
+local function charge(st, ts, now)
+	if ts.lead then
+		if now < ts.lead then return nil end
+		ts.lead = nil
+		go(st, ts, START)
+		return nil
+	end
+	local e, en, a, b = st.e, st.enemy, ts.cycle, st.cycle
+	ts.cycle = b
+	if ts.phase == STOP or ts.phase == CRASH then
+		if a ~= b then N.auto_move(st, a, b) end
+		if not st.seqdone then return nil end
+		st.from, st.next_charge = nil, now + 10 + random() * 2.5 + random() * 2.5
+		for _, o in pairs(NPCS) do if o ~= st and o.class == "npc_hunter" then o.next_charge = max(o.next_charge or 0, now + 2 + random() * 2) end end
+		return true
+	end
+	local C, pos, fwd = st.conds, e:GetPos(), e:GetForward()
+	local way = IsValid(en) and en:GetPos() - pos
+	if not way or C.COND_NEW_ENEMY == true or C.COND_LOST_ENEMY == true or C.COND_ENEMY_DEAD == true or way:GetNormalized():Dot(fwd) < 0.25 then go(st, ts, STOP) return nil end
+	st.ideal_yaw = deg(atan2(way.y, way.x)) + (ts.phase == RUN and steer(st, pos) or 0)
+	local d = e:GetSequenceMoveDist(st.seq) * ((b - a) % 1)
+	local up = V(0, 0, st.step or 18)
+	local tr = d > 0 and N.trace_hull(st, pos + up, pos + up + fwd * (d + 1))
+	if tr and tr.Fraction < 1 then
+		local np = E.step_move(st, pos, fwd, d * tr.Fraction)
+		if np then E.npc_set_pos(st, np) end
+		local ends = impact(st, en, tr.Entity, now)
+		if ends == CRASH and ts.phase == START then return false end
+		if ends == CRASH and not (IsValid(tr.Entity) and tr.Entity:IsNPC()) then
+			e:EmitSound("NPC_Hunter.ChargeHitWorld")
+			util.ScreenShake(pos, 16, 4, 1, 400)
+		end
+		if ends then go(st, ts, ends) return nil end
+	elseif d > 0 and not N.auto_move(st, a, b) then
+		go(st, ts, STOP) -- at the edge of a drop
+		return nil
+	end
+	if ts.phase == START and st.seqdone then go(st, ts, RUN) end
+	return nil
+end
+T.TASK_HUNTER_CHARGE = function(st, a, now)
+	if not IsValid(st.enemy) then return false end
+	local lead = N.transition(st, START)
+	st.ts = { anim = true, run = charge, lead = now + (lead or 0) }
+	return nil
+end
+T.TASK_HUNTER_CHARGE_DELAY = function(st, a, now) st.next_charge = now + (tonumber(a) or 0) return true end
 end
 
 -- hunter_flechette, for the hunter and for the weapons of addons that create it. It flies with the velocity it was
@@ -1188,7 +1330,8 @@ M.MC.hunter_flechette = {
 		v = v - V(0, 0, e:GetGravity() * setting("sv_gravity", 600) * dt)
 		local from, owner = e:GetPos(), e:GetOwner()
 		local to = from + v * dt
-		local tr = util.TraceLine({ start = from, endpos = to, mask = MASK_SHOT, filter = function(o) return o ~= e and o ~= owner and o:GetClass() ~= "hunter_flechette" end })
+		-- Its own small box against the whole box of what it meets, not against its limbs.
+		local tr = util.TraceHull({ start = from, endpos = to, mins = V(-1, -1, -1), maxs = V(1, 1, 1), mask = 33570819, filter = { e, owner }, collisiongroup = 13 }) -- MASK_SOLID without the grates
 		if tr.Hit then return hit(e, s, tr, v:GetNormalized(), now) end
 		e:SetPos(to)
 		s.fly.vel = v
