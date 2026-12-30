@@ -738,6 +738,73 @@ fn npcs_rest_between_bursts_like_stock() {
     assert!((lo, hi) == (2.0, 5.0) && (1.2..=2.0).contains(&r), "the police from afar: {lo} to {hi}, {r}");
 }
 
+/// A soldier warns a player that looks away and waits 2 seconds, but only when it has not fired for 3 seconds. The shots it
+/// fires on the run do not count.
+#[test]
+fn soldiers_do_not_stop_firing_to_announce_their_attack() {
+    let _alone = alone();
+    let e = npc_env("npc_announce");
+    e.run::<()>(
+        r#"
+        function N.alive() return true end
+        __lemni_metas.Entity.IsPlayer, __lemni_metas.Entity.Alive = function(e) return e == A end, function() return true end
+        LOOKS = false
+        function AI.looks_at() return LOOKS end
+        ST = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, wdef = setmetatable({ shoot = function() end }, { __index = N.NW.weapon_smg1 }), npcstate = 4 })
+        PUT(A, "player", 400)
+        function FIRE(now, run) ST.firing, ST.firetarget, ST.burst_left, ST.movefire, ST.next_shot, ST.clip = true, A, 1, run, 0, 30 N.fire_tick(ST, now) end
+        -- Whether it goes on to its burst at once.
+        function READY(now) ST.ts = nil return AI.T.TASK_ANNOUNCE_ATTACK(ST, "1", now) == true end
+        "#,
+    );
+    let ready = |code: &str| e.run::<bool>(code);
+    assert!(!ready("return READY(100)"), "its first attack");
+    assert!(ready("return READY(102)"), "it has just warned");
+    assert!(ready("FIRE(102) return READY(104)") && ready("FIRE(104) return READY(106.9)"), "it has just fired");
+    assert!(!ready("return READY(107.1)"), "3 seconds without a shot");
+    assert!(!ready("FIRE(110, true) return READY(110.5)"), "a shot on the run");
+    assert!(ready("LOOKS = true return READY(200)"), "a player that looks at it");
+}
+
+/// A soldier that stands lets the animation of a shot end before the next one: a shotgun shoots every 1.3 seconds, an SMG each
+/// time the soldier thinks. It stays in place until the end of the last one, 0.9 seconds at least with a rocket launcher.
+#[test]
+fn soldiers_let_their_animation_end_between_two_shots() {
+    let _alone = alone();
+    let e = npc_env("npc_shots");
+    e.run::<()>(
+        r#"
+        function N.alive() return true end
+        function N.face() end
+        __lemni_metas.Entity.SetClip1, __lemni_metas.Entity.GetClass = function() end, function() return "gun" end
+        -- Some shots from 100 s on, thinking every 0.1 s: the time from the first to the last, and from there to the end of the task.
+        function BURST(class, weapon, duration, shots)
+            PUT(A, "npc_zombie", 400)
+            local fired, last = 0, nil
+            local gun = setmetatable({ burst = { shots, shots }, shoot = function() fired, last = fired + 1, NOW end }, { __index = N.NW[weapon] })
+            local model = { seqbyact = setmetatable({}, { __index = function() return { 0 } end }), sequences = { { duration = duration, fadeout = 0.2, looping = false } } }
+            local st = PUT(NPC, class, 0, 0, { enemy = A, wdef = gun, weapon = B, clip = 30, m = model, seq = -1, cycle = 0, par = 0, rate = 1 })
+            NOW = 100
+            assert(AI.T.TASK_RANGE_ATTACK1(st, 0, NOW) == nil and st.firing, "it does not shoot")
+            for i = 1, 100 do
+                if st.firing then N.fire_tick(st, NOW) end
+                if AI.run_task(st, "TASK_RANGE_ATTACK1", 0, NOW) then return fired, last - 100, NOW - last end
+                NOW = 100 + i / 10
+            end
+        end
+        "#,
+    );
+    let burst = |code: &str| {
+        let (fired, shots, end): (u32, f64, f64) = e.run(&format!("return BURST({code})"));
+        (fired, (shots * 10.0).round() as i32, (end * 10.0).round() as i32)
+    };
+    assert_eq!(burst("'npc_combine_s', 'weapon_smg1', 0.133, 3"), (3, 2, 0));
+    assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 3"), (3, 26, 13));
+    assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 6"), (6, 65, 13), "a burst of more than 5 seconds");
+    assert_eq!(burst("'npc_combine_s', 'weapon_rpg', 0.133, 1"), (1, 0, 9));
+    assert_eq!(burst("'npc_citizen', 'weapon_shotgun', 1.5, 3"), (3, 14, 0), "the others only wait for their weapon");
+}
+
 /// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy.
 #[test]
 fn npcs_fight_the_nearest_enemy() {
@@ -1355,21 +1422,6 @@ fn soldiers_keep_their_distance() {
         ),
         ("SCHED_COMBAT_FACE".into(), "SCHED_COMBINE_TAKE_COVER1".into())
     );
-    // The rocket leaves at once. The shot of a soldier lasts 0.9 seconds, the one of a citizen ends with it.
-    e.run::<()>(
-        r#"
-        function N.face() end
-        function N.start_burst(st) st.firing = true end
-        function ZOMBIE:GetPos() return Vector(600, 0, 0) end
-        function SHOT(class, after)
-            local st = { class = class, enemy = ZOMBIE, weapon = CITIZEN, wdef = { t = "rpg", rocket = true }, def = {}, conds = {} }
-            AI.T.TASK_RANGE_ATTACK1(st, 0, 10)
-            st.firing = false
-            return AI.run_task(st, "TASK_RANGE_ATTACK1", 0, 10 + after) == true
-        end
-        "#,
-    );
-    assert_eq!(e.run::<(bool, bool, bool)>("return SHOT('npc_combine_s', 0.8), SHOT('npc_combine_s', 0.9), SHOT('npc_citizen', 0.1)"), (false, true, true));
 }
 
 /// Beyond the range of its weapon, an NPC knows it, with one condition below 1024 units and another above. The spawn flag

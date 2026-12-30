@@ -1603,8 +1603,9 @@ T.TASK_DEFER_DODGE = function() return true end
 function AI.announce(st, kind, now)
 	local en = st.enemy
 	if kind == 1 then
-		if not IsValid(en) or not en:IsPlayer() or AI.looks_at(en, st.e) or now - (st.announced or 0) <= 3 then return true end
-		st.announced = now
+		-- Only a soldier that has not fired for a while warns a player that looks away, never between two bursts.
+		if not IsValid(en) or not en:IsPlayer() or AI.looks_at(en, st.e) or now - (st.attacked or 0) <= 3 then return true end
+		st.attacked = now
 		I.emit(st, I.snd_of(st, "alert"))
 	else
 		st.e:EmitSound("npc/combine_soldier/vo/" .. ({ "flush", "extractorislive", "extractoraway" })[random(3)] .. ".wav")
@@ -1891,8 +1892,7 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 	if now < (st.next_fire or 0) then return false end
 	I.start_burst(st, en, now)
 	st.face_target = true
-	-- A soldier stays in place for the time of its launcher (one shot per second), even once the rocket is gone.
-	st.ts = { burst = true, t0 = now, stay = st.wdef.rocket and st.class == "npc_combine_s" and now + 0.9 or now }
+	st.ts = { burst = true, t0 = now }
 	return nil
 end
 T.TASK_RANGE_ATTACK2 = function() return true end
@@ -1994,7 +1994,12 @@ function AI.run_task(st, name, a, now)
 	if ts.forever then return nil end
 	if ts.units then if st.e:GetPos():Distance(ts.from) >= ts.units or not st.moving then I.stop_move(st) return true end return nil end
 	if ts.within then if st.goal and st.goal:Distance(st.e:GetPos()) <= ts.within or not st.moving then return true end return nil end
-	if ts.burst then if not st.firing then return now >= ts.stay or nil end if now - ts.t0 > 5 then st.firing = false return true end return nil end
+	if ts.burst then
+		-- A soldier stays in place until the end of its last shot, even once its rocket is gone.
+		if not st.firing then return st.class ~= "npc_combine_s" or now >= st.next_shot or nil end
+		if now - max(ts.t0, st.next_shot) > 5 then st.firing = false return true end
+		return nil
+	end
 	if ts.melee then
 		local at = st.attack
 		if at and not at.didhit and now >= at.hit then at.didhit = true I.do_melee_hit(st, at) end

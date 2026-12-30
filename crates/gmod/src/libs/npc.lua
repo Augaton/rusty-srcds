@@ -69,7 +69,7 @@ local NW = {
 	weapon_shotgun = { t = "shotgun", pellets = 8, rate = 0.7, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.087, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 6, range = 500, ammo = "Buckshot", model = "models/weapons/w_shotgun.mdl" },
 	weapon_annabelle = { t = "shotgun", acts = "annabelle", rate = 1.5, burst = { 1, 3 }, rest = { 1, 1.5 }, spread = 0.02, sound = "Weapon_Shotgun.NPC_Single", tracer = "Tracer", clip = 2, range = 500, ammo = "357", model = "models/weapons/w_annabelle.mdl" },
 	weapon_crossbow = { t = "ar2", dmg = 20, push = 4200, dmgtype = DMG_BULLET + 4096, rate = 2.0, burst = { 1, 1 }, rest = { 1.5, 2.5 }, spread = 0.0, sound = "Weapon_Crossbow.Single", clip = 1, range = 1024, minrange = 65, ammo = "XBowBolt", model = "models/weapons/w_crossbow.mdl" },
-	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 0.6, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 6000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
+	weapon_rpg = { t = "rpg", rocket = true, dmg = 70, rate = 1, burst = { 1, 1 }, rest = { 4, 4.1 }, sound = "Weapon_RPG.NPC_Single", clip = -1, range = 6000, minrange = 480, ammo = "RPG_Round", model = "models/weapons/w_rocket_launcher.mdl" },
 	weapon_stunstick = { t = "melee", melee = { range = 48, within = 48, lead = true, tool = true, swing = { gun = true, len = 32, mins = { -16, -16, -40 }, maxs = { 16, 16, 16 } }, dmg = { "sk_npc_dmg_stunstick", 40 }, dmgtype = DMG_SLASH, act = "melee", sound = "Weapon_StunStick.Swing", hit = "Weapon_StunStick.Melee_Hit", hitfrac = 0.35, cooldown = 0 }, model = "models/weapons/w_stunbaton.mdl" },
 	weapon_crowbar = { t = "melee", melee = { range = 48, within = 64, lead = true, swing = { gun = true, len = 50, mins = { -16, -16, -16 }, maxs = { 36, 36, 36 } }, dmg = { "sk_npc_dmg_crowbar", 5 }, dmgtype = DMG_CLUB, act = "melee", sound = "Weapon_Crowbar.Single", hit = "Weapon_Crowbar.Melee_Hit", hitfrac = 0.35, cooldown = 0 }, model = "models/weapons/w_crowbar.mdl" },
 }
@@ -2256,7 +2256,8 @@ local function fire_tick(st, now)
 	local wd = st.wdef
 	if not wd then st.firing = false return end
 	shoot_once(st, t, now)
-	if st.movefire then
+	if not st.movefire then st.attacked = now
+	else
 		local g = _G[PROF.GESTURE[wd.t] or ""]
 		if g then st.e:RestartGesture(g) end
 	end
@@ -2271,7 +2272,13 @@ local function fire_tick(st, now)
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
 	local reg = st.reg and st.reg.wd == wd and st.reg
-	st.next_shot = now + (cshot and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1)
+	local rate = cshot and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1
+	-- A soldier that stands starts its animation again with each shot, and lets it end (TASK_RANGE_ATTACK1 in the code of Valve).
+	if st.class == "npc_combine_s" and st.ts and st.ts.burst then
+		play(st, wd.act or "attack", true)
+		rate = max(rate - 0.1, E.act_dur(st))
+	end
+	st.next_shot = now + rate
 	if st.burst_left <= 0 or st.clip == 0 then
 		st.firing = false
 		local rest = reg and reg.rest or cshot and { 1.2, 1.5 } or wd.rest or { 0.3, 0.6 }
@@ -2290,7 +2297,7 @@ local function start_burst(st, target, now, walking)
 	st.burst_left = random(b[1], b[2])
 	st.firing = true
 	st.firetarget = target
-	st.next_shot = max(st.next_shot or 0, now)
+	st.next_shot = st.class == "npc_combine_s" and now or max(st.next_shot or 0, now)
 	st.movefire = walking
 	if not walking and st.npcstate ~= 4 then play(st, (wd.act or "attack")) end
 end
