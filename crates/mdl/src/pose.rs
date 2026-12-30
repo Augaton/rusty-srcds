@@ -394,12 +394,23 @@ impl PoseModel {
         let Some(pd) = (if mi >= 0 { self.pose_params.get(mi as usize) } else { None }) else { return (0, 0.0) };
         let norm = poses.get(mi as usize).copied().unwrap_or(0.0);
         let mut value = norm * (pd.end - pd.start) + pd.start;
+        let keys = r.i32(s + 160).unwrap_or(0) as i64;
         let pstart = r.f32(s + 84 + which * 4).unwrap_or(0.0);
         let pend = r.f32(s + 92 + which * 4).unwrap_or(1.0);
         if pd.looping != 0.0 {
             let wrap = (pstart + pend) / 2.0 + pd.looping / 2.0;
             let shift = pd.looping - wrap;
             value -= pd.looping * ((value + shift) / pd.looping).floor();
+        }
+        // The animations of some sequences are not evenly spread: the head of a human turns by -34, 0 and 25 degrees.
+        if keys != 0 {
+            let first = which * r.i32(s + 68).unwrap_or(1).max(1) as usize;
+            let key = |i: usize| r.f32((s as i64 + keys + (first + i) as i64 * 4) as usize).unwrap_or(0.0);
+            // A sequence has 32 animations at most on an axis. A damaged model can announce billions.
+            let last = group.min(32) - 2;
+            let i = (0..last).find(|&i| value <= key(i + 1)).unwrap_or(last);
+            let (a, b) = (key(i), key(i + 1));
+            return (i, if a != b { ((value - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 });
         }
         let mut t = if pend != pstart { (value - pstart) / (pend - pstart) } else { 0.0 };
         t = t.clamp(0.0, 1.0);
@@ -711,4 +722,34 @@ pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: 
         [0.0; 3]
     };
     Some((tmin, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nod of the citizens: three animations, for -34, 0 and 25 degrees.
+    #[test]
+    fn the_animations_of_a_sequence_stand_at_their_own_keys() {
+        let file = |keys: &[f32]| {
+            let mut d = vec![0u8; 164 + keys.len() * 4];
+            let mut put = |at: usize, v: [u8; 4]| d[at..at + 4].copy_from_slice(&v);
+            put(68, 3i32.to_le_bytes()); // groupsize
+            put(76, 0i32.to_le_bytes()); // paramindex
+            put(84, (-34f32).to_le_bytes()); // paramstart
+            put(92, 25f32.to_le_bytes()); // paramend
+            put(160, if keys.is_empty() { 0 } else { 164i32 }.to_le_bytes()); // posekeyindex
+            keys.iter().enumerate().for_each(|(i, k)| put(164 + i * 4, k.to_le_bytes()));
+            PoseFile { data: Arc::new(d), ani: None, ani_loader: Default::default(), ani_blocks: Vec::new(), bone_map: Vec::new(), file_bone: Vec::new(), model_seq: Vec::new(), bones: Vec::new(), pose_map: vec![0] }
+        };
+        let nod = PoseParamDef { name: "head_pitch".into(), start: -34.0, end: 25.0, looping: 0.0 };
+        let model = PoseModel { files: Vec::new(), seqs: Vec::new(), bones: Vec::new(), bone_names: Vec::new(), pose_params: vec![nod], hitboxes: Vec::new(), autoplay: Vec::new() };
+        let blend = |f: &PoseFile, degrees: f32| {
+            let (i, w) = model.local_pose_param(f, 0, 0, &[(degrees + 34.0) / 59.0]);
+            ((i as f32 + w) * 100.0).round() / 100.0
+        };
+        let keyed = file(&[-34.0, 0.0, 25.0]);
+        assert_eq!([-34.0, -17.0, 0.0, 12.5, 25.0].map(|v| blend(&keyed, v)), [0.0, 0.5, 1.0, 1.5, 2.0]);
+        assert_eq!([-34.0, -4.5, 25.0].map(|v| blend(&file(&[]), v)), [0.0, 1.0, 2.0], "without keys, they are evenly spread");
+    }
 }

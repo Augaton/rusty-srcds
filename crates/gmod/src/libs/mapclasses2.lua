@@ -1270,7 +1270,8 @@ EXPL.input.explode = function(e, s, p, act)
 	end
 	if not hasf(s, 1) and mag > 0 then
 		local owner = s.lkv.ignoredentity and find_by_name(s.lkv.ignoredentity)[1]
-		util.BlastDamage(e, isvalid(act) and act or e, pos, radius, mag)
+		local by = e:GetOwner()
+		util.BlastDamage(e, isvalid(by) and by or e, pos, radius, mag)
 	end
 	if not hasf(s, 16) then util.Decal("Scorch", pos + Vector(0, 0, 8), pos - Vector(0, 0, 32)) end
 	if not hasf(s, 2) then timer.Simple(0.3, function() if isvalid(e) then e:Remove() end end) end

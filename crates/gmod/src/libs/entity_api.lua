@@ -2354,20 +2354,32 @@ function EntityMeta:Spawn(...)
 	end
 	return r
 end
-function I.prop_broken(cls, model, pos, ang, attacker, inflictor, vel, skin, effects, color, scale)
-	local pd = propdata(model)
+function I.prop_broken(cls, model, pos, ang, attacker, prop, vel, skin, effects, color, scale)
+	local pd = I.propdata(model)
 	if pd then
 		local dmg = tonumber(pd.explosive_damage or "") or 0
 		local rad = tonumber(pd.explosive_radius or "") or 0
 		if dmg > 0 and rad > 0 then
+			local at = pos
+			if IsValid(prop) then
+				at = prop:WorldSpaceCenter()
+				prop:SetSaveValue("m_takedamage", 0) -- its own blast does not break it again
+			else
+				prop = game.GetWorld()
+			end
 			local ed = EffectData()
-			ed:SetOrigin(pos)
+			ed:SetOrigin(at)
 			ed:SetMagnitude(dmg)
 			ed:SetScale(1)
 			ed:SetRadius(rad)
 			util.Effect("Explosion", ed)
-			local att = IsValid(attacker) and attacker or game.GetWorld()
-			util.BlastDamage(game.GetWorld(), att, pos, rad, dmg)
+			local d = __lemni_newdmg()
+			d:SetDamage(dmg)
+			d:SetMaxDamage(dmg)
+			d:SetAttacker(attacker ~= NULL and attacker or prop)
+			d:SetInflictor(prop)
+			d:SetDamageType(0x8000040) -- DMG_BLAST, DMG_BLAST_SURFACE
+			util.BlastDamageInfo(d, at, rad)
 		end
 	end
 	local mi = util.PrecacheModel(model) or 0

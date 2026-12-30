@@ -308,7 +308,7 @@ local base_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn()
 	local first = not (STATE[self] and STATE[self].spawned)
 	base_spawn(self)
-	if first and valid(self) and (self:IsNPC() or (self.IsNextBot and self:IsNextBot())) then
+	if first and valid(self) and self:IsNPC() then
 		local i = IDX[self]
 		timer.Simple(0, function()
 			if valid(self) and IDX[self] == i and self:Health() > 0 and self:GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then
@@ -319,6 +319,14 @@ function EntityMeta:Spawn()
 	end
 end
 
+-- A nextbot has no body, and props go through it, until an addon gives it one. Props only hurt it when that body can be moved.
+local base_initshadow = EntityMeta.PhysicsInitShadow
+function EntityMeta:PhysicsInitShadow(movable, turnable)
+	local ok = base_initshadow(self, movable, turnable)
+	if ok and self:IsNextBot() then SHADOWED[IDX[self]] = movable and self or nil end
+	return ok
+end
+
 do
 	local base_think = __lemni_ent_think
 	function __lemni_ent_think(now)
@@ -326,7 +334,7 @@ do
 		add_hooks()
 		for i, e in pairs(SHADOWED) do
 			if not valid(e) or IDX[e] ~= i then SHADOWED[i] = nil
-			elseif e:Health() <= 0 then
+			elseif e:Health() <= 0 and e:IsNPC() then
 				SHADOWED[i] = nil
 				E.setint(i, "physshadow_remove", 1)
 			end

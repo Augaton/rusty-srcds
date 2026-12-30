@@ -30,7 +30,14 @@ local function explode(e)
 	local dmg = e:GetInternalVariable("m_flDamage")
 	local pos = e:GetPos()
 	e:SetSaveValue("m_takedamage", 0)
+	-- The blast of a rocket is an entity of its own, which is said to attack when the rocket has no owner.
+	local blast = attacker == e and s.lights_up and ents.Create("env_explosion") or nil
+	if IsValid(blast) then
+		blast:SetPos(pos)
+		attacker = blast
+	end
 	I.explode(pos, attacker, e, tonumber(dmg) or 0, radius)
+	if IsValid(blast) then blast:Remove() end
 	e:Remove()
 end
 -- Only the damage of the types in `only` counts, the other pushes it.
@@ -168,7 +175,7 @@ MC.rpg_missile = { brushphys = false,
 		fly(e, s, 1, function(_, tr) e:StopSound("Missile.Ignite") if tr.HitSky then e:Remove() else explode(e) end end)
 		e:SetHealth(100)
 		e:SetSaveValue("m_takedamage", 2)
-		s.radius, s.lights_at = 200, CurTime() + 0.3
+		s.radius, s.lights_up, s.lights_at = 200, true, CurTime() + 0.3
 		CONT[e] = true
 	end,
 	damage = function(e, s, d)

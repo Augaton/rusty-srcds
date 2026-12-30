@@ -4626,9 +4626,13 @@ local base_convex = EntityMeta.PhysicsInitConvex
 function EntityMeta:PhysicsInitConvex(pts) base_convex(self, pts) return physinit(self, "physinit_box") end
 local base_mconvex = EntityMeta.PhysicsInitMultiConvex
 function EntityMeta:PhysicsInitMultiConvex(l) base_mconvex(self, l) return physinit(self, "physinit_box") end
-function EntityMeta:PhysicsInitShadow()
+function EntityMeta:PhysicsInitShadow(movable)
 	-- With a bounding box, the shadow is a box of that size, and the entity keeps its solid type and its movement (CBaseEntity::VPhysicsInitShadow).
-	if self:GetSolid() == 2 then return physinit(self, "physinit_shadow") end
+	if self:GetSolid() == 2 then
+		local ok = physinit(self, "physinit_shadow")
+		if ok and not movable then self:GetPhysicsObject():SetMass(50000) end
+		return ok
+	end
 	base_init(self, SOLID_VPHYSICS or 6)
 	return physinit(self, "physinit_mshadow")
 end

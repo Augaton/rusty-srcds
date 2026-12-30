@@ -3033,7 +3033,8 @@ fn a_rocket_that_an_addon_creates_flies_like_stock() {
         for _, k in ipairs({ "SetModel", "SetCollisionBounds", "EmitSound", "StopSound", "SetHealth", "SetSolid", "SetGravity", "SetMoveCollide" }) do EM[k] = function() end end
         GetConVar, GetConVarNumber = function() end, function() return 600 end
         I.missile_smoke = function() end
-        I.explode = function(_, who, with, dmg, radius) BLAST = { dmg, radius } end
+        I.explode = function(_, who, with, dmg, radius) BLAST, WHO = { dmg, radius }, who == OWNER and "owner" or who.blast and "env_explosion" or "rocket" end
+        ents.Create = function(class) assert(class == "env_explosion") return { blast = true, SetPos = function() end, Remove = function() end } end
         local function clear(q) return { Hit = WALL ~= nil and q.endpos.x > WALL, HitPos = q.endpos } end
         util.TraceHull = clear
         util.TraceLine = function(q) LINES = true return clear(q) end
@@ -3075,6 +3076,76 @@ fn a_rocket_that_an_addon_creates_flies_like_stock() {
     near(e.run("launch(true, false) return fly(26)"), [157.0, 0.0, 33.0], "a laser that is off");
     e.run::<()>("R:SetSaveValue('m_flDamage', 50) WALL = 400 fly(60)");
     assert_eq!(e.run::<Vec<f64>>("return BLAST"), [50.0, 200.0], "it explodes with the damage that the addon chose");
+    assert_eq!(e.run::<String>("return WHO"), "owner");
+    assert_eq!(e.run::<String>("launch(false, false) WALL = 400 fly(60) return WHO"), "env_explosion", "nobody owns it");
+}
+
+/// Read on the stock server: the prop is said to hurt, and to attack too when nobody broke it.
+#[test]
+fn a_barrel_blows_up_once_from_its_middle() {
+    let _alone = alone();
+    let e = env("barrel", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        I.E.serial = function() return 1 end
+        I.propdata = function() return { explosive_damage = "120", explosive_radius = "256" } end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        util.PrecacheModel = function() return 0 end
+        util.BlastDamageInfo = function(d, at, radius) BLAST = { d:GetDamage(), radius, at.z, d:GetDamageType() } FROM = { d:GetAttacker(), d:GetInflictor() } end
+        EM.WorldSpaceCenter, EM.SetSaveValue = function() return Vector(0, 0, 22) end, function(_, k, v) SAVED = k .. "=" .. v end
+        BARREL, WHO = __lemni_ent(4, 1, "prop_physics"), __lemni_ent(5, 1, "npc_citizen")
+        function blow(who) I.prop_broken("prop_physics", "models/x.mdl", Vector(0, 0, 0), Angle(0, 0, 0), who, BARREL) end
+        "#,
+    );
+    e.run::<()>("blow(nil)");
+    assert_eq!(e.run::<Vec<f64>>("return BLAST"), [120.0, 256.0, 22.0, 134217792.0]);
+    assert!(e.run::<bool>("return FROM[1] == BARREL and FROM[2] == BARREL and SAVED == 'm_takedamage=0'"));
+    assert!(e.run::<bool>("blow(WHO) return FROM[1] == WHO and FROM[2] == BARREL"));
+}
+
+/// Read on the stock server: props go through a nextbot until an addon gives it a body.
+#[test]
+fn a_nextbot_has_no_body_of_its_own() {
+    let _alone = alone();
+    let e = env("nextbot_body", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_npcfx"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        local HURT, body, later = __lemni_npcfx.shadows, {}, {}
+        I.E.serial = function() return 1 end
+        I.E.get = function(i, k) if k == "phys_valid" then return body[i] ~= nil end end
+        I.E.setint = function(i, k) if k == "physinit_shadow" then body[i] = 85 end return true end
+        IsValid = function(e) return e ~= nil and e ~= NULL and I.IDX[e] ~= 0 end
+        timer.Simple = function(_, f) later[#later + 1] = f end
+        EM.IsNPC, EM.IsNextBot = function(e) return I.IDX[e] == 7 end, function(e) return I.IDX[e] ~= 7 end
+        EM.Health, EM.GetMoveType, EM.GetSolid = function() return 100 end, function() return 11 end, function() return 2 end
+        EM.OBBMins, EM.OBBMaxs = function() return Vector(-16, -16, 0) end, function() return Vector(16, 16, 72) end
+        EM.GetPhysicsObject = function(e) return { SetMass = function(_, m) body[I.IDX[e]] = m end } end
+        -- Its mass, or 0 without a body, and whether props hurt it.
+        function character(i, shadow)
+            local e = __lemni_ent(i, 1, i == 7 and "npc_citizen" or "nextbot")
+            e:Spawn()
+            for _, f in ipairs(later) do f() end
+            later = {}
+            if shadow then e:PhysicsInitShadow(unpack(shadow)) end
+            return { body[i] or 0, HURT[i] == e and 1 or 0 }
+        end
+        "#,
+    );
+    let character = |code: &str| e.run::<Vec<f64>>(&format!("return character({code})"));
+    assert_eq!(character("4"), [0.0, 0.0]);
+    assert_eq!(character("5, {}"), [50000.0, 0.0], "a body that nothing moves");
+    assert_eq!(character("6, { true, false }"), [85.0, 1.0]);
+    assert_eq!(character("7"), [85.0, 1.0], "an NPC");
 }
 
 /// The speeds are those of the stock server: a fifth is left, reflected by the hitbox.

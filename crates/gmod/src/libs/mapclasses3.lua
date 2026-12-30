@@ -116,7 +116,7 @@ local function break_prop(e, s, p, act)
 	local c = e:GetColor()
 	local color = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216
 	if color >= 2147483648 then color = color - 4294967296 end
-	I.prop_broken(CLASSES[e], e:GetModel(), e:GetPos(), e:GetAngles(), act, act, e:GetVelocity(), e:GetSkin(), e:GetEffects(), color, e:GetModelScale())
+	I.prop_broken(CLASSES[e], e:GetModel(), e:GetPos(), e:GetAngles(), nil, e, e:GetVelocity(), e:GetSkin(), e:GetEffects(), color, e:GetModelScale())
 	if valid(e) then e:Remove() end
 end
 PDYN.input["break"] = break_prop

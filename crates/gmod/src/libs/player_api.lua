@@ -817,7 +817,7 @@ local function take_events(self, dmg)
 			local idx = IDX[self] or 0
 			fire("entity_killed", { entindex_killed = idx, entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 			if breakable then
-				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, inflictor, vel0, skin0, eff0, col0, sc0) end
+				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, self, vel0, skin0, eff0, col0, sc0) end
 				fire("break_prop", { entindex = idx, userid = (IsValid(attacker) and attacker:IsPlayer()) and attacker:UserID() or 0 })
 			end
 		end

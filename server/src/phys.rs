@@ -483,6 +483,7 @@ impl Game {
             }
             _ => return false,
         };
+        let (params, pos) = center_on_mass(params, pos, ang);
         let p = self.phys.as_mut().unwrap();
         let Some(b) = p.world.add_body_with(&shape, MotionType::Dynamic, &params, pos, ang, idx as u32) else { return false };
         if !motion {
@@ -1227,4 +1228,31 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         _ => return false,
     }
     true
+}
+
+/// Stock takes a mass centre that is less than 3 millimetres from the origin for the origin, and the body starts where that centre was.
+fn center_on_mass(mut params: BodyParams, pos: [f32; 3], ang: [f32; 3]) -> (BodyParams, [f32; 3]) {
+    const SAME_POINT: f32 = 0.003 / physics::INCHES_TO_METERS;
+    let Some(c) = params.mass_center.filter(|c| c.iter().map(|v| v * v).sum::<f32>() < SAME_POINT * SAME_POINT) else { return (params, pos) };
+    params.mass_center = Some([0.0; 3]);
+    let m = crate::ragdoll::angle_matrix(ang, pos);
+    (params, std::array::from_fn(|k| m[k][0] * c[0] + m[k][1] * c[1] + m[k][2] * c[2] + m[k][3]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Read on the stock server: the grenade of an NPC, a picture frame, an electric box.
+    #[test]
+    fn a_body_starts_on_its_mass_centre_when_both_are_very_near() {
+        let start = |c: [f32; 3], ang| {
+            let (params, pos) = center_on_mass(BodyParams { mass_center: Some(c), ..Default::default() }, [10.0, 0.0, 0.0], ang);
+            (params.mass_center.unwrap(), pos.map(|v| (v * 1000.0).round() / 1000.0))
+        };
+        assert_eq!(start([0.0, 0.0, 0.078], [0.0; 3]), ([0.0; 3], [10.0, 0.0, 0.078]));
+        assert_eq!(start([0.0, 0.0, 0.078], [45.0, 30.0, 0.0]), ([0.0; 3], [10.048, 0.028, 0.055]));
+        assert_eq!(start([0.1087, 0.0, 0.0], [0.0; 3]), ([0.0; 3], [10.109, 0.0, 0.0]));
+        assert_eq!(start([0.1199, 0.0, 0.0], [0.0; 3]), ([0.1199, 0.0, 0.0], [10.0, 0.0, 0.0]));
+    }
 }
