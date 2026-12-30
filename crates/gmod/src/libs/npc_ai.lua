@@ -1159,6 +1159,14 @@ function __lemni_int.E.npc_drops(st, by)
 	end
 end
 end
+-- Whether it could shoot at its enemy from where it stands if it crouched (CouldShootIfCrouching).
+function AI.shoots_low(st)
+	local was = st.crouching
+	st.crouching = true
+	local free = AI.test_shoot(st, st.e:GetPos(), I.body_target(st.enemy, true))
+	st.crouching = was
+	return free
+end
 -- CNPC_Combine::SelectSchedule: fire, then a heavy wound, come before a grenade that is about to explode.
 function AI.select_combine(st)
 	if st.lit and st.e:IsOnFire() then return AI.BURNS.npc_combine_s end
@@ -1194,7 +1202,7 @@ function AI.select_combine(st)
 		if has(st, "COND_LIGHT_DAMAGE") then
 			-- Standing, it crouches or runs to cover. Crouching, it stays there.
 			if not st.crouching then
-				if random(0, 100) < 50 and has(st, "COND_SEE_ENEMY") then st.crouching = true else return "SCHED_TAKE_COVER_FROM_ENEMY" end
+				if random(0, 100) < 50 and AI.shoots_low(st) then __lemni_int.E.posture(st, true) else return "SCHED_TAKE_COVER_FROM_ENEMY" end
 			end
 		end
 		if I.disp(st, en) == D_FR then return AI.select_base(st) end
@@ -1204,6 +1212,7 @@ function AI.select_combine(st)
 				if AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_RANGE_ATTACK1" end
 				-- Others shoot already: a grenade then, or cover.
 				if AI.can_grenade(st) and AI.occupy(st, SLOT.GRENADE1) then return "SCHED_COMBINE_RANGE_ATTACK2" end
+				st.want_low = true
 				return "SCHED_TAKE_COVER_FROM_ENEMY"
 			end
 			return "SCHED_RANGE_ATTACK1"
@@ -1212,7 +1221,7 @@ function AI.select_combine(st)
 		local m = not has(st, "COND_SEE_ENEMY") and st.mem[en]
 		if m and CurTime() - m.last <= 3 and en:GetPos():Distance(V(m.seen.x, m.seen.y, m.seen.z)) <= 256 and AI.can_grenade(st, true) and AI.occupy(st, SLOT.GRENADE1) then return "SCHED_COMBINE_RANGE_ATTACK2" end
 		if has(st, "COND_ENEMY_OCCLUDED") then
-			st.crouching = false
+			__lemni_int.E.posture(st, false)
 			if AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_ESTABLISH_LINE_OF_FIRE" end
 			if en:GetPos():DistToSqr(st.e:GetPos()) > 3000 * 3000 then return "SCHED_ESTABLISH_LINE_OF_FIRE" end
 			st.memory.INCOVER = true
@@ -1256,15 +1265,17 @@ function AI.translate_combine(st, name)
 	elseif name == "SCHED_RANGE_ATTACK1" then
 		if has(st, "COND_NO_PRIMARY_AMMO") or has(st, "COND_LOW_PRIMARY_AMMO") then return AI.translate_combine(st, "SCHED_HIDE_AND_RELOAD") end
 		if AI.can_alt_fire(st) and AI.occupy(st, SLOT.SPECIAL_ATTACK) then return "SCHED_COMBINE_AR2_ALTFIRE" end
-		if st.crouching and I.has_act(st, "ACT_RANGE_ATTACK_SMG1_LOW") then st.crouching = true end
+		if not st.crouching and has(st, "COND_HEAVY_DAMAGE") then st.want_low = nil end
+		-- It only crouches, or stands up again, for an enemy that is more than 256 units away.
+		if (st.crouching or st.want_low) and IsValid(st.enemy) and st.e:GetPos():DistToSqr(st.enemy:GetPos()) > 256 * 256 then __lemni_int.E.posture(st, AI.shoots_low(st)) end
 		return "SCHED_COMBINE_RANGE_ATTACK1"
 	elseif name == "SCHED_VICTORY_DANCE" then return "SCHED_COMBINE_VICTORY_DANCE"
 	elseif name == "SCHED_TAKE_COVER_FROM_BEST_SOUND" and st.class == "npc_combine_s" then return "SCHED_COMBINE_TAKE_COVER_FROM_BEST_SOUND"
 	elseif name == "SCHED_IDLE_STAND" or name == "SCHED_ALERT_STAND" then
 		if st.npcstate == ST_ALERT then return "SCHED_COMBINE_PATROL" end
 	elseif name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then
+		if not st.crouching and IsValid(st.enemy) and AI.shoots_low(st) then __lemni_int.E.posture(st, true) return "SCHED_COMBAT_FACE" end
 		if not has(st, "COND_SEE_ENEMY") then return IsValid(st.enemy) and I.alive(st.enemy) and "SCHED_COMBINE_PATROL_ENEMY" or "SCHED_COMBINE_PATROL" end
-		if not st.crouching then st.crouching = true return "SCHED_COMBAT_FACE" end
 		return "SCHED_COMBINE_TAKE_COVER1"
 	end
 	return name
@@ -1292,7 +1303,7 @@ function AI.select_police(st)
 	local now, gun = CurTime(), has_gun(st)
 	-- Its pistol stays out of sight until it has an enemy; without that animation, the pistol is just there.
 	if st.undrawn then
-		if st.weapon ~= st.undrawn or st.cur and st.cur.name == "SCHED_METROPOLICE_DRAW_PISTOL" then I.E.draw_pistol(st) else return "SCHED_METROPOLICE_DRAW_PISTOL" end
+		if st.weapon ~= st.undrawn or st.cur and st.cur.name == "SCHED_METROPOLICE_DRAW_PISTOL" then __lemni_int.E.draw_pistol(st) else return "SCHED_METROPOLICE_DRAW_PISTOL" end
 	end
 	if gun and (st.clip or st.wdef.clip or 0) <= 5 and st.e:Health() <= st.e:GetMaxHealth() * 0.75 then return "SCHED_HIDE_AND_RELOAD" end
 	if has(st, "COND_NO_PRIMARY_AMMO") then return "SCHED_RELOAD" end
@@ -1674,7 +1685,7 @@ function AI.announce(st, kind, now)
 	else
 		st.e:EmitSound("npc/combine_soldier/vo/" .. ({ "flush", "extractorislive", "extractoraway" })[random(3)] .. ".wav")
 	end
-	play(st, "angry")
+	play(st, st.crouching and "ACT_COWER" or "angry")
 	st.ts = { until_t = now + 2, until_seen = true }
 	return nil
 end
@@ -1770,7 +1781,7 @@ local function los_task(flank)
 		return ok
 	end
 end
-T.TASK_COMBINE_SET_STANDING = function(st, a) st.crouching = tonumber(a) ~= 1 return true end
+T.TASK_COMBINE_SET_STANDING = function(st, a) __lemni_int.E.posture(st, tonumber(a) ~= 1) return true end
 T.TASK_GET_PATH_TO_ENEMY_LOS = los_task(nil)
 T.TASK_GET_PATH_TO_ENEMY_LKP_LOS = los_task(nil)
 -- Straight at the enemy, if nothing stops it before it is near enough for its weapon.
@@ -1856,7 +1867,7 @@ T.TASK_WAIT_UNTIL_NO_DANGER_SOUND = function(st) st.ts = { danger = true } retur
 T.TASK_PC_WAITOUT_MORTAR = T.TASK_WAIT_UNTIL_NO_DANGER_SOUND
 T.TASK_GET_PATH_TO_BESTSOUND = function() return false end
 T.TASK_GET_PATH_TO_BESTSCENT = function() return false end
-local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.crouching = false st.run = run
+local function run_task(run) return function(st) if not st.route and not st.moving then return true end st.run = run
 	-- A zombine walks, except when it sprints.
 	if st.def.norun or st.class == "npc_zombine" and CurTime() >= (st.sprint_until or 0) then st.run = false end return true end end
 T.TASK_RUN_PATH = run_task(true)

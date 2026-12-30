@@ -80,14 +80,17 @@ local BASEACT = {
 	attack = { "ACT_RANGE_ATTACK_SMG1", "ACT_RANGE_ATTACK1", "ACT_IDLE_ANGRY" }, melee = { "ACT_MELEE_ATTACK1", "ACT_MELEE_ATTACK_SWING" }, reload = { "ACT_RELOAD" },
 	leap = { "ACT_RANGE_ATTACK1", "ACT_JUMP" }, fly = { "ACT_FLY", "ACT_IDLE" }, cower = { "ACT_COWER", "ACT_IDLE" }, land = { "ACT_LAND", "ACT_IDLE" },
 	zap = { "ACT_RANGE_ATTACK1" }, flee = { "ACT_RUN_PROTECTED", "ACT_RUN_PANICKED", "ACT_RUN", "ACT_WALK" },
+	idle_low = { "ACT_CROUCHIDLE" }, attack_low = { "ACT_RANGE_ATTACK_SMG1_LOW" }, reload_low = { "ACT_RELOAD_LOW" },
 }
+-- What a crouched NPC plays instead, when its model has it.
+local LOW = { idle = "idle_low", angry = "idle_low", attack = "attack_low", reload = "reload_low" }
 local WACT = {
-	pistol = { walk_aim = { "ACT_WALK_AIM_PISTOL" }, run_aim = { "ACT_RUN_AIM_PISTOL" }, idle = { "ACT_IDLE_PISTOL" }, angry = { "ACT_IDLE_ANGRY_PISTOL", "ACT_RANGE_ATTACK_PISTOL" }, walk = { "ACT_WALK_PISTOL" }, run = { "ACT_RUN_PISTOL" }, attack = { "ACT_RANGE_ATTACK_PISTOL" }, reload = { "ACT_RELOAD_PISTOL" } },
+	pistol = { walk_aim = { "ACT_WALK_AIM_PISTOL" }, run_aim = { "ACT_RUN_AIM_PISTOL" }, idle = { "ACT_IDLE_PISTOL" }, angry = { "ACT_IDLE_ANGRY_PISTOL", "ACT_RANGE_ATTACK_PISTOL" }, walk = { "ACT_WALK_PISTOL" }, run = { "ACT_RUN_PISTOL" }, attack = { "ACT_RANGE_ATTACK_PISTOL" }, reload = { "ACT_RELOAD_PISTOL" }, attack_low = { "ACT_RANGE_ATTACK_PISTOL_LOW", "ACT_RANGE_ATTACK_AR2_LOW" } },
 	smg = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
 	ar2 = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SMG1_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_AR2", "ACT_WALK_RIFLE" }, run = { "ACT_RUN_AR2", "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_AR2", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
-	shotgun = { walk_aim = { "ACT_WALK_AIM_SHOTGUN", "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_SHOTGUN", "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SHOTGUN", "ACT_IDLE_SHOTGUN_AGITATED", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SHOTGUN", "ACT_RELOAD_SMG1" } },
-	annabelle = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" } },
-	rpg = { idle = { "ACT_IDLE_RPG" }, angry = { "ACT_IDLE_ANGRY_RPG" }, walk = { "ACT_WALK_RPG" }, run = { "ACT_RUN_RPG" }, attack = { "ACT_RANGE_ATTACK_RPG" } },
+	shotgun = { walk_aim = { "ACT_WALK_AIM_SHOTGUN", "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_SHOTGUN", "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SHOTGUN", "ACT_IDLE_SHOTGUN_AGITATED", "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SHOTGUN", "ACT_RELOAD_SMG1" }, attack_low = { "ACT_RANGE_ATTACK_SHOTGUN_LOW" } },
+	annabelle = { walk_aim = { "ACT_WALK_AIM_RIFLE" }, run_aim = { "ACT_RUN_AIM_RIFLE" }, idle = { "ACT_IDLE_SHOTGUN_RELAXED", "ACT_IDLE_SMG1" }, angry = { "ACT_IDLE_ANGRY_SMG1" }, walk = { "ACT_WALK_RIFLE" }, run = { "ACT_RUN_RIFLE" }, attack = { "ACT_RANGE_ATTACK_SHOTGUN", "ACT_RANGE_ATTACK_SMG1" }, reload = { "ACT_RELOAD_SMG1" }, attack_low = { "ACT_RANGE_ATTACK_SHOTGUN_LOW" } },
+	rpg = { idle = { "ACT_IDLE_RPG" }, angry = { "ACT_IDLE_ANGRY_RPG" }, walk = { "ACT_WALK_RPG" }, run = { "ACT_RUN_RPG" }, attack = { "ACT_RANGE_ATTACK_RPG" }, idle_low = { "ACT_RANGE_AIM_AR2_LOW" } },
 	melee = { angry = { "ACT_IDLE_ANGRY_MELEE" }, melee = { "ACT_MELEE_ATTACK_SWING", "ACT_MELEE_ATTACK1" } },
 }
 
@@ -239,6 +242,8 @@ end
 local function act_entry(st, key)
 	local m = st.m
 	if not m then return nil end
+	local low = st.crouching and LOW[key] and act_entry(st, LOW[key])
+	if low then return low end
 	local cache = model_acts(m)
 	local ck = (st.wtype or "") .. "|" .. ((st.def and st.def.norun and key == "run") and "nr" or "") .. key
 	local e = cache[ck]
@@ -313,6 +318,8 @@ local function play(st, key, force, rate)
 		if rate then set_rate(st, rate) end
 		return true
 	end
+	-- To walk or run, it stands up (CAI_BaseNPC::OnChangeActivity).
+	if st.crouching and (key == "run" or key == "run_aim" or key == "walk") then E.posture(st, false) end
 	local en = act_entry(st, key)
 	if not en then return false end
 	st.actkey = key
@@ -322,6 +329,16 @@ local function play(st, key, force, rate)
 	return true
 end
 local function has_act(st, key) return act_entry(st, key) ~= nil end
+-- Crouch and Stand of CAI_BaseNPC, for those with CAP_DUCK. A crouched NPC sees from 40 units above the ground, shoots from
+-- 36, and its next animation is a low one. Its box stays the same.
+function E.posture(st, low)
+	low = (low or st.force_low) and bit.band(st.caps or 0, 134217728) ~= 0 or false
+	if not low then st.want_low = nil end
+	if low == (st.crouching or false) then return end
+	st.crouching, st.actkey = low, nil
+	if low then st.eye_high, st.eye = st.eye, 40 else st.eye, st.eye_high = st.eye_high, nil end
+	setprop(st.idx, "m_vecViewOffset[2]", st.eye)
+end
 -- Plays the gesture of an activity that only the model names, over the current animation. Returns how long it lasts.
 function E.gesture(st, name)
 	local en = act_entry(st, name)
@@ -2043,8 +2060,8 @@ end
 E.GUN_Z = { npc_vortigaunt = 48, npc_antlionguard = 30, npc_hunter = 83, npc_strider = -105 }
 for _, c in ipairs({ "npc_zombie", "npc_zombie_torso", "npc_fastzombie", "npc_fastzombie_torso", "npc_poisonzombie", "npc_zombine", "npc_headcrab", "npc_headcrab_fast", "npc_headcrab_black", "npc_headcrab_poison", "npc_antlion", "npc_antlion_worker", "npc_manhack", "npc_cscanner", "npc_clawscanner", "npc_rollermine", "npc_helicopter", "npc_combinegunship", "npc_crow", "npc_pigeon", "npc_seagull", "npc_gman", "npc_dog" }) do E.GUN_Z[c] = 0 end
 function E.gun_at(st)
-	if st.class == "npc_combine_s" then return st.wdef and st.wdef.t == "shotgun" and 36 or 57, 8 end
-	return E.GUN_Z[st.class] or 55, 0
+	if st.class == "npc_combine_s" then return (st.crouching or st.wdef and st.wdef.t == "shotgun") and 36 or 57, 8 end
+	return st.crouching and 36 or E.GUN_Z[st.class] or 55, 0
 end
 local function muzzle_pos(st)
 	local e = st.e
@@ -4372,8 +4389,8 @@ function NPCMeta:SetExpression(s) return 0 end
 function NPCMeta:ClearExpression() end
 function NPCMeta:ExitScriptedSequence() end
 function NPCMeta:GetBestSoundHint() return nil end
-function NPCMeta:IsCrouching() return false end
-function NPCMeta:SetForceCrouch() end
+function NPCMeta:IsCrouching() local st = npc_st(self) return st ~= nil and st.crouching == true end
+function NPCMeta:SetForceCrouch(on) local st = npc_st(self) if st then st.force_low = on and true or nil E.posture(st, on) end end
 function NPCMeta:GetViewOffset() return V(0, 0, num(self, "viewoffset_z", 64)) end
 function NPCMeta:SetViewOffset(v) local i = IDX[self] if i then setprop(i, "m_vecViewOffset[2]", v.z) local st = npc_st(self) if st then st.eye = v.z end end end
 function NPCMeta:UseActBusyBehavior() return false end

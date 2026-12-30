@@ -1502,6 +1502,7 @@ fn npcs_turn_before_they_walk() {
     for (code, want) in [
         ("'npc_zombie', {}", "SCHED_COMBAT_FACE"), ("'npc_zombie', { COND_SEE_ENEMY = true }", "SCHED_CHASE_ENEMY"), ("'npc_zombie', { COND_ENEMY_OCCLUDED = true }", "SCHED_CHASE_ENEMY"),
         ("'npc_zombie', { COND_SEE_ENEMY = true, COND_CAN_MELEE_ATTACK1 = true }", "SCHED_MELEE_ATTACK1"), ("'npc_metropolice', {}, { undrawn = B, weapon = B }", "SCHED_METROPOLICE_DRAW_PISTOL"),
+        ("'npc_metropolice', {}, { undrawn = B, weapon = A }", "SCHED_CHASE_ENEMY"),
         ("'npc_metropolice', {}", "SCHED_CHASE_ENEMY"), ("'npc_hunter', { COND_SEE_ENEMY = true }", "SCHED_HUNTER_CHANGE_POSITION"),
         ("'npc_hunter', { COND_SEE_ENEMY = true, COND_CAN_RANGE_ATTACK1 = true }", "SCHED_HUNTER_RANGE_ATTACK2"), ("'npc_hunter', { COND_SEE_ENEMY = true, COND_TOO_FAR_TO_ATTACK = true }", "SCHED_HUNTER_CHASE_ENEMY"),
     ] {
@@ -1718,6 +1719,7 @@ fn soldiers_keep_their_distance() {
         function IsValid(e) return e ~= nil and e ~= NULL end
         N.NPCS[ZOMBIE:EntIndex()] = { e = ZOMBIE, class = "npc_zombie", melee = {}, conds = {} }
         N.NPCS[CITIZEN:EntIndex()] = { e = CITIZEN, class = "npc_citizen", weapon = CITIZEN, wdef = { t = "ar2" }, conds = {} }
+        function AI.shoots_low() return false end
         function PICK(name, enemy, conds) return AI.translate_combine({ class = "npc_combine_s", enemy = enemy, conds = conds or {}, npcstate = 3 }, name) end
         "#,
     );
@@ -1731,13 +1733,99 @@ fn soldiers_keep_their_distance() {
         let alive = "function N.alive() return false end ";
         assert_eq!(e.run::<String>(&format!("{alive} return PICK('{name}', {enemy})")), want, "{name} against {enemy}");
     }
-    // Without a place to shoot from, it crouches first, then takes cover.
+}
+
+/// A soldier crouches when it is hit, one time out of two, or when others of its squad take the places to shoot, and only
+/// where it can still shoot. It then sees and shoots from lower, plays low animations, and stands up to run.
+#[test]
+fn soldiers_crouch_like_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_crouch");
+    e.run::<()>(
+        r#"
+        local E = I.E
+        VIEW = nil
+        E.setnum = function(_, k, v) if k == "prop:m_vecViewOffset[2]" then VIEW = v end end
+        function N.alive() return true end
+        function N.disp() return D_HT end
+        function N.body_target(e) return e:GetPos() end
+        FREE = true
+        function AI.test_shoot(st) return FREE and (not st.crouching or FREE == true) end
+        PUT(A, "npc_citizen", 400)
+        CAP_LOW = 134217728
+        function SOLDIER(conds, more)
+            local st = PUT(NPC, "npc_combine_s", 0, 0, { enemy = A, npcstate = 3, caps = CAP_LOW, eye = 66 })
+            for _, c in ipairs(conds or {}) do st.conds["COND_" .. c] = true end
+            for k, v in pairs(more or {}) do st[k] = v end
+            return st
+        end
+        -- How many times out of 400 a soldier under these conditions crouches, and how many times it runs to cover.
+        function OUT_OF_400(...)
+            local low, cover = 0, 0
+            for _ = 1, 400 do
+                local st = SOLDIER({ ... })
+                local sched = AI.select_combine(st)
+                if st.crouching then low = low + 1 end
+                if sched == "SCHED_TAKE_COVER_FROM_ENEMY" then cover = cover + 1 end
+            end
+            return low, cover
+        end
+        -- What becomes of an attack: the posture, and whether it still wants to crouch.
+        function ATTACK(dist, conds, more, low)
+            POS[A] = Vector(dist, 0, 0)
+            local st = SOLDIER(conds, more)
+            if low then E.posture(st, true) end
+            assert(AI.translate_combine(st, "SCHED_RANGE_ATTACK1") == "SCHED_COMBINE_RANGE_ATTACK1")
+            POS[A] = Vector(400, 0, 0)
+            return (st.crouching and "low" or "high") .. (st.want_low and " wants" or "")
+        end
+        "#,
+    );
+    let heights = |code: &str| e.run::<(bool, f64, f64, f64)>(&format!("local st = SOLDIER() {code} return NPC:IsCrouching(), st.eye, VIEW or 0, (I.E.gun_at(st))"));
+    assert_eq!(heights(""), (false, 66.0, 0.0, 57.0));
+    assert_eq!(heights("I.E.posture(st, true)"), (true, 40.0, 40.0, 36.0));
+    assert_eq!(heights("I.E.posture(st, true) I.E.posture(st, true) I.E.posture(st, false)"), (false, 66.0, 66.0, 57.0));
+    assert_eq!(heights("st.caps = 0 I.E.posture(st, true)").0, false, "legs that do not bend");
+    assert_eq!(heights("NPC:SetForceCrouch(true) I.E.posture(st, false)").0, true, "an addon holds it down");
+    assert_eq!(heights("NPC:SetForceCrouch(true) NPC:SetForceCrouch(false)"), (false, 66.0, 66.0, 57.0));
+
+    let (low, cover): (i32, i32) = e.run("return OUT_OF_400('SEE_ENEMY', 'CAN_RANGE_ATTACK1', 'LIGHT_DAMAGE')");
+    assert!((140..260).contains(&low) && low + cover == 400, "{low} times low and {cover} to cover");
+    assert_eq!(e.run::<(i32, i32)>("FREE = 1 local a, b = OUT_OF_400('SEE_ENEMY', 'CAN_RANGE_ATTACK1', 'LIGHT_DAMAGE') FREE = true return a, b"), (0, 400), "a low wall in front of it");
+    assert_eq!(e.run::<bool>("local st = SOLDIER({ 'ENEMY_OCCLUDED' }) I.E.posture(st, true) AI.select_combine(st) return NPC:IsCrouching()"), false, "its enemy is hidden");
+
+    for (code, want) in [
+        ("400, {}", "high"),
+        ("400, {}, { want_low = true }", "low wants"),
+        ("400, { 'HEAVY_DAMAGE' }, { want_low = true }", "high"),
+        ("200, {}, { want_low = true }", "high wants"),
+        ("400, {}, nil, true", "low"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return ATTACK({code})")), want, "{code}");
+    }
+    assert_eq!(e.run::<(String, String)>("FREE = 1 local a, b = ATTACK(400, {}, nil, true), ATTACK(200, {}, nil, true) FREE = true return a, b"), ("high".into(), "low".into()), "it stands up behind a low wall, but not for a near enemy");
+
+    // Without a place to shoot from, it crouches first, then takes cover; where it cannot, it goes on its way.
+    let lost = "AI.translate_combine(st, 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE')";
+    assert_eq!(e.run::<(String, String)>(&format!("local st = SOLDIER({{ 'SEE_ENEMY' }}) return {lost}, {lost}")), ("SCHED_COMBAT_FACE".into(), "SCHED_COMBINE_TAKE_COVER1".into()));
+    assert_eq!(e.run::<String>(&format!("FREE = false local st = SOLDIER() local s = {lost} FREE = true return s")), "SCHED_COMBINE_PATROL_ENEMY");
+
+    let played: Vec<String> = e.run(
+        r#"
+        local seqs, by = {}, {}
+        for i, a in ipairs({ "ACT_IDLE_ANGRY_SMG1", "ACT_CROUCHIDLE", "ACT_RANGE_ATTACK_SMG1", "ACT_RANGE_ATTACK_SMG1_LOW", "ACT_RELOAD", "ACT_RELOAD_LOW", "ACT_RUN_RIFLE", "ACT_MELEE_ATTACK1" }) do seqs[i] = { looping = true } by[a:lower()] = { i - 1 } end
+        local st = SOLDIER({}, { wtype = "smg", m = { sequences = seqs, seqbyact = by }, seq = -1, cycle = 0, par = 0, rate = 1 })
+        local o = {}
+        local function play(key) N.play(st, key) o[#o + 1] = st.actname .. (st.crouching and " low" or "") end
+        play("angry") play("attack") play("reload")
+        I.E.posture(st, true)
+        play("reload") play("angry") play("attack") play("melee") play("run") play("angry")
+        return o
+        "#,
+    );
     assert_eq!(
-        e.run::<(String, String)>(
-            "local st = { class = 'npc_combine_s', enemy = ZOMBIE, conds = { COND_SEE_ENEMY = true }, npcstate = 3 }
-            return AI.translate_combine(st, 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE'), AI.translate_combine(st, 'SCHED_FAIL_ESTABLISH_LINE_OF_FIRE')"
-        ),
-        ("SCHED_COMBAT_FACE".into(), "SCHED_COMBINE_TAKE_COVER1".into())
+        played,
+        ["ACT_IDLE_ANGRY_SMG1", "ACT_RANGE_ATTACK_SMG1", "ACT_RELOAD", "ACT_RELOAD_LOW low", "ACT_CROUCHIDLE low", "ACT_RANGE_ATTACK_SMG1_LOW low", "ACT_MELEE_ATTACK1 low", "ACT_RUN_RIFLE", "ACT_IDLE_ANGRY_SMG1"]
     );
 }
 
