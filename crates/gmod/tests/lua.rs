@@ -921,8 +921,75 @@ fn grigori_empties_his_clip() {
     for (code, want) in [("'npc_citizen', 12, 3", "enough"), ("'npc_citizen', 11, 3", "low"), ("'npc_monk', 1, 3", "enough"), ("'npc_monk', 1, 2", "low"), ("'npc_monk', 0, 3", "none")] {
         assert_eq!(e.run::<String>(&format!("return AMMO({code})")), want, "{code}");
     }
-    let cut: bool = e.run("return AI.defs[AI.translate_companion({ class = 'npc_monk' }, 'SCHED_RANGE_ATTACK1')].ints.COND_NO_PRIMARY_AMMO == true");
+    let cut: bool = e.run("return AI.defs[AI.CLASS.npc_monk.translate({ e = NPC, class = 'npc_monk' }, 'SCHED_RANGE_ATTACK1')].ints.COND_NO_PRIMARY_AMMO == true");
     assert!(!cut, "his last shot lets its animation end");
+}
+
+/// Grigori backs away from an enemy within 180 units, unless he stands 24 units above it, and ends one run before the next.
+#[test]
+fn grigori_backs_away_from_an_enemy() {
+    let _alone = alone();
+    let e = npc_env("npc_back_away");
+    e.run::<()>(
+        r#"
+        function PICK(name, dist, up, more)
+            PUT(A, "npc_zombie", dist)
+            local st = PUT(NPC, "npc_monk", 0, 0, { enemy = A })
+            POS[NPC] = Vector(0, 0, up)
+            for k, v in pairs(more or {}) do st[k] = v end
+            return AI.CLASS.npc_monk.translate(st, name)
+        end
+        -- The end of a run lasts 0.7 seconds, and nothing leads from another pose to the one that he stands in.
+        function N.transition(st) return st.si.speed > 5 and 0.7 or nil end
+        STILL, RAN = { si = { speed = 0 } }, { si = { speed = 200 } }
+        "#,
+    );
+    let shoot = "SCHED_RANGE_ATTACK1";
+    for (code, want) in [
+        (format!("'{shoot}', 170, 0, STILL"), "SCHED_MOVE_AWAY"),
+        (format!("'{shoot}', 190, 0, STILL"), "SCHED_MONK_RANGE_ATTACK1"),
+        (format!("'{shoot}', 100, 23, STILL"), "SCHED_MOVE_AWAY"),
+        (format!("'{shoot}', 100, 24, STILL"), "SCHED_MONK_RANGE_ATTACK1"),
+        (format!("'{shoot}', 170, 0, RAN"), "SCHED_COMBAT_FACE"),
+        ("'SCHED_HIDE_AND_RELOAD', 170, 0".into(), "SCHED_MONK_BACK_AWAY_AND_RELOAD"),
+        ("'SCHED_HIDE_AND_RELOAD', 190, 0".into(), "SCHED_RELOAD"),
+        ("'SCHED_MOVE_AWAY_FAIL', 170, 0".into(), "SCHED_MONK_BACK_AWAY_FROM_ENEMY"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return PICK({code})")), want, "{code}");
+    }
+    // With nowhere to go, he shoots from where he is. He never reloads a weapon that still has ammunition.
+    let stuck = "return AI.CLASS.npc_monk.fail({ conds = { COND_CAN_RANGE_ATTACK1 = SEEN } }, 'SCHED_MONK_BACK_AWAY_FROM_ENEMY')";
+    assert_eq!(e.run::<Option<String>>(&stuck.replace("SEEN", "true")).as_deref(), Some("SCHED_MONK_RANGE_ATTACK1"));
+    assert_eq!(e.run::<Option<String>>(&stuck.replace("SEEN", "false")), None);
+    assert!(e.run::<bool>("return AI.T.TASK_RELOAD({ class = 'npc_monk', clip = 1, wdef = { clip = 45 } }, 0, 100)"));
+}
+
+/// An NPC that backs into a wall goes on along it, and stays where it is when that leads nowhere.
+#[test]
+fn npcs_back_away_along_a_wall() {
+    let _alone = alone();
+    let e = npc_env("npc_back_wall");
+    e.run::<()>(
+        r#"
+        -- A wall 55 units behind the NPC, that turns a little to one side, with FREE units of floor along it.
+        function AINET.move_limit(_, _, x, y, z, tx, ty)
+            local total = math.sqrt((tx - x) ^ 2 + (ty - y) ^ 2)
+            if x > -50 then return { ok = false, x = -55, y = 0, z = z, nx = 0.995, ny = 0.0995, total = total, obstructed = total - 55 } end
+            local go = math.min(FREE, total)
+            return { ok = go == total, x = x + (tx - x) * go / total, y = y + (ty - y) * go / total, z = z, nx = 0, ny = 0, total = total, obstructed = total - go }
+        end
+        function BACK(free, least, slide)
+            FREE = free
+            local to = AI.vector_goal(PUT(NPC, "npc_citizen", 0), Vector(-1, 0, 0), 120, least, slide)
+            return to and math.floor(to.x + 0.5), to and math.floor(to.y + 0.5)
+        end
+        "#,
+    );
+    let back = |code: &str| e.run::<(Option<f64>, Option<f64>)>(&format!("return BACK({code})"));
+    assert_eq!(back("500, 36, true"), (Some(-61.0), Some(65.0)), "along the wall, for the rest of the way");
+    assert_eq!(back("500, 36, false"), (Some(-55.0), Some(0.0)), "up to the wall");
+    assert_eq!(back("500, 60, false"), (None, None), "too near");
+    assert_eq!(back("20, 120, true"), (None, None), "a corner");
 }
 
 /// A model without bones: its nodes, its sequences with their entry and exit nodes, the way from each node to the others, and the

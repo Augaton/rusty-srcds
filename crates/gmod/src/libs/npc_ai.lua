@@ -184,6 +184,9 @@ local SCHED_DEFS = {
 	SCHED_CITIZEN_HEAL = { t = { { "TASK_GET_PATH_TO_TARGET", "0" }, { "TASK_MOVE_TO_TARGET_RANGE", "50" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_CIT_HEAL", "0" } }, i = {  } },
 	SCHED_CITIZEN_HEAL_TOSS = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_CIT_HEAL_TOSS", "0" } }, i = {  } },
 	SCHED_MONK_RANGE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_RANGE_ATTACK1", "0" } }, i = { "COND_HEAVY_DAMAGE", "COND_ENEMY_OCCLUDED", "COND_HEAR_DANGER", "COND_WEAPON_BLOCKED_BY_FRIEND", "COND_WEAPON_SIGHT_OCCLUDED" } },
+	SCHED_MONK_BACK_AWAY_FROM_ENEMY = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_STORE_ENEMY_POSITION_IN_SAVEPOSITION", "0" }, { "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION", "0" }, { "TASK_WALK_PATH_TIMED", "4.0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" } }, i = { "COND_NEW_ENEMY", "COND_ENEMY_DEAD" } },
+	SCHED_MONK_BACK_AWAY_AND_RELOAD = { t = { { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_MONK_NORMAL_RELOAD" }, { "TASK_STOP_MOVING", "0" }, { "TASK_STORE_ENEMY_POSITION_IN_SAVEPOSITION", "0" }, { "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION", "0" }, { "TASK_WALK_PATH_TIMED", "2.0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_RELOAD", "0" } }, i = { "COND_ENEMY_DEAD" } },
+	SCHED_MONK_NORMAL_RELOAD = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_RELOAD", "0" } }, i = { "COND_HEAR_DANGER" } },
 	SCHED_CITIZEN_RANGE_ATTACK1_RPG = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_RANGE_ATTACK1", "0" }, { "TASK_CIT_RPG_AUGER", "1" } }, i = {  } },
 	SCHED_CITIZEN_STRIDER_RANGE_ATTACK1_RPG = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_WAIT", "1" }, { "TASK_RANGE_ATTACK1", "0" }, { "TASK_CIT_RPG_AUGER", "1" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_TAKE_COVER_FROM_ENEMY" } }, i = {  } },
 	SCHED_CITIZEN_PATROL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "901024" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_WAIT", "3" }, { "TASK_WAIT_RANDOM", "3" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_CITIZEN_PATROL" } }, i = { "COND_ENEMY_DEAD", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_HEAR_DANGER", "COND_NEW_ENEMY" } },
@@ -562,17 +565,34 @@ function AI.find_lateral_los(st, threat)
 	return nil
 end
 
+-- Where an NPC gets when it walks `dist` units in a direction, `least` at the very least. With `slide`, it goes on along what
+-- stops it (CAI_Navigator::FindVectorGoal).
+function AI.vector_goal(st, dir, dist, least, slide)
+	local p, pos = AI.p(st), st.e:GetPos()
+	local to = pos + dir * dist
+	local mt = __lemni_ainet.move_limit(p, 0, pos.x, pos.y, pos.z, to.x, to.y, to.z, MASK_NPCSOLID, -1)
+	if not mt.ok then
+		local got = dist - mt.obstructed
+		if slide and (mt.nx ~= 0 or mt.ny ~= 0) then
+			local side = dir.x * mt.ny - dir.y * mt.nx
+			local along = V(mt.ny * side, -mt.nx * side, 0)
+			along:Normalize()
+			along = along * (dist - got)
+			mt = __lemni_ainet.move_limit(p, 0, mt.x, mt.y, mt.z, mt.x + along.x, mt.y + along.y, mt.z, MASK_NPCSOLID, -1)
+			got = dist - mt.obstructed
+		end
+		if got < least + 0.01 then return nil end
+	end
+	return V(mt.x, mt.y, mt.z)
+end
 function AI.find_backaway(st, threat)
 	local pos = st.e:GetPos()
 	local away = (pos - threat)
 	away.z = 0
 	away:Normalize()
 	local p = AI.p(st)
-	for _, d in ipairs({ 120, (st.maxs.x - st.mins.x) * 4 }) do
-		local to = pos + away * d
-		local mt = __lemni_ainet.move_limit(p, 0, pos.x, pos.y, pos.z, to.x, to.y, to.z, MASK_NPCSOLID, -1)
-		if mt.ok or mt.total - mt.obstructed >= d * 0.5 then return V(mt.x, mt.y, mt.z) end
-	end
+	local far = AI.vector_goal(st, away, 120, 120, true)
+	if far then return far end
 	if __lemni_ainet.loaded() then
 		local my = __lemni_ainet.nearest(p, pos.x, pos.y, pos.z, true)
 		if my >= 0 then
@@ -586,7 +606,8 @@ function AI.find_backaway(st, threat)
 			end
 		end
 	end
-	return nil
+	local width = st.maxs.x - st.mins.x
+	return AI.vector_goal(st, away, width * 4, width * 2, true)
 end
 
 local HINTS, HINTS_N = nil, -1
@@ -1621,8 +1642,6 @@ function AI.translate_companion(st, name)
 		-- Out of a fight, those with less than half a clip reload in turn.
 		local size = has_gun(st) and st.wdef.clip or 0
 		if size > 0 and (st.clip or size) < size * 0.5 and AI.occupy(st, SLOT.EXCLUSIVE_RELOAD) then return "SCHED_RELOAD" end
-	-- His last shot does not cut its animation short.
-	elseif name == "SCHED_RANGE_ATTACK1" and st.class == "npc_monk" then return "SCHED_MONK_RANGE_ATTACK1"
 	elseif name == "SCHED_RANGE_ATTACK1" then
 		if CurTime() < (st.next_fire or 0) or not AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_STANDOFF" end
 	-- With nowhere to run, it shoots.
@@ -1633,6 +1652,22 @@ end
 AI.CLASS = {}
 for c in pairs(COMPANION) do
 	AI.CLASS[c] = { select = AI.flee_or(AI.select_companion), translate = AI.translate_companion }
+end
+-- Grigori backs away from an enemy within 180 units, and shoots or reloads as he goes. He holds his ground when he stands at
+-- least 24 units above it, or when he has nowhere to go.
+AI.CLASS.npc_monk.translate = function(st, name)
+	local pos, foe = st.e:GetPos(), IsValid(st.enemy) and st.enemy:GetPos()
+	local close = foe and pos.z - foe.z < 24 and pos:Distance(foe) <= 180
+	if name == "SCHED_MOVE_AWAY_FAIL" then return "SCHED_MONK_BACK_AWAY_FROM_ENEMY"
+	elseif name == "SCHED_RANGE_ATTACK1" then
+		if not close then return "SCHED_MONK_RANGE_ATTACK1" end
+		-- He ends one run before the next.
+		return not st.moving and AI.halt(st, CurTime()) and "SCHED_COMBAT_FACE" or "SCHED_MOVE_AWAY"
+	elseif name == "SCHED_HIDE_AND_RELOAD" or name == "SCHED_RELOAD" then return close and "SCHED_MONK_BACK_AWAY_AND_RELOAD" or "SCHED_RELOAD" end
+	return name
+end
+AI.CLASS.npc_monk.fail = function(st, failed)
+	return failed == "SCHED_MONK_BACK_AWAY_FROM_ENEMY" and has(st, "COND_CAN_RANGE_ATTACK1") and "SCHED_MONK_RANGE_ATTACK1" or nil
 end
 -- A citizen that finds no way to a place in range shoots from where it is, one time out of two.
 AI.CLASS.npc_citizen.fail = function(st, failed)
@@ -1774,6 +1809,14 @@ end
 
 local T = {}
 AI.T = T
+-- Ends a run with the animation that the model has for it (only that of Grigori has one). The NPC does not shoot before it ends.
+function AI.halt(st, now)
+	local stop = st.si and (st.si.speed or 0) > 5 and I.transition(st, IsValid(st.enemy) and "angry" or "idle")
+	if not stop then return false end
+	st.raised = now + stop
+	st.next_fire = max(st.next_fire or 0, st.raised)
+	return true
+end
 T.TASK_STOP_MOVING = function(st) I.stop_move(st) return true end
 T.TASK_SET_FAIL_SCHEDULE = function(st, a) st.fail_sched = type(a) == "table" and a.sched or nil return true end
 T.TASK_SET_SCHEDULE = function(st, a, now) if type(a) == "table" and a.sched then AI.set_sched(st, a.sched, now) return "switched" end return true end
@@ -1967,9 +2010,15 @@ T.TASK_FIND_BACKAWAY_FROM_SAVEPOSITION = function(st)
 	local pos = AI.find_backaway(st, from)
 	return pos ~= nil and set_path(st, pos)
 end
+-- Straight back, then to the sides, then to the nearest quarter behind it, and at last to any cover.
 T.TASK_MOVE_AWAY_PATH = function(st, a)
-	local from = enemy_pos(st) or (st.e:GetPos() - st.e:GetForward() * 64)
-	local pos = AI.find_backaway(st, from)
+	local dist, yaw = tonumber(a) or 120, st.ideal_yaw or st.yaw
+	for i, turn in ipairs({ 180, 91, 271, floor((yaw + 225) / 90) * 90 - yaw }) do
+		local pos = AI.vector_goal(st, Angle(0, yaw + turn, 0):Forward(), dist, min(({ 36, 24, 24, 6 })[i], dist), i < 4)
+		if pos and set_path(st, pos) then return true end
+	end
+	local pos = st.e:GetPos()
+	pos = AI.find_cover_node(st, pos, pos, st.e:EyePos(), 0, 1024)
 	return pos ~= nil and set_path(st, pos)
 end
 -- Straight away from the sound, then to the sides.
@@ -2023,7 +2072,7 @@ T.TASK_WALK_PATH = run_task(false)
 T.TASK_RUN_PATH_FLEE = function(st, a) st.run = true st.flee = true st.ts = { within = tonumber(a) or 100 } return nil end
 T.TASK_STRAFE_PATH = run_task(true)
 T.TASK_RUN_PATH_TIMED = function(st, a, now) st.run = true st.ts = { until_t = now + (tonumber(a) or 1), path = true } return nil end
-T.TASK_WALK_PATH_TIMED = function(st, a, now) st.run = false st.ts = { until_t = now + (tonumber(a) or 1) } return nil end
+T.TASK_WALK_PATH_TIMED = function(st, a, now) st.run = false st.ts = { until_t = now + (tonumber(a) or 1), path = true } return nil end
 T.TASK_RUN_PATH_FOR_UNITS = function(st, a) st.run = true st.ts = { units = tonumber(a) or 100, from = st.e:GetPos() } return nil end
 T.TASK_WALK_PATH_FOR_UNITS = function(st, a) st.run = false st.ts = { units = tonumber(a) or 100, from = st.e:GetPos() } return nil end
 T.TASK_RUN_PATH_WITHIN_DIST = function(st, a) st.run = true st.ts = { within = tonumber(a) or 100 } return nil end
@@ -2098,7 +2147,7 @@ T.TASK_SET_ACTIVITY = function(st, a, now)
 			st.ts = { until_t = now + (lead or 0.05) }
 			return nil
 		end
-		play(st, key)
+		if now >= (st.raised or 0) and not AI.halt(st, now) then play(st, key) end
 		return true
 	end
 	if type(name) == "string" then play(st, name, true) end
@@ -2200,6 +2249,15 @@ T.TASK_FASTZOMBIE_VERIFY_ATTACK = function(st) return AI.has(st, "COND_CAN_MELEE
 -- An NPC first plays the animation that leads from its pose to the one where it reloads, if its model has one.
 T.TASK_RELOAD = function(st, a, now)
 	if not st.wdef then return true end
+	if st.class == "npc_monk" then
+		-- He only reloads an empty weapon. A reload that he began as he walked ends where he stands.
+		if (st.clip or st.wdef.clip) ~= 0 then return true end
+		if now < (st.run_reload or 0) then
+			play(st, "angry")
+			st.ts = { until_t = st.run_reload, reload = true, reloading = true }
+			return nil
+		end
+	end
 	local first = I.transition(st, "reload")
 	if first then st.ts = { first = now + first, reloading = true } return nil end
 	if I.has_act(st, "reload") then play(st, "reload", true) end
@@ -2443,8 +2501,8 @@ BRAINS.sched = function(st, now)
 	AI.maintain(st, now)
 	if script then return end
 	AI.move_shoot(st, now)
-	if not st.moving and not st.attack and not st.firing and now >= (st.raised or 0) and not (st.ts and (st.ts.anim or st.ts.reloading or st.ts.burst or st.ts.turn)) then
-		play(st, (IsValid(st.enemy) or (st.alert_until and now < st.alert_until)) and "angry" or "idle")
+	if not st.moving and not st.attack and not st.firing and now >= (st.raised or 0) and not (st.ts and (st.ts.anim or st.ts.reloading or st.ts.posed or st.ts.burst or st.ts.turn)) then
+		if not AI.halt(st, now) then play(st, (IsValid(st.enemy) or (st.alert_until and now < st.alert_until)) and "angry" or "idle") end
 	end
 end
 

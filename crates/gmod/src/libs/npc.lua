@@ -351,14 +351,13 @@ end
 function E.transition(st, key)
 	local en = act_entry(st, key)
 	local goal = en and en.list and en.list[1]
-	local from = st.seq
-	if st.si and (st.si.speed or 0) > 5 then
-		-- After a run, it first comes to a stop.
+	if not goal or st.seq < 0 then return nil end
+	local seq = st.e:FindTransitionSequence(st.seq, goal)
+	if seq == goal and key ~= "idle" and st.si and (st.si.speed or 0) > 5 then
+		-- After a run that no animation ends, it first comes to a stop.
 		local stand = act_entry(st, "angry")
-		from = stand and stand.list[1] or from
+		seq = stand and st.e:FindTransitionSequence(stand.list[1], goal) or goal
 	end
-	if not goal or from < 0 or from == goal then return nil end
-	local seq = st.e:FindTransitionSequence(from, goal)
 	if seq == goal or seq == st.seq or seq < 0 then return nil end
 	st.actkey = nil
 	set_seq(st, seq, true)
