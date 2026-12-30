@@ -2195,6 +2195,60 @@ fn npcs_want_a_way_to_the_very_goal() {
     }
 }
 
+/// An NPC against somebody who stands in its way steps to one side, two widths of its body, if it can go on from there. It
+/// looks for a way round as soon as it sees them, and stops at its goal only once it is against them.
+#[test]
+fn npcs_go_round_somebody_in_their_way() {
+    let _alone = alone();
+    let e = npc_env("npc_go_round");
+    e.run::<()>(
+        r#"
+        NOW = 100
+        function CurTime() return NOW end
+        function Entity(i) return i == 206 and A or NULL end
+        -- Flat ground between two walls, and somebody at (AT, 0) that only the second trace of a sidestep goes through.
+        function AINET.move_limit(_, _, x, y, _, tx, ty, _, mask)
+            local total = math.sqrt((tx - x) ^ 2 + (ty - y) ^ 2)
+            for d = 1, total do
+                local px, py = x + (tx - x) * d / total, y + (ty - y) * d / total
+                local met = mask ~= 147467 and math.abs(px - AT) < 29 and math.abs(py) < 29
+                if met or py < LOW or py > HIGH then
+                    return { ok = false, x = px, y = py, z = 0, total = total, obstructed = total - d + 1, blocker = met and 206 or 0, nx = met and -1 or 0, ny = 0 }
+                end
+            end
+            return { ok = true, x = tx, y = ty, z = 0, total = total, obstructed = 0, blocker = 0, nx = 0, ny = 0 }
+        end
+        function AINET.triangulate(_, x, _, _, tx) FAR = tx - x end
+        function BLOCKED(goal, at, low, high, ahead)
+            AT, LOW, HIGH, FAR = at, low, high, nil
+            ST = PUT(NPC, "npc_combine_s", 0, 0, { route = { { x = goal, y = 0, z = 0, nav = 0, flags = 8 } }, goal = Vector(goal, 0, 0), goal_tol = 24, moving = true })
+            return AGAIN(ahead)
+        end
+        function AGAIN(ahead)
+            local on = N.NAV.avoid(ST, ST.route and ST.route[1] or {}, POS[NPC], ahead)
+            local w = ST.route and ST.route[1]
+            return (on and "goes on" or "stuck") .. (ST.arrived and ", arrived" or w and ", to " .. w.x .. " " .. w.y or "") .. (FAR and ", looks " .. FAR or "")
+        end
+        "#,
+    );
+    for (what, want) in [
+        ("600, 30, -200, 200", "goes on, to 0 -52, looks 256"),
+        ("600, 30, -40, 200", "goes on, to 0 52, looks 256"),
+        ("600, 30, -40, 40", "stuck, to 600 0, looks 256"),
+        ("200, 30, -40, 40", "stuck, to 200 0, looks 226"),
+        ("600, 130, -200, 200, true", "stuck, to 600 0, looks 256"),
+        ("40, 60, -200, 200, true", "goes on, to 40 0"),
+        ("40, 60, -200, 200", "goes on, arrived"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return BLOCKED({what})")), want, "{what}");
+    }
+    // One sidestep every five seconds.
+    e.run::<()>("BLOCKED(600, 30, -200, 200) table.remove(ST.route, 1) FAR = nil");
+    for (after, want) in [(1, "stuck, to 600 0, looks 256"), (5, "goes on, to 0 -52, looks 256")] {
+        assert_eq!(e.run::<String>(&format!("NOW = NOW + {after} return AGAIN()")), want, "{after} seconds later");
+    }
+}
+
 /// With no way to its enemy and no place to shoot it from, an NPC that does not see it gives it up. Until then, it looks
 /// for a way every three seconds only.
 #[test]

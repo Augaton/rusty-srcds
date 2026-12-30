@@ -1230,6 +1230,7 @@ local function move_to(st, pos, run, tol, target)
 	st.fail_goal = nil
 	st.blocked = 0
 	st.npc_wait = nil
+	st.next_side, st.next_dodge, st.dodge = nil, nil, nil
 	st.refinds = 0
 	st.prog_d = 1e9
 	st.prog_t = now
@@ -1307,6 +1308,7 @@ function E.pace(st, pos, dir, dist, dt, now)
 		local on = tr.Fraction < 1 and not tr.StartSolid and tr.Entity
 		st.front = on and on ~= st.nav_target and (IsValid(on) or tr.HitNormal.z < 0.7) and tr.Fraction * far + 16 or nil
 		st.probe_t = now + (st.front and 0.1 or 0.25)
+		if st.front and IsValid(on) and now >= (st.next_dodge or 0) then st.dodge, st.next_dodge = true, now + 0.5 end
 	end
 	if st.front then want = min(want, sqrt(1 + 2 * acc * max(st.front, 0))) end
 	for i = 1, #R do
@@ -1395,15 +1397,18 @@ function NAV.refind(st)
 	return true
 end
 
-function NAV.avoid(st, w, pos)
+NAV.BRUSHES = 147467 -- MASK_NPCSOLID_BRUSHONLY
+-- What an NPC does about something in its way to the waypoint `w`: true if its route goes on. `ahead`: it sees it, and is not against it yet.
+function NAV.avoid(st, w, pos, ahead)
 	local p = NAV.p(st, st.nav_target)
 	local wpos = NAV.wp_pos(w)
 	local mt = __lemni_ainet.move_limit(p, NAV_GROUND, pos.x, pos.y, pos.z, wpos.x, wpos.y, wpos.z, MASK_NPCSOLID, p.target)
 	if mt.ok then return true end
-	st.blocker = mt.blocker > 0 and Entity(mt.blocker) or nil
+	if not ahead then st.blocker = mt.blocker > 0 and Entity(mt.blocker) or nil end
 	local last = #st.route == 1
 	local tol = last and (st.goal_tol or 24) or ((st.maxs.x - st.mins.x) * 0.5)
 	if mt.total < 48 and mt.obstructed < tol then
+		if ahead then return true end
 		if last then arrive(st) else table.remove(st.route, 1) end
 		return true
 	end
@@ -1431,15 +1436,15 @@ function NAV.avoid(st, w, pos)
 		end
 	end
 	if mt.npc and mt.moving then
+		if ahead then return true end
 		st.npc_wait = st.npc_wait or (CurTime() + 1)
 		if CurTime() < st.npc_wait then return true end
 	end
 	st.npc_wait = nil
-	if CurTime() - (st.last_tri or 0) > 0.5 then
-		st.last_tri = CurTime()
-		local dist = mt.total - mt.obstructed
+	local dist, width = mt.total - mt.obstructed, st.maxs.x - st.mins.x
+	if ahead or CurTime() - (st.last_tri or 0) > 0.5 then
+		if not ahead then st.last_tri = CurTime() end
 		local start = pos
-		local width = st.maxs.x - st.mins.x
 		local pre
 		if dist < width * 0.5 then
 			local back = (pos - wpos)
@@ -1449,11 +1454,32 @@ function NAV.avoid(st, w, pos)
 			local bt = __lemni_ainet.move_limit(p, NAV_GROUND, pos.x, pos.y, pos.z, bp.x, bp.y, bp.z, MASK_NPCSOLID, p.target, 100, 1)
 			if bt.ok then start = V(bt.x, bt.y, bt.z) pre = { x = bt.x, y = bt.y, z = bt.z, nav = NAV_GROUND, flags = WP_TO_DETOUR, node = -1, yaw = 0 } end
 		end
-		local r = __lemni_ainet.triangulate(p, start.x, start.y, start.z, wpos.x, wpos.y, wpos.z, dist, NAV_GROUND)
+		-- To a point of the way behind the obstacle: farther than 384 units, triangulate finds nothing, as on stock.
+		local to, far = wpos, wpos - start
+		if far:LengthSqr() > 256 * 256 then to = start + far:GetNormalized() * 256 end
+		local r = __lemni_ainet.triangulate(p, start.x, start.y, start.z, to.x, to.y, to.z, dist, NAV_GROUND)
 		if r then
 			table.insert(st.route, 1, r[1])
 			if pre then table.insert(st.route, 1, pre) end
 			return true
+		end
+	end
+	-- Against it, and no such way: two widths to one side along it, if only somebody or something that moves is between there and
+	-- the waypoint (OnInsufficientStopDist in the code of Valve).
+	if dist < width * 0.5 and CurTime() >= (st.next_side or 0) then
+		st.next_side = CurTime() + 5
+		local dir, n = wpos - pos, V(mt.nx, mt.ny, 0)
+		if n:LengthSqr() < 0.01 then n = V(dir.x, dir.y, 0) end
+		n:Normalize()
+		local side = V(-n.y, n.x, 0)
+		if side:Dot(dir) < 0 then side = side * -1 end
+		for k = 2, -2, -4 do
+			local to = pos + side * (width * k)
+			local a = __lemni_ainet.move_limit(p, NAV_GROUND, pos.x, pos.y, pos.z, to.x, to.y, to.z, MASK_NPCSOLID)
+			if a.ok and __lemni_ainet.move_limit(p, NAV_GROUND, a.x, a.y, a.z, wpos.x, wpos.y, wpos.z, NAV.BRUSHES).ok then
+				table.insert(st.route, 1, { x = a.x, y = a.y, z = a.z, nav = NAV_GROUND, flags = WP_TO_DETOUR, node = -1, yaw = 0 })
+				return true
+			end
 		end
 	end
 	return false
@@ -1562,6 +1588,13 @@ local function ground_tick(st, now, dt)
 	if st.moving and st.route then
 		if now >= (st.next_simplify or 0) then NAV.simplify(st, false) end
 		local w = st.route[1]
+		if st.dodge then
+			st.dodge = nil
+			if w and w.nav == NAV_GROUND then
+				NAV.avoid(st, w, pos, true)
+				w = st.route[1]
+			end
+		end
 		if not w then arrive(st) return end
 		if w.nav == NAV_CLIMB or (st.climbing and w.nav ~= NAV_GROUND) then NAV.climb_tick(st, w, pos, dt) return end
 		if w.nav == NAV_JUMP then
