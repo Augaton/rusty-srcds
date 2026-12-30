@@ -26,7 +26,6 @@ mod luabundle;
 mod clrefresh;
 mod hibernate;
 mod sentence;
-mod hitbox;
 mod fixture;
 mod game;
 mod mapents;

@@ -189,7 +189,7 @@ if __lemni_cfunc and E.ffifn then
 	end
 	E.c_findcone = ft.findcone and cf(ft.findcone, "int(*)(double, double, double, double, double, double, double, double, uint32_t*, int)") or nil
 	E.c_physvel = cf(ft.physvel, "void(*)(int, int, float*)")
-	E.c_bonexform = cf(ft.bonexform, "int(*)(int, int, float*)")
+	E.c_bonematrix = cf(ft.bonematrix, "int(*)(int, int, float*)")
 	E.c_entlist = cf(ft.entlist, "int(*)(uint32_t*, int)")
 	if not E.propstat and ft.eget and __lemni_egetbuf and __lemni_ffistring then
 		local c_eget = cf(ft.eget, "int(*)(uint32_t, uint32_t, double*, const uint8_t**)")
@@ -2474,25 +2474,12 @@ function EntityMeta:LookupBone(name) local m = emdl(self) if not m then return n
 function EntityMeta:GetBoneCount() local m = emdl(self) return m and #m.bones or 0 end
 function EntityMeta:GetBoneName(i) local m = emdl(self) local b = m and m.bones[(tonumber(i) or 0) + 1] return b and b.name or "__INVALIDBONE__" end
 function EntityMeta:GetBoneParent(i) local m = emdl(self) local b = m and m.bones[(tonumber(i) or 0) + 1] return b and b.parent or -1 end
-function EntityMeta:GetBonePosition(i)
-	local m = emdl(self)
-	local b = m and m.bones[(tonumber(i) or 0) + 1]
-	if not b then return self:GetPos(), self:GetAngles() end
-	return self:LocalToWorld(Vector(b.pos[1], b.pos[2], b.pos[3])), self:GetAngles()
-end
 function EntityMeta:LookupAttachment(name) local m = emdl(self) if not m then return 0 end return m.attbyname[string.lower(tostring(name))] or 0 end
 function EntityMeta:GetAttachments()
 	local m = emdl(self)
 	local out = {}
 	if m then for i, a in ipairs(m.attachments) do out[i] = { id = i, name = a.name } end end
 	return out
-end
-function EntityMeta:GetAttachment(id)
-	local m = emdl(self)
-	local a = m and m.attachments[tonumber(id) or 0]
-	if not a then return nil end
-	local aa = a.ang
-	return { Pos = self:LocalToWorld(Vector(a.pos[1], a.pos[2], a.pos[3])), Ang = aa and self:LocalToWorldAngles(Angle(aa[1], aa[2], aa[3])) or self:GetAngles(), Bone = a.bone }
 end
 function EntityMeta:GetNumPoseParameters() local m = emdl(self) return m and #m.pose or 0 end
 function EntityMeta:LookupPoseParameter(name)
@@ -2643,7 +2630,7 @@ E.slow_tex = function() return E.SLOWTEX end
 -- branch over to the code of the other side, parameters included, and gives that side up when they are too many.
 function E.trace_result(out, frac, ent, T, ttex)
 	local bits, sflags = T[24], T[26]
-	local ss, inside, hbt = bit.band(bits, 1) ~= 0, bit.band(bits, 2) ~= 0, bit.band(bits, 4) ~= 0
+	local ss, inside = bit.band(bits, 1) ~= 0, bit.band(bits, 2) ~= 0
 	local sky, nodraw = bit.band(sflags, 4) ~= 0, bit.band(sflags, 128) ~= 0
 	local hit = ss or frac < 1
 	local onworld, onent = ent == 0, ent > 0
@@ -2658,7 +2645,6 @@ function E.trace_result(out, frac, ent, T, ttex)
 	if out == nil then
 		out = { Fraction = 0, HitPos = false, HitNormal = false, StartPos = false, Normal = false, Hit = false, StartSolid = false, AllSolid = false, FractionLeftSolid = 0, Contents = 0, Entity = false, HitWorld = false, HitNonWorld = false, HitSky = false, HitNoDraw = false, HitTexture = false, HitGroup = 0, HitBox = 0, PhysicsBone = 0, SurfaceProps = 0, SurfaceFlags = 0, DispFlags = 0, MatType = 0 }
 	end
-	if hbt then __lemni_hbtested[out] = true end
 	out.Hit = hit
 	out.StartSolid = ss
 	out.AllSolid = inside
@@ -2752,7 +2738,6 @@ local function do_trace(t, hull)
 	return E.trace_result(t.output, frac, ent, T, ttex)
 end
 
-__lemni_hbtested = setmetatable({}, { __mode = "k" })
 util = util or {}
 function util.TraceLine(t) return do_trace(t or {}, false) end
 function util.TraceHull(t) return do_trace(t or {}, true) end

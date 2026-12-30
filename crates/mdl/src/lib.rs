@@ -667,7 +667,6 @@ pub fn invert_transform(m: &[f32; 12]) -> [f32; 12] {
     o
 }
 pub mod anim;
-pub mod pose;
 pub mod math;
 pub mod mesh;
 pub mod studio;

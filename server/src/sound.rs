@@ -29,7 +29,6 @@ impl Game {
         s.load_level_sounds(vfs, map);
         tracing::info!("loaded {} sound scripts in {:?}", s.len(), t.elapsed());
         self.sounds = s;
-        self.hitboxes.clear();
         if self.actor_genders.is_empty() {
             if let Some(d) = vfs.read("scripts/global_actors.txt", vfs::PathId::Game) {
                 let t = String::from_utf8_lossy(&d);

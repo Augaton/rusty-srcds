@@ -640,6 +640,15 @@ fn tex_studio() -> std::sync::Arc<str> {
 }
 
 pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
+    trace_among(g, q, true)
+}
+
+/// A trace that passes through players and NPCs. It never needs their bones, so it can serve to compute them.
+pub fn trace_past_characters(g: &Game, q: &TraceQuery) -> TraceHit {
+    trace_among(g, q, false)
+}
+
+fn trace_among(g: &Game, q: &TraceQuery, characters: bool) -> TraceHit {
     let mut best = TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() };
     if !q.ignore_world {
         if let Some(cm) = &g.collision {
@@ -856,6 +865,9 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 continue;
             }
             let cix = &bidx[e.class];
+            if !characters && (idx <= nplayers || cix.npc) {
+                continue;
+            }
             let egroup = fi(e, cix.collision_group) as i32;
             if !should_collide(q.collision_group.max(0), egroup) {
                 continue;
@@ -899,8 +911,6 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             let line = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
             let mut physics_bone = 0;
             let mut studio: Option<mdl::studio::StudioTrace> = None;
-            let mut hbhit: Option<crate::hitbox::HitboxHit> = None;
-            let hb_mode = npc && line && q.mask & CONTENTS_HITBOX != 0 && brush.is_none();
             let custom = if line { FSOLID_CUSTOMRAYTEST } else { FSOLID_CUSTOMBOXTEST };
             let hit = if npc && brush.is_none() && fi(e, cix.solid_flags) & custom != 0 {
                 // The box of a large unit is only a part of its body: neither lines nor hulls look at it.
@@ -908,32 +918,6 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 let h = (tr.fraction, tr.normal, tr.startsolid);
                 studio = Some(tr);
                 Some(h)
-            } else if hb_mode {
-                let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
-                let pad = HITBOX_REACH;
-                let bmin = [a[0] + origin[0] - pad, a[1] + origin[1] - pad, a[2] + origin[2] - pad];
-                let bmax = [b[0] + origin[0] + pad, b[1] + origin[1] + pad, b[2] + origin[2] + pad];
-                if ray_box(q.start, q.end, bmin, bmax).is_none() {
-                    continue;
-                }
-                match g.hitbox_trace(idx, q.start, q.end) {
-                    Some(h) => {
-                        hbhit = Some(h);
-                        Some((h.fraction, h.normal, h.startsolid))
-                    }
-                    None => {
-                        if g.bone_matrices(idx).is_some() {
-                            None
-                        } else {
-                            let (mut mins, mut maxs) = (a, b);
-                            for k in 0..3 {
-                                mins[k] += origin[k];
-                                maxs[k] += origin[k];
-                            }
-                            ray_box(q.start, q.end, mins, maxs)
-                        }
-                    }
-                }
             } else if !is_player && line && g.is_ragdoll(idx) {
                 let o = fv(e, cix.origin);
                 let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
@@ -1037,8 +1021,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     maxs[k] += origin[k] - q.mins[k];
                 }
                 let hitboxes = (line && q.mask & CONTENTS_HITBOX != 0).then(|| hitbox_studio(g, idx)).flatten();
-                // The hitboxes of a player count outside of the collision box too. Those of a scripted entity do not.
-                if is_player && hitboxes.is_some() {
+                // The hitboxes of a player or of an NPC count outside of the collision box too. Those of a scripted entity do not.
+                if (is_player || npc) && hitboxes.is_some() {
                     mins = mins.map(|v| v - HITBOX_REACH);
                     maxs = maxs.map(|v| v + HITBOX_REACH);
                 }
@@ -1070,8 +1054,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     best.normal = n;
                     best.entity = idx as i32;
                     best.startsolid = startsolid;
-                    // On stock a line never lies whole in a hitbox.
-                    best.allsolid = startsolid && hbhit.is_none();
+                    best.allsolid = startsolid;
                     best.contents = contents;
                     best.surface_flags = 0;
                     best.texture = if g.brush_of(idx).is_some() { tex_empty() } else { tex_studio() };
@@ -1079,10 +1062,9 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     if startsolid && best.allsolid {
                         best.fraction = 0.0;
                     }
-                    best.hitgroup = hbhit.map(|h| h.group).unwrap_or(0);
-                    best.hitbox = hbhit.map(|h| h.hitbox).unwrap_or(0);
-                    best.hitbox_tested = hbhit.is_some() || hb_mode;
-                    best.physics_bone = hbhit.and_then(|h| g.studio_for(idx)?.root().bones.get(h.bone.max(0) as usize).map(|b| b.physicsbone)).unwrap_or(physics_bone);
+                    best.hitgroup = 0;
+                    best.hitbox = 0;
+                    best.physics_bone = physics_bone;
                     if let Some(tr) = &studio {
                         best.allsolid = tr.allsolid;
                         best.contents = tr.contents;
@@ -1586,8 +1568,8 @@ mod tests {
         let hdr = Hdr { bones, hitbox_sets: vec![HitboxSet { boxes, ..Default::default() }], ..Default::default() };
         g.anim.by_mi.lock().insert(1, Some(std::sync::Arc::new(Studio::build(std::sync::Arc::new(hdr), &mut NoFiles))));
         g.players[0] = Some(crate::game::PlayerSlot::new(Default::default()));
-        // A player, and a scripted entity as large, 500 units further.
-        for (idx, class, x) in [(1, "CGMOD_Player", 0.0), (100, "CPhysicsProp", 500.0)] {
+        // A player, then a scripted entity and an NPC as large, each 500 units further.
+        for (idx, class, x) in [(1, "CGMOD_Player", 0.0), (100, "CPhysicsProp", 500.0), (200, "CAI_BaseNPC", 1000.0)] {
             let class = g.world.class_index(class).unwrap();
             g.world.spawn_at(idx, class, None);
             for (name, v) in [("m_vecOrigin", [x, 0.0, 0.0]), ("m_vecMins", [-16.0, -16.0, 0.0]), ("m_vecMaxs", [16.0, 16.0, 36.0])] {
@@ -1595,10 +1577,6 @@ mod tests {
             }
             g.world.set(idx, "m_nModelIndex", Value::Int(1));
             g.world.set(idx, "m_nSolidType", Value::Int(2));
-            let serial = g.world.ents[idx].as_ref().unwrap().serial;
-            let mut bone = mdl::math::IDENTITY;
-            bone[0][3] = x;
-            g.anim.bone_cache.lock().insert(idx, (g.anim_curtime(), serial, "a.mdl".into(), std::sync::Arc::new(vec![bone])));
         }
         g.world.set(1, "m_fFlags", Value::Int(2));
         // From the side, at this distance from the middle and at this height: the entity hit and its hitgroup.
@@ -1608,7 +1586,7 @@ mod tests {
         };
         const NOTHING: (i32, i32) = (-1, 0);
         let (shot, solid) = (0x4600_4003, 0x200_400B);
-        for (at, x) in [(1, 0.0), (100, 500.0)] {
+        for (at, x) in [(1, 0.0), (100, 500.0), (200, 1000.0)] {
             assert_eq!(shoot(x, 20.0, 0.0, shot), (at, 2), "the chest");
             assert_eq!(shoot(x + 12.0, 20.0, 0.0, shot), NOTHING, "the empty corner of the box");
             assert_eq!(shoot(x + 12.0, 20.0, 0.0, solid), (at, 0), "the box, when hitboxes are not asked for");
@@ -1618,7 +1596,15 @@ mod tests {
             }
         }
         assert_eq!((shoot(0.0, 46.0, 0.0, shot), shoot(24.0, 22.0, 0.0, shot)), ((1, 1), (1, 4)), "the head and the arm of the player");
+        assert_eq!((shoot(1000.0, 46.0, 0.0, shot), shoot(1024.0, 22.0, 0.0, shot)), ((200, 1), (200, 4)), "those of the NPC");
         assert_eq!((shoot(500.0, 46.0, 0.0, shot), shoot(524.0, 22.0, 0.0, shot)), (NOTHING, NOTHING), "those of the entity");
+        // From inside a hitbox, the normal is the X axis of the box.
+        let inside = trace(&g, &TraceQuery { collision_group: 0, start: [1000.0, 0.0, 20.0], end: [1000.0, 100.0, 20.0], mins: [0.0; 3], maxs: [0.0; 3], mask: shot, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
+        assert_eq!((inside.entity, inside.startsolid, inside.allsolid), (200, true, false));
+        assert!((inside.normal[0] - 1.0).abs() < 1e-5 && inside.normal[1].abs() < 1e-5 && inside.normal[2].abs() < 1e-5, "{:?}", inside.normal);
+        // The trace for the feet passes through the player and the NPC, but not through the entity.
+        let along = |start: f32, end: f32| trace_past_characters(&g, &TraceQuery { collision_group: 0, start: [start, 0.0, 20.0], end: [end, 0.0, 20.0], mins: [0.0; 3], maxs: [0.0; 3], mask: shot, filter: Vec::new(), ignore_world: true, world_only: false, sight: false }).entity;
+        assert_eq!((along(-100.0, 1100.0), along(700.0, 1100.0)), (100, -1));
     }
 
     /// Each case is what stock does: how a player moves does not matter, only whether it is solid.
@@ -1691,8 +1677,6 @@ mod tests {
         }
         g.world.set(100, "m_nModelIndex", Value::Int(1));
         g.world.set(100, "m_nSolidType", Value::Int(2));
-        let serial = g.world.ents[100].as_ref().unwrap().serial;
-        g.anim.bone_cache.lock().insert(100, (g.anim_curtime(), serial, "large.mdl".into(), std::sync::Arc::new(vec![mdl::math::IDENTITY])));
         let shoot = |g: &Game, y: f32, half: f32| {
             let r = trace(g, &TraceQuery { collision_group: 0, start: [-600.0, y, 0.0], end: [600.0, y, 0.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
             (r.entity, r.hitgroup)

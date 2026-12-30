@@ -15,4 +15,3 @@ pub mod ainet;
 
 pub mod scene;
 pub mod response;
-pub mod pose;

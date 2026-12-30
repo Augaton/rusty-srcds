@@ -1,4 +1,4 @@
-use mdl::studio::{setup_bones, Hdr, HdrSource, SetupInput, Studio};
+use mdl::studio::{setup_bones, Hdr, HdrSource, PoseParamDesc, SeqDesc, SetupInput, Studio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,7 +58,7 @@ fn a_model_without_animations_or_sequences_can_be_posed() {
 
 fn pose_all(d: Vec<u8>) {
     let st = Studio::build(Arc::new(Hdr::parse(d).expect("model")), &mut NoFiles);
-    let input = SetupInput { sequence: 0, cycle: 0.5, pose: &[0.0; 24], controllers: &[0.0; 4], layers: &[], time: 1.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: -1 };
+    let input = SetupInput { sequence: 0, cycle: 0.5, pose: &[0.0; 24], controllers: &[0.0; 4], layers: &[], time: 1.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: -1, autoplay: true };
     assert_eq!(setup_bones(&st, &input).len(), 1);
     for s in [0, 5, -1] {
         let _ = (st.duration(s, &[0.0; 24]), st.max_frame(s, &[0.0; 24]), st.ground_speed(s, &[0.0; 24]), st.seq_movement(s, 0.1, 0.9, &[0.0; 24]));
@@ -69,11 +69,24 @@ fn pose_all(d: Vec<u8>) {
 fn a_sequence_that_layers_itself_does_not_freeze_the_server() {
     let d = model_that_layers_itself();
     let t = Instant::now();
-    let st = Studio::build(Arc::new(Hdr::parse(d.clone()).expect("model")), &mut NoFiles);
+    let st = Studio::build(Arc::new(Hdr::parse(d).expect("model")), &mut NoFiles);
     assert_eq!(st.num_seq(), 1);
-    let input = SetupInput { sequence: 0, cycle: 0.5, pose: &[0.0; 24], controllers: &[0.0; 4], layers: &[], time: 1.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: -1 };
+    let input = SetupInput { sequence: 0, cycle: 0.5, pose: &[0.0; 24], controllers: &[0.0; 4], layers: &[], time: 1.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: -1, autoplay: true };
     assert_eq!(setup_bones(&st, &input).len(), 1);
-    let p = mdl::pose::PoseModel::build(Arc::new(d), &|_| None).expect("model");
-    let _ = p.compute(0, 0.5, &[0.0; 24], &[]);
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+/// The nod of the citizens: three animations, for -34, 0 and 25 degrees.
+#[test]
+fn the_animations_of_a_sequence_stand_at_their_own_keys() {
+    let blend = |keys: Option<Vec<f32>>, degrees: f32| {
+        let nod = PoseParamDesc { start: -34.0, end: 25.0, ..Default::default() };
+        let seq = SeqDesc { groupsize: [3, 1], paramindex: [0, -1], paramstart: [-34.0, 0.0], paramend: [25.0, 0.0], anims: vec![0; 3], posekeys: keys, ..Default::default() };
+        let st = Studio::build(Arc::new(Hdr { poses: vec![nod], seqs: vec![seq], ..Default::default() }), &mut NoFiles);
+        let (weight, first) = st.local_pose_parameter(&[(degrees + 34.0) / 59.0], st.seqdesc(0), 0, 0);
+        ((first as f32 + weight) * 100.0).round() / 100.0
+    };
+    let keys = Some(vec![-34.0, 0.0, 25.0]);
+    assert_eq!([-34.0, -17.0, 0.0, 12.5, 25.0].map(|v| blend(keys.clone(), v)), [0.0, 0.5, 1.0, 1.5, 2.0]);
+    assert_eq!([-34.0, -4.5, 25.0].map(|v| blend(None, v)), [0.0, 1.0, 2.0], "without keys, they are evenly spread");
 }

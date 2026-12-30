@@ -899,128 +899,16 @@ end
 local function m34_to_vm(m)
 	return Matrix({ { m[1], m[2], m[3], m[4] }, { m[5], m[6], m[7], m[8] }, { m[9], m[10], m[11], m[12] }, { 0, 0, 0, 1 } })
 end
-local POSECACHE = setmetatable({}, { __mode = "k" })
-local function manip_table(e)
-	local t = BONES[e]
-	if not t then return nil end
-	local out
-	local function slot(b) out = out or {} local v = out[b] if not v then v = { 0, 0, 0, 0, 0, 0, 1, 1, 1 } out[b] = v end return v end
-	for b, v in pairs(t.pos) do if v.x ~= 0 or v.y ~= 0 or v.z ~= 0 then local x = slot(b) x[1], x[2], x[3] = v.x, v.y, v.z end end
-	for b, v in pairs(t.ang) do if v.p ~= 0 or v.y ~= 0 or v.r ~= 0 then local x = slot(b) x[4], x[5], x[6] = v.p, v.y, v.r end end
-	for b, v in pairs(t.scale) do if v.x ~= 1 or v.y ~= 1 or v.z ~= 1 then local x = slot(b) x[7], x[8], x[9] = v.x, v.y, v.z end end
-	return out
-end
-local function pose_flat(e, seq, cycle, nomanip)
-	local m = emdl(e)
-	if not m then return nil end
-	local tick = engine.TickCount()
-	local c = POSECACHE[e]
-	if not c or c.tick ~= tick then c = { tick = tick } POSECACHE[e] = c end
-	local key
-	if seq == nil and cycle == nil and not nomanip then
-		local d = c.default
-		if d then return d end
-		key = "default"
-	else
-		key = (seq or -1) .. ":" .. (cycle or -1) .. (nomanip and "n" or "")
-		local v = c[key]
-		if v then return v end
-	end
-	local poses = {}
-	if not seq then for k, p in ipairs(m.pose) do poses[p.name] = e:GetPoseParameter(k - 1) end end
-	local flat = __lemni_bone_pose(e:GetModel() or "", seq or e:GetSequence(), cycle or e:GetCycle(), poses, (not nomanip) and manip_table(e) or nil)
-	c[key] = flat
-	return flat
-end
-local function flat_bone(flat, b)
-	local o = b * 12
-	if not flat or not flat[o + 12] then return nil end
-	return { flat[o + 1], flat[o + 2], flat[o + 3], flat[o + 4], flat[o + 5], flat[o + 6], flat[o + 7], flat[o + 8], flat[o + 9], flat[o + 10], flat[o + 11], flat[o + 12] }
-end
-local function phys_m34(ph)
-	local p, a = ph:GetPos(), ph:GetAngles()
-	local f, r, u = a:Forward(), a:Right(), a:Up()
-	return { f.x, -r.x, u.x, p.x, f.y, -r.y, u.y, p.y, f.z, -r.z, u.z, p.z }
-end
-local function ragdoll_bone(e, m, b)
-	local cur = b
-	local guard = 0
-	while cur and cur >= 0 and guard < 256 do
-		guard = guard + 1
-		local bn = m.bones[cur + 1]
-		if not bn then return nil end
-		local pb = bn.physbone
-		if pb and pb >= 0 and e:TranslatePhysBoneToBone(pb) == cur then
-			local ph = e:GetPhysicsObjectNum(pb)
-			if IsValid(ph) then
-				local w = phys_m34(ph)
-				if cur == b then return w end
-				local ref = pose_flat(e, 0, 0, true)
-				local ra, rb = flat_bone(ref, cur), flat_bone(ref, b)
-				if not ra or not rb then return w end
-				return m34_mul(w, m34_mul(m34_inv(ra), rb))
-			end
-		end
-		cur = bn.parent
-	end
-	return nil
-end
-local function pa_m34(px, py, pz, ap, ay, ar)
-	local pr, yr, rr = ap * DEG2RAD, ay * DEG2RAD, ar * DEG2RAD
-	local sp, cp, sy, cy, sr, cr = msin(pr), mcos(pr), msin(yr), mcos(yr), msin(rr), mcos(rr)
-	return { cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, px, cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, py, -sp, sr * cp, cr * cp, pz }
-end
+-- The matrix of a bone, as the server knows it: the pose, the feet on the ground, the parts of a ragdoll and what scripts moved.
 local function bone_world(e, b)
-	local m = emdl(e)
-	if not m or not m.bones[b + 1] then return nil end
-	if CLASSES[e] == "prop_ragdoll" then
-		local w = ragdoll_bone(e, m, b)
-		if w then return w end
-	elseif e:IsEffectActive(EF_BONEMERGE or 1) and IsValid(e:GetParent()) then
-		local i = IDX[e]
-		local x, y, z = E.get(i, "bone:pos:" .. b)
-		if x then
-			local ap, ay, ar = E.get(i, "bone:ang:" .. b)
-			return pa_m34(x, y, z, ap, ay, ar)
-		end
-	end
-	local bp = flat_bone(pose_flat(e), b)
-	if not bp then return nil end
-	local s = e:GetModelScale()
-	if s ~= 1 then
-		for k = 1, 12 do bp[k] = bp[k] * s end
-	end
-	return m34_mul(ent_m34(e), bp)
+	local i, o = IDX[e], E.cfbuf
+	if not i or E.c_bonematrix(i, b, o) == 0 then return nil end
+	return { o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9], o[10], o[11] }
 end
 I.bone_world = bone_world
-local function wcache(e, kind, id)
-	local tick = engine.TickCount()
-	local c = POSECACHE[e]
-	if not c or c.tick ~= tick then c = { tick = tick } POSECACHE[e] = c end
-	local t = c[kind]
-	if not t then t = {} c[kind] = t end
-	local px, py, pz, ap, ay, ar
-	local i, hp, pf, af = IDX[e], E.HOTP, E.POSF, E.ANGF
-	if i and hp and pf and af and i > 0 and i < 8192 and hp[i * 32] ~= 0 and band(hp[i * 32 + 31], 7) == 5 then
-		local o = i * 3
-		px, py, pz, ap, ay, ar = pf[o], pf[o + 1], pf[o + 2], af[o], af[o + 1], af[o + 2]
-	else
-		local p, a = e:GetPos(), e:GetAngles()
-		px, py, pz, ap, ay, ar = p.x, p.y, p.z, a.p, a.y, a.r
-	end
-	local s = e:GetModelScale()
-	local v = t[id]
-	if v and v[1] == px and v[2] == py and v[3] == pz and v[4] == ap and v[5] == ay and v[6] == ar and v[7] == s then return v, t end
-	return nil, t, { px, py, pz, ap, ay, ar, s }
-end
-local BONEOVR = setmetatable({}, { __mode = "k" })
 function EntityMeta:GetBoneMatrix(b)
-	b = floor(tonumber(b) or -1)
-	local o = BONEOVR[self] and BONEOVR[self][b]
-	if o then return Matrix(o:ToTable()) end
-	local w = bone_world(self, b)
-	if not w then return nil end
-	return m34_to_vm(w)
+	local w = bone_world(self, floor(tonumber(b) or -1))
+	return w and m34_to_vm(w)
 end
 function EntityMeta:SetAttachment(ent, att)
 	local i = ix(self)
@@ -1157,20 +1045,18 @@ function EntityMeta:RagdollSolve()
 	local r = RAGB[self]
 	local m = emdl(self)
 	if not r or not m then return end
-	local ref = pose_flat(self, 0, 0, true)
 	local n = self:GetPhysicsObjectCount()
 	for pb = 0, n - 1 do
 		local ppb, b = physbone_parent(self, m, pb)
 		if ppb >= 0 and b and b >= 0 then
-			local pbone = self:TranslatePhysBoneToBone(ppb)
-			local rp, rc = flat_bone(ref, pbone), flat_bone(ref, b)
+			local pbone = m.bones[self:TranslatePhysBoneToBone(ppb) + 1]
 			local parent_ph = self:GetPhysicsObjectNum(ppb)
 			local ppos = r.pos[ppb] or (IsValid(parent_ph) and parent_ph:GetPos())
 			local pang = r.ang[ppb] or (IsValid(parent_ph) and parent_ph:GetAngles())
-			if rp and rc and ppos and pang then
+			if pbone and ppos and pang then
 				local f, rt, u = pang:Forward(), pang:Right(), pang:Up()
 				local wp = { f.x, -rt.x, u.x, ppos.x, f.y, -rt.y, u.y, ppos.y, f.z, -rt.z, u.z, ppos.z }
-				local w = m34_mul(wp, m34_mul(m34_inv(rp), rc))
+				local w = m34_mul(wp, m34_mul(pbone.p2b, m34_inv(m.bones[b + 1].p2b)))
 				r.pos[pb] = V(w[4], w[8], w[12])
 				if not r.ang[pb] then r.ang[pb] = m34_to_vm(w):GetAngles() end
 			end
@@ -1223,47 +1109,23 @@ function EntityMeta:CopyBoneMatrix(b, out)
 	local m = self:GetBoneMatrix(b)
 	if m then out:Set(m) end
 end
-function EntityMeta:SetBoneMatrix(b, m)
-	if not ismatrix(m) then return end
-	local t = BONEOVR[self] or {}
-	BONEOVR[self] = t
-	t[floor(tonumber(b) or -1)] = Matrix(m:ToTable())
-end
+function EntityMeta:SetBoneMatrix() end
 function EntityMeta:GetBonePosition(b)
-	b = floor(tonumber(b) or -1)
-	local o = BONEOVR[self] and BONEOVR[self][b]
-	if o then return o:GetTranslation(), o:GetAngles() end
-	local v, t, k = wcache(self, "bw", b)
-	if v then
-		if v[8] == false then return self:GetPos(), self:GetAngles() end
-		return V(v[8], v[9], v[10]), A(v[11], v[12], v[13])
-	end
-	local w = bone_world(self, b)
-	if not w then
-		k[8] = false
-		t[b] = k
-		return self:GetPos(), self:GetAngles()
-	end
-	local an = m34_angles(w)
-	k[8], k[9], k[10], k[11], k[12], k[13] = w[4], w[8], w[12], an.p, an.y, an.r
-	t[b] = k
-	return V(w[4], w[8], w[12]), an
+	local w = bone_world(self, floor(tonumber(b) or -1))
+	if not w then return self:GetPos(), self:GetAngles() end
+	return V(w[4], w[8], w[12]), m34_angles(w)
 end
 function EntityMeta:BoneLength(b)
-	local bn, m = mbone(self, b)
-	if not bn or bn.parent < 0 then return 0 end
-	local ref = pose_flat(self, 0, 0, true)
-	local a, c = flat_bone(ref, floor(b)), flat_bone(ref, bn.parent)
-	if not a or not c then return 0 end
-	return V(a[4] - c[4], a[8] - c[8], a[12] - c[12]):Length()
+	local bn = mbone(self, b)
+	if not bn or bn.parent <= 0 then return 0 end
+	local w, p = bone_world(self, floor(b)), bone_world(self, bn.parent)
+	if not w or not p then return 0 end
+	return V(w[4] - p[4], w[8] - p[8], w[12] - p[12]):Length()
 end
 function EntityMeta:GetAttachment(id)
 	local m = emdl(self)
 	local a = m and m.attachments[floor(tonumber(id) or 0)]
 	if not a then return nil end
-	local aid = floor(tonumber(id) or 0)
-	local v, t, k = wcache(self, "aw", aid)
-	if v then return { Pos = V(v[8], v[9], v[10]), Ang = A(v[11], v[12], v[13]), Bone = a.bone } end
 	local base = bone_world(self, a.bone) or ent_m34(self)
 	local am = a.m
 	if not am then
@@ -1271,10 +1133,7 @@ function EntityMeta:GetAttachment(id)
 		a.m = am
 	end
 	local w = m34_mul(base, am)
-	local an = m34_angles(w)
-	k[8], k[9], k[10], k[11], k[12], k[13] = w[4], w[8], w[12], an.p, an.y, an.r
-	t[aid] = k
-	return { Pos = V(w[4], w[8], w[12]), Ang = an, Bone = a.bone }
+	return { Pos = V(w[4], w[8], w[12]), Ang = m34_angles(w), Bone = a.bone }
 end
 function EntityMeta:SetBoneController(i, v)
 	local x = ix(self)

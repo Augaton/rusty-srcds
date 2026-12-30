@@ -1,6 +1,9 @@
 use crate::math::*;
 use std::sync::Arc;
 
+mod ik;
+pub use ik::{setup_npc_bones, Ground, GroundTrace, IkMemory};
+
 pub const MAXSTUDIOPOSEPARAM: usize = 24;
 pub const MAX_OVERLAYS: usize = 15;
 pub const BONE_USED_BY_HITBOX: i32 = 0x100;
@@ -220,6 +223,9 @@ pub struct AnimDesc {
     pub localhierarchyindex: i32,
     pub nummovements: i32,
     pub movementindex: i32,
+    pub numikrules: i32,
+    pub ikruleindex: i32,
+    pub animblockikruleindex: i32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -240,6 +246,10 @@ pub struct IkLock {
     pub local_q_weight: f32,
 }
 
+fn ik_lock(r: &R, o: usize) -> IkLock {
+    IkLock { chain: r.i32(o), pos_weight: r.f32(o + 4), local_q_weight: r.f32(o + 8) }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SeqDesc {
     pub label: String,
@@ -256,6 +266,7 @@ pub struct SeqDesc {
     pub weights: Vec<f32>,
     pub autolayers: Vec<AutoLayer>,
     pub iklocks: Vec<IkLock>,
+    pub numikrules: i32,
     pub posekeys: Option<Vec<f32>>,
     pub cycleposeindex: i32,
     pub fadeintime: f32,
@@ -323,7 +334,7 @@ pub struct Hdr {
     pub animblock_name: String,
     pub animblocks: Vec<(i32, i32)>,
     pub attachments: Vec<(String, i32)>,
-    pub ik_autoplay_chains: Vec<i32>,
+    pub ik_autoplay: Vec<IkLock>,
 }
 
 impl Hdr {
@@ -390,6 +401,9 @@ impl Hdr {
                 movementindex: r.i32(a + 24),
                 animblock: r.i32(a + 52),
                 animindex: r.i32(a + 56),
+                numikrules: r.i32(a + 60).clamp(0, 1024),
+                ikruleindex: r.i32(a + 64),
+                animblockikruleindex: r.i32(a + 68),
                 numlocalhierarchy: r.i32(a + 72).clamp(0, 1024),
                 localhierarchyindex: r.i32(a + 76),
                 sectionindex: r.i32(a + 80),
@@ -420,10 +434,7 @@ impl Hdr {
             let nik = cnt(r.i32(s + 164), 64);
             let iki = r.rel(s, r.i32(s + 168));
             let iklocks = (0..nik)
-                .map(|k| {
-                    let o = iki + k * 32;
-                    IkLock { chain: r.i32(o), pos_weight: r.f32(o + 4), local_q_weight: r.f32(o + 8) }
-                })
+                .map(|k| ik_lock(&r, iki + k * 32))
                 .collect();
             let pki = r.i32(s + 160);
             let posekeys = if pki != 0 { Some((0..(groupsize[0] + groupsize[1]) as usize).map(|k| r.f32(r.rel(s, pki) + k * 4)).collect()) } else { None };
@@ -445,6 +456,7 @@ impl Hdr {
                 weights,
                 autolayers,
                 iklocks,
+                numikrules: r.i32(s + 144).clamp(0, 1024),
                 posekeys,
                 cycleposeindex: r.i32(s + 180),
                 fadeintime: r.f32(s + 104),
@@ -478,7 +490,7 @@ impl Hdr {
         let numikal = cnt(r.i32(320), 64);
         let ikali = r.i32(324).max(0) as usize;
         for i in 0..numikal {
-            h.ik_autoplay_chains.push(r.i32(ikali + i * 32));
+            h.ik_autoplay.push(ik_lock(&r, ikali + i * 32));
         }
         let numinc = cnt(r.i32(336), 64);
         let incindex = r.i32(340).max(0) as usize;
@@ -733,6 +745,7 @@ pub struct Studio {
     pub bone_parent: Vec<i32>,
     pub autoplay: Vec<u32>,
     pub ikchains: Vec<IkChain>,
+    pub ik_autoplay: Vec<IkLock>,
     pub is_virtual: bool,
 }
 
@@ -752,6 +765,7 @@ impl Studio {
             bone_parent: root.bones.iter().map(|b| b.parent).collect(),
             autoplay: Vec::new(),
             ikchains: root.ikchains.clone(),
+            ik_autoplay: Vec::new(),
             is_virtual,
         };
         st.groups.push(Group { hdr: root.clone(), master_seq: Vec::new(), master_anim: Vec::new(), bone_map: Vec::new(), master_bone: Vec::new(), master_pose: Vec::new() });
@@ -917,6 +931,12 @@ impl Studio {
     }
 
     fn append_iklocks(&mut self, group: usize, hdr: &Hdr) {
+        let own = self.ik_autoplay.len();
+        for lock in &hdr.ik_autoplay {
+            if !self.ik_autoplay[..own].iter().any(|l| l.chain == lock.chain) {
+                self.ik_autoplay.push(*lock);
+            }
+        }
         if group != 0 && hdr.ikchains.len() == self.ikchains.len() {
             for j in 0..hdr.ikchains.len() {
                 let base0 = self.ikchains[j].links.first().map(|l| l.1).unwrap_or([0.0; 3]);
@@ -1195,6 +1215,8 @@ pub struct BoneSetup<'a> {
     pub pose: &'a [f32],
     // Layers still allowed. In a damaged model, sequences that name each other as layers would never end.
     layers_left: std::cell::Cell<u32>,
+    /// The rules of the sequences that play, by chain, when the feet and the hands are to follow them.
+    rules: std::cell::RefCell<Option<Vec<Vec<ik::Rule>>>>,
 }
 
 fn pose_is_all_zeros(st: &Studio, seq: i32, sd: &SeqDesc, i0: i32, i1: i32) -> bool {
@@ -1402,12 +1424,14 @@ fn studio_solve_ik_chain(chain: &IkChain, target_foot: V3, b2w: &mut [Mat]) -> b
 struct LockRule {
     pos: V3,
     q: Quat,
+    /// Where the knee is. The stock server leaves it at the origin for the locks of a sequence.
+    knee: V3,
     knee_dir: V3,
 }
 
 impl<'a> BoneSetup<'a> {
     pub fn new(st: &'a Studio, mask: i32, pose: &'a [f32]) -> Self {
-        BoneSetup { st, mask, pose, layers_left: std::cell::Cell::new(1024) }
+        BoneSetup { st, mask, pose, layers_left: std::cell::Cell::new(1024), rules: Default::default() }
     }
 
     #[inline]
@@ -1994,16 +2018,16 @@ impl<'a> BoneSetup<'a> {
         }
     }
 
-    fn add_sequence_locks(&self, sd: &SeqDesc, pos: &[V3], q: &[Quat]) -> Vec<Option<LockRule>> {
+    fn add_locks(&self, locks: &[IkLock], root: Option<&Mat>, pos: &[V3], q: &[Quat]) -> Vec<Option<LockRule>> {
         let st = self.st;
         let mut out = Vec::new();
-        if st.ikchains.is_empty() || sd.iklocks.is_empty() {
+        if st.ikchains.is_empty() || locks.is_empty() {
             return out;
         }
         let n = st.num_bones();
         let mut b2w = vec![IDENTITY; n];
         let mut computed = vec![false; n];
-        for lock in &sd.iklocks {
+        for lock in locks {
             let Some(chain) = st.ikchains.get(lock.chain.max(0) as usize) else {
                 out.push(None);
                 continue;
@@ -2014,32 +2038,32 @@ impl<'a> BoneSetup<'a> {
             }
             let bone = chain.links[2].0 as usize;
             if bone >= n || !self.used(bone) {
-                out.push(Some(LockRule { pos: [0.0; 3], q: [0.0; 4], knee_dir: [0.0; 3] }));
+                out.push(Some(LockRule { pos: [0.0; 3], q: [0.0; 4], knee: [0.0; 3], knee_dir: [0.0; 3] }));
                 continue;
             }
-            build_bone_chain(st, &IDENTITY, pos, q, bone, &mut b2w, &mut computed);
+            build_bone_chain(st, root.unwrap_or(&IDENTITY), pos, q, bone, &mut b2w, &mut computed);
             let (qq, pp) = matrix_quaternion_pos(&b2w[bone]);
             let kd = chain.links[0].1;
             let knee_dir = if dot(kd, kd) > 0.0 { vector_rotate(kd, &b2w[chain.links[0].0 as usize]) } else { [0.0; 3] };
-            out.push(Some(LockRule { pos: pp, q: qq, knee_dir }));
+            out.push(Some(LockRule { pos: pp, q: qq, knee: root.map_or([0.0; 3], |_| matrix_position(&b2w[chain.links[1].0 as usize])), knee_dir }));
         }
         out
     }
 
-    fn solve_sequence_locks(&self, sd: &SeqDesc, rules: &[Option<LockRule>], pos: &mut [V3], q: &mut [Quat]) {
+    fn solve_locks(&self, locks: &[IkLock], root: &Mat, rules: &[Option<LockRule>], pos: &mut [V3], q: &mut [Quat]) {
         let st = self.st;
         let n = st.num_bones();
         let mut b2w = vec![IDENTITY; n];
         let mut computed = vec![false; n];
         for (i, rule) in rules.iter().enumerate() {
             let Some(rule) = rule else { continue };
-            let Some(lock) = sd.iklocks.get(i) else { continue };
+            let Some(lock) = locks.get(i) else { continue };
             let Some(chain) = st.ikchains.get(lock.chain.max(0) as usize) else { continue };
             let bone = chain.links[2].0 as usize;
             if bone >= n || !self.used(bone) {
                 continue;
             }
-            build_bone_chain(st, &IDENTITY, pos, q, bone, &mut b2w, &mut computed);
+            build_bone_chain(st, root, pos, q, bone, &mut b2w, &mut computed);
             let p1 = matrix_position(&b2w[bone]);
             let pw = lock.pos_weight;
             let p3 = [
@@ -2048,7 +2072,7 @@ impl<'a> BoneSetup<'a> {
                 (p1[2] as f64 * (1.0 - pw as f64) + (rule.pos[2] * pw) as f64) as f32,
             ];
             if dot(rule.knee_dir, rule.knee_dir) > 0.0 {
-                studio_solve_ik_dir(chain.links[0].0 as usize, chain.links[1].0 as usize, bone, p3, [0.0; 3], rule.knee_dir, &mut b2w);
+                studio_solve_ik_dir(chain.links[0].0 as usize, chain.links[1].0 as usize, bone, p3, rule.knee, rule.knee_dir, &mut b2w);
             } else {
                 studio_solve_ik_chain(chain, p3, &mut b2w);
             }
@@ -2080,7 +2104,7 @@ impl<'a> BoneSetup<'a> {
             return;
         }
         let sd = st.seqdesc(seq);
-        let locks = if !sd.iklocks.is_empty() { self.add_sequence_locks(sd, pos, q) } else { Vec::new() };
+        let locks = if !sd.iklocks.is_empty() { self.add_locks(&sd.iklocks, None, pos, q) } else { Vec::new() };
         let n = st.num_bones();
         let mut pos2 = vec![[0.0f32; 3]; n];
         let mut q2 = vec![[0.0f32, 0.0, 0.0, 1.0]; n];
@@ -2091,9 +2115,10 @@ impl<'a> BoneSetup<'a> {
             self.add_local_layers(&mut pos2, &mut q2, sd, seq, cycle, 1.0, time, depth);
             self.slerp_bones(q, pos, sd, seq, &q2, &pos2, weight);
         }
+        self.add_rules(sd, seq, cycle, weight, time);
         self.add_sequence_layers(pos, q, sd, seq, cycle, weight, time, depth);
         if !locks.is_empty() {
-            self.solve_sequence_locks(sd, &locks, pos, q);
+            self.solve_locks(&sd.iklocks, &IDENTITY, &locks, pos, q);
         }
     }
 
@@ -2186,6 +2211,8 @@ pub struct SetupInput<'a> {
     pub angles: V3,
     pub scale: f32,
     pub mask: i32,
+    /// Whether the sequences that always play are added: breathing, or a head that follows a pose parameter.
+    pub autoplay: bool,
 }
 
 pub struct BoneManipulation {
@@ -2196,16 +2223,18 @@ pub struct BoneManipulation {
 }
 
 pub fn setup_bones(st: &Studio, inp: &SetupInput) -> Vec<Mat> {
-    setup_bones_with_manipulations(st, inp, &[])
+    setup_bones_with_manipulations(st, inp, &[], None)
 }
 
-pub fn setup_bones_with_manipulations(st: &Studio, inp: &SetupInput, manipulations: &[BoneManipulation]) -> Vec<Mat> {
+pub fn setup_bones_with_manipulations(st: &Studio, inp: &SetupInput, manipulations: &[BoneManipulation], ik: Option<(&mut IkMemory, GroundTrace)>) -> Vec<Mat> {
     let n = st.num_bones();
     let mut pos = vec![[0.0f32; 3]; n];
     let mut q = vec![[0.0f32, 0.0, 0.0, 1.0]; n];
     let bs = BoneSetup::new(st, inp.mask, inp.pose);
     bs.init_pose(&mut pos, &mut q);
+    let root = angle_matrix(inp.angles, inp.origin);
     if st.num_seq() > 0 {
+        bs.rules.replace(ik.is_some().then(|| vec![Vec::new(); st.ikchains.len()]));
         bs.accumulate_pose(&mut pos, &mut q, inp.sequence, inp.cycle, 1.0, inp.time);
         let count = inp.layers.len().min(MAX_OVERLAYS);
         let mut order = [MAX_OVERLAYS; MAX_OVERLAYS];
@@ -2220,8 +2249,16 @@ pub fn setup_bones_with_manipulations(st: &Studio, inp: &SetupInput, manipulatio
                 bs.accumulate_pose(&mut pos, &mut q, l.sequence, l.cycle, l.weight, inp.time);
             }
         }
-        bs.calc_autoplay(&mut pos, &mut q, inp.time);
+        let rules = bs.rules.take();
+        let locks = if rules.is_some() { bs.add_locks(&st.ik_autoplay, Some(&root), &pos, &q) } else { Vec::new() };
+        if inp.autoplay {
+            bs.calc_autoplay(&mut pos, &mut q, inp.time);
+        }
+        bs.solve_locks(&st.ik_autoplay, &root, &locks, &mut pos, &mut q);
         bs.calc_bone_adj(&mut pos, &mut q, inp.controllers);
+        if let (Some(rules), Some((memory, ground))) = (rules, ik) {
+            bs.solve_rules(rules, memory, ground, &root, inp.time, &mut pos, &mut q);
+        }
     }
     for manipulation in manipulations {
         if let Some(position) = pos.get_mut(manipulation.bone) {

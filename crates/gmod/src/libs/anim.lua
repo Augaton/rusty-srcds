@@ -339,7 +339,6 @@ local POSEKEY = {}
 E.ATT = setmetatable({}, { __mode = "k" })
 for k = 0, 23 do POSEKEY[k] = string.format("prop:m_flPoseParameter.%03d", k) end
 local base_seqdur = EntityMeta.SequenceDuration
-local base_bonepos = EntityMeta.GetBonePosition
 
 local function pose_index(self, name)
 	if type(name) == "number" then return floor(name) end
@@ -508,43 +507,6 @@ function EntityMeta:GetSequenceMovement(seq, c0, c1)
 	local x, y, z = E.get(i, string.format("anim:movement:%d:%s:%s", floor(tonumber(seq) or 0), tostring(tonumber(c0) or 0), tostring(tonumber(c1) or 1)))
 	if not x then return false, Vector(), Angle() end
 	return true, Vector(x, y, z), Angle()
-end
-function EntityMeta:GetBonePosition(b)
-	local i = pidx(self)
-	b = floor(tonumber(b) or -1)
-	local cb = E.c_bonexform
-	if i and b >= 0 and cb then
-		local o = E.cfbuf
-		if cb(i, b, o) ~= 0 then return Vector(o[0], o[1], o[2]), Angle(o[3], o[4], o[5]) end
-		return base_bonepos(self, b)
-	end
-	if i and b >= 0 then
-		local x, y, z = E.get(i, "bone:pos:" .. b)
-		if x then
-			local ap, ay, ar = E.get(i, "bone:ang:" .. b)
-			return Vector(x, y, z), Angle(ap, ay, ar)
-		end
-	end
-	return base_bonepos(self, b)
-end
-function EntityMeta:GetBoneMatrix(b)
-	local i = pidx(self)
-	b = floor(tonumber(b) or -1)
-	if not i or b < 0 then return nil end
-	local cb, o = E.c_bonexform, E.cfbuf
-	local pos, ang
-	if cb then
-		if cb(i, b, o) == 0 then return nil end
-		pos, ang = Vector(o[0], o[1], o[2]), Angle(o[3], o[4], o[5])
-	else
-		local x, y, z = E.get(i, "bone:pos:" .. b)
-		if not x then return nil end
-		pos, ang = Vector(x, y, z), Angle(E.get(i, "bone:ang:" .. b))
-	end
-	local m = Matrix()
-	m:SetTranslation(pos)
-	m:SetAngles(ang)
-	return m
 end
 function EntityMeta:SetupBones() end
 function EntityMeta:InvalidateBoneCache() local i = pidx(self) if i then aset(i, "anim:invalidatebones", 0) end end

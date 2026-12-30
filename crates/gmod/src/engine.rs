@@ -151,7 +151,7 @@ pub trait Engine: Send {
     fn dyn_velocity(&self, _idx: usize) -> Option<[f32; 3]> {
         None
     }
-    fn bone_xform(&self, _idx: usize, _bone: usize) -> Option<[f32; 6]> {
+    fn bone_matrix(&self, _idx: usize, _bone: usize) -> Option<[[f32; 4]; 3]> {
         None
     }
     fn phys_vel(&self, _idx: usize, _bone: usize) -> [f32; 3] {
@@ -347,6 +347,5 @@ pub struct TraceHit {
     pub game_material: i32,
     pub physics_bone: i32,
     pub hitbox: i32,
-    pub hitbox_tested: bool,
     pub fraction_left_solid: f32,
 }

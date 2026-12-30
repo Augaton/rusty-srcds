@@ -177,13 +177,13 @@ extern "C" fn phys_vel(i: i32, bone: i32, out: *mut f32) {
     }
 }
 
-extern "C" fn bone_xform(i: i32, b: i32, out: *mut f32) -> i32 {
+extern "C" fn bone_matrix(i: i32, b: i32, out: *mut f32) -> i32 {
     if i < 0 || b < 0 || out.is_null() {
         return 0;
     }
-    match with(None, |e| e.bone_xform(i as usize, b as usize)) {
-        Some(v) => {
-            for (k, x) in v.iter().enumerate() {
+    match with(None, |e| e.bone_matrix(i as usize, b as usize)) {
+        Some(m) => {
+            for (k, x) in m.iter().flatten().enumerate() {
                 unsafe { *out.add(k) = *x };
             }
             1
@@ -283,7 +283,7 @@ extern "C" fn trace_ffi(buf: *mut f64, filt: *const u32, nfilt: i32, mask: i32, 
         sight: flags & 4 != 0,
     };
     let h = with(crate::engine::TraceHit::default(), |e| e.trace(&q));
-    let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);
+    let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1);
     b[16] = h.fraction as f64;
     b[17] = h.endpos[0] as f64;
     b[18] = h.endpos[1] as f64;
@@ -564,7 +564,7 @@ pub(crate) fn table(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
     t.set("physvalid", phys_valid as extern "C" fn(i32) -> i32 as usize as f64)?;
     t.set("physstate", phys_state as extern "C" fn(i32) -> i32 as usize as f64)?;
     t.set("physvel", phys_vel as extern "C" fn(i32, i32, *mut f32) as usize as f64)?;
-    t.set("bonexform", bone_xform as extern "C" fn(i32, i32, *mut f32) -> i32 as usize as f64)?;
+    t.set("bonematrix", bone_matrix as extern "C" fn(i32, i32, *mut f32) -> i32 as usize as f64)?;
     t.set("systime", systime as extern "C" fn() -> f64 as usize as f64)?;
     t.set("defermark", defer_mark as extern "C" fn() as usize as f64)?;
     t.set("vecrotate", vec_rotate as extern "C" fn(*mut f32) as usize as f64)?;

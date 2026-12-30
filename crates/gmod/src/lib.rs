@@ -675,7 +675,6 @@ impl Runtime {
             lua.load(format!("collectgarbage('setpause', {pause})")).exec()?;
         }
         libs::model::install(self)?;
-        libs::pose::install(self)?;
         libs::ents::install(self)?;
         libs::game::install(self)?;
         libs::http::install(self)?;

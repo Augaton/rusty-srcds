@@ -159,7 +159,6 @@ pub struct Game {
     pub patch_waves: HashMap<(i32, String), (String, i32, f32, f32)>,
     pub pending_sound_stops: Vec<(usize, u32, u32)>,
     pub actor_genders: HashMap<String, String>,
-    pub hitboxes: crate::hitbox::HitboxCache,
     pub sound_seq: u32,
     pub decal_names: HashMap<String, String>,
     pub phys: Option<crate::phys::PhysState>,
@@ -244,7 +243,6 @@ impl Game {
             sentences: crate::sentence::Sentences::default(),
             sound_durations: HashMap::new(),
             actor_genders: HashMap::new(),
-            hitboxes: crate::hitbox::HitboxCache::default(),
             sound_seq: 0,
             wav_loops: HashMap::new(),
             loop_sounds: HashMap::new(),
@@ -1026,15 +1024,8 @@ impl Engine for GameEngine {
         self.0.lock().phys_state(idx)
     }
 
-    fn bone_xform(&self, idx: usize, bone: usize) -> Option<[f32; 6]> {
-        let g = self.0.lock();
-        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
-            return None;
-        }
-        let bones = g.setup_bones(idx)?;
-        let m = bones.get(bone)?;
-        let a = mdl::math::matrix_angles(m);
-        Some([m[0][3], m[1][3], m[2][3], a[0], a[1], a[2]])
+    fn bone_matrix(&self, idx: usize, bone: usize) -> Option<[[f32; 4]; 3]> {
+        self.0.lock().setup_bones(idx)?.get(bone).copied()
     }
 
     fn dyn_velocity(&self, idx: usize) -> Option<[f32; 3]> {
@@ -1144,17 +1135,6 @@ impl Engine for GameEngine {
             if let Some(v) = crate::sound::sound_query(&mut self.0.lock(), key) {
                 return v;
             }
-        }
-        if let Some(rest) = key.strip_prefix("hitbox_ray:") {
-            let n: Vec<f32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            if n.len() < 6 {
-                return EVal::Nil;
-            }
-            let g = self.0.lock();
-            return match g.hitbox_trace(index as usize, [n[0], n[1], n[2]], [n[3], n[4], n[5]]) {
-                Some(h) => EVal::Str(format!("{} {} {}", h.group, h.hitbox, h.fraction)),
-                None => EVal::Nil,
-            };
         }
         let mut g = self.0.lock();
         let idx = index as usize;

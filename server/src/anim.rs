@@ -1,7 +1,7 @@
 use crate::game::Game;
 use gmod::engine::EVal;
 use mdl::math::{Mat, V3};
-use mdl::studio::{BoneManipulation, Hdr, HdrSource, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
+use mdl::studio::{setup_bones_with_manipulations, setup_npc_bones, Ground, Hdr, HdrSource, IkMemory, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
 use sendtable::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,6 +12,9 @@ pub const ANIM_LAYER_KILLME: i32 = 0x0004;
 pub const ANIM_LAYER_DONTRESTORE: i32 = 0x0008;
 pub const ANIM_LAYER_DYING: i32 = 0x0020;
 const MAX_ANIMTIME_INTERVAL: f64 = 0.2;
+const MOVETYPE_WALK: i32 = 2;
+const MOVETYPE_STEP: i32 = 3;
+const COLLISION_GROUP_NPC: i32 = 9;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Overlay {
@@ -120,12 +123,23 @@ pub struct ModelCache {
 pub struct AnimStore {
     pub ents: rustc_hash::FxHashMap<usize, AnimEnt>,
     pub models: parking_lot::Mutex<ModelCache>,
-    pub bone_cache: parking_lot::Mutex<rustc_hash::FxHashMap<usize, (f64, u32, String, Arc<Vec<Mat>>)>>,
+    pub bone_cache: parking_lot::Mutex<rustc_hash::FxHashMap<usize, CachedBones>>,
+    /// Where the feet of the NPCs stand, with the serial number of the entity.
+    ik: parking_lot::Mutex<rustc_hash::FxHashMap<usize, (u32, Box<IkMemory>)>>,
     pub stats_setups: std::sync::atomic::AtomicU64,
     pub stats_ns: std::sync::atomic::AtomicU64,
     pub last_layer: i32,
     pub pstate: rustc_hash::FxHashMap<usize, PAState>,
     pub by_mi: parking_lot::Mutex<rustc_hash::FxHashMap<i32, Option<Arc<Studio>>>>,
+}
+
+/// The bones of an entity, and what they were computed for.
+pub struct CachedBones {
+    pub time: f64,
+    pub serial: u32,
+    pub model: String,
+    pub place: (V3, V3),
+    pub bones: Arc<Vec<Mat>>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -800,10 +814,8 @@ impl Game {
     fn anim_invalidate_if_older(&mut self, idx: usize) {
         let now = self.anim_curtime();
         let mut c = self.anim.bone_cache.lock();
-        if let Some((t, ..)) = c.get(&idx) {
-            if !(now - *t <= 0.0) {
-                c.remove(&idx);
-            }
+        if c.get(&idx).is_some_and(|c| c.time < now) {
+            c.remove(&idx);
         }
     }
 
@@ -969,7 +981,11 @@ impl Game {
             });
             return (o, a);
         }
-        (getv(self, idx, "m_vecOrigin"), getv(self, idx, "m_angRotation"))
+        if self.move_parent(idx).is_some() {
+            let m = self.abs_matrix(idx);
+            return ([m[0][3], m[1][3], m[2][3]], crate::ragdoll::matrix_angles(&m));
+        }
+        (self.get_origin_local(idx), self.get_angles(idx))
     }
 
     pub fn anim_model_scale(&self, idx: usize) -> f32 {
@@ -979,25 +995,36 @@ impl Game {
         }
     }
 
+    /// The bones that the server knows: those that a hitbox or an attachment uses. The others stand where the entity is.
     pub fn setup_bones(&self, idx: usize) -> Option<Arc<Vec<Mat>>> {
+        if self.is_ragdoll(idx) {
+            return self.ragdoll_bones(idx).map(Arc::new);
+        }
         let now = self.anim_curtime();
         let serial = self.world.ents.get(idx)?.as_ref()?.serial;
         let model = self.model_name(idx)?;
-        if let Some((t, s, m, b)) = self.anim.bone_cache.lock().get(&idx) {
-            if now - *t <= 0.0 && *t <= now && *s == serial && *m == model {
-                return Some(b.clone());
+        let place = self.anim_origin_angles(idx);
+        if let Some(c) = self.anim.bone_cache.lock().get(&idx) {
+            if c.time == now && c.serial == serial && c.model == model && c.place == place {
+                return Some(c.bones.clone());
             }
         }
         let st = self.studio_for(idx)?;
         let t0 = std::time::Instant::now();
-        let bones = Arc::new(self.compute_bones(idx, &st, now, BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT, &[]));
+        let mask = BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT;
+        let mut bones = self.compute_bones(idx, &st, now, mask, true);
+        let entity = mdl::math::angle_matrix(place.1, place.0);
+        for (bone, _) in bones.iter_mut().zip(&st.bone_flags).filter(|(_, flags)| **flags & mask == 0) {
+            *bone = entity;
+        }
+        let bones = Arc::new(bones);
         self.anim.stats_setups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.anim.stats_ns.fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        self.anim.bone_cache.lock().insert(idx, (now, serial, model, bones.clone()));
+        self.anim.bone_cache.lock().insert(idx, CachedBones { time: now, serial, model, place, bones: bones.clone() });
         Some(bones)
     }
 
-    pub fn compute_bones(&self, idx: usize, st: &Studio, now: f64, mask: i32, manipulations: &[BoneManipulation]) -> Vec<Mat> {
+    pub fn compute_bones(&self, idx: usize, st: &Studio, now: f64, mask: i32, autoplay: bool) -> Vec<Mat> {
         let pose = self.anim_poses(idx);
         let mut ctl = [0.0f32; 4];
         for (i, c) in ctl.iter_mut().enumerate() {
@@ -1016,8 +1043,19 @@ impl Game {
             angles,
             scale: self.anim_model_scale(idx),
             mask,
+            autoplay,
         };
-        let mut out = mdl::studio::setup_bones_with_manipulations(st, &inp, manipulations);
+        let manipulations = self.bone_manipulations(idx, st.num_bones());
+        let mut out = if self.uses_ik(idx) {
+            let serial = self.world.ents[idx].as_ref().map_or(0, |e| e.serial);
+            let mut memory = self.anim.ik.lock().remove(&idx).filter(|(s, _)| *s == serial).map(|(_, m)| m).unwrap_or_default();
+            let ground = |start: V3, end: V3, r: f32| self.foot_ground(idx, start, end, r);
+            let bones = setup_npc_bones(st, &inp, &manipulations, &mut memory, &|| self.stands(idx), &ground);
+            self.anim.ik.lock().insert(idx, (serial, memory));
+            bones
+        } else {
+            setup_bones_with_manipulations(st, &inp, &manipulations, None)
+        };
         if let Some(p) = self.bone_merge_parent(idx) {
             if let (Some(pst), Some(pb)) = (self.studio_for(p), self.setup_bones(p)) {
                 let own = out.clone();
@@ -1046,6 +1084,35 @@ impl Game {
             }
         }
         out
+    }
+
+    /// Only the NPCs of the engine and those of scripts put their feet on the ground on the server. The bots of scripts do not.
+    fn uses_ik(&self, idx: usize) -> bool {
+        self.world.ents.get(idx).and_then(|e| e.as_ref()).is_some_and(|e| {
+            let class = self.world.reg.classes[e.class].name.as_str();
+            class == "CAI_BaseNPC" || class == "CSENT_AI" || class.starts_with("CNPC_")
+        })
+    }
+
+    /// What is below a foot.
+    fn foot_ground(&self, idx: usize, start: V3, end: V3, r: f32) -> Ground {
+        let hit = self.npc_trace(idx, start, end, [-r, -r, 0.0], [r, r, 1.0]);
+        Ground { startsolid: hit.startsolid, endpos: hit.endpos, normal: hit.normal, world: hit.fraction < 1.0 && hit.entity <= 0 }
+    }
+
+    fn stands(&self, idx: usize) -> bool {
+        if self.move_parent(idx).is_some() || !matches!(geti(self, idx, "movetype"), Some(MOVETYPE_WALK | MOVETYPE_STEP)) {
+            return false;
+        }
+        let [x, y, z] = self.get_origin_local(idx);
+        let hit = self.npc_trace(idx, [x, y, z + 2.0], [x, y, z - 2.0], getv(self, idx, "m_vecMins"), getv(self, idx, "m_vecMaxs"));
+        hit.fraction < 1.0 && hit.normal[2] >= 0.7
+    }
+
+    /// A trace for the feet of an NPC, which do not stand on characters.
+    fn npc_trace(&self, idx: usize, start: V3, end: V3, mins: V3, maxs: V3) -> gmod::engine::TraceHit {
+        let q = gmod::engine::TraceQuery { start, end, mins, maxs, mask: bsp::trace::MASK_SOLID, filter: vec![idx as u32], ignore_world: false, world_only: false, sight: false, collision_group: COLLISION_GROUP_NPC };
+        crate::trace::trace_past_characters(self, &q)
     }
 
     pub fn bone_merge_parent(&self, idx: usize) -> Option<usize> {
@@ -1234,9 +1301,6 @@ pub fn engine_get(g: &mut Game, idx: usize, key: &str) -> Option<EVal> {
     if let Some(rest) = key.strip_prefix("bone:") {
         let mut it = rest.split(':');
         let what = it.next()?;
-        if what == "count" {
-            return Some(EVal::Int(g.studio_for(idx).map(|s| s.num_bones() as i64).unwrap_or(0)));
-        }
         if what == "atseqpos" || what == "atseqang" {
             let seq: i32 = it.next()?.parse().ok()?;
             let cycle: f32 = it.next()?.parse().ok()?;
@@ -1245,22 +1309,12 @@ pub fn engine_get(g: &mut Game, idx: usize, key: &str) -> Option<EVal> {
             let pose = g.anim_poses(idx);
             let ctl = [0.0f32; 4];
             let (origin, angles) = g.anim_origin_angles(idx);
-            let inp = SetupInput { sequence: seq, cycle, pose: &pose, controllers: &ctl, layers: &[], time: g.anim_curtime() as f32, origin, angles, scale: g.anim_model_scale(idx), mask: BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT };
+            let inp = SetupInput { sequence: seq, cycle, pose: &pose, controllers: &ctl, layers: &[], time: g.anim_curtime() as f32, origin, angles, scale: g.anim_model_scale(idx), mask: BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT, autoplay: true };
             let bones = mdl::studio::setup_bones(&st, &inp);
             let m = bones.get(b)?;
             return Some(if what == "atseqpos" { EVal::Vec([m[0][3], m[1][3], m[2][3]]) } else { EVal::Vec(mdl::math::matrix_angles(m)) });
         }
-        let b: usize = it.next()?.parse().ok()?;
-        let bones = g.setup_bones(idx)?;
-        let m = bones.get(b)?;
-        return Some(match what {
-            "pos" => EVal::Vec([m[0][3], m[1][3], m[2][3]]),
-            "ang" => EVal::Vec(mdl::math::matrix_angles(m)),
-            "fwd" => EVal::Vec([m[0][0], m[1][0], m[2][0]]),
-            "left" => EVal::Vec([m[0][1], m[1][1], m[2][1]]),
-            "up" => EVal::Vec([m[0][2], m[1][2], m[2][2]]),
-            _ => return None,
-        });
+        return None;
     }
     if let Some(rest) = key.strip_prefix("lag:") {
         return crate::lagcomp::engine_get(g, idx, rest);
@@ -1414,7 +1468,7 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
         "removeallgestures" => {
             let n = g.anim_ent_ref(idx).map(|e| e.layers.len()).unwrap_or(0);
             for l in 0..n {
-                g.anim_remove_layer(idx, l as i32, 0.0, 0.0);
+                g.anim_remove_layer(idx, l as i32, 0.2, 0.0);
             }
         }
         "layerpriority" => g.anim_set_layer_priority(idx, num(arg)?, f as i32),

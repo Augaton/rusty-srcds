@@ -22,7 +22,7 @@ function __lemni_f32ptr(addr) if not addr or addr == 0 then return nil end retur
 function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("int32_t*", addr) end
 function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
 function __lemni_cfunc(addr, ct) if not addr or addr == 0 then return nil end return ffi.cast(ct, addr) end
-__lemni_cfbuf = ffi.new("float[8]")
+__lemni_cfbuf = ffi.new("float[12]")
 __lemni_ffinew = ffi.new
 __lemni_egetbuf = ffi.new("double[4]")
 __lemni_u8buf = ffi.new("uint8_t[65536]")

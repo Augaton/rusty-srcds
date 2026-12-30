@@ -1,7 +1,7 @@
 use crate::game::Game;
 use gmod::engine::EVal;
 use mdl::anim::{concat, quat_matrix, Mat34};
-use mdl::studio::BoneManipulation;
+use mdl::studio::{BoneManipulation, Studio, BONE_USED_BY_ANYTHING, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX};
 use physics::{BodyId, CollisionShape, ConstraintId, PhyFile, RagdollJoint};
 use sendtable::Value;
 
@@ -41,13 +41,6 @@ fn geti(g: &Game, idx: usize, n: &str) -> i32 {
     match g.world.get(idx, n) {
         Some(Value::Int(v)) => *v,
         _ => 0,
-    }
-}
-
-fn getf(g: &Game, idx: usize, n: &str) -> f32 {
-    match g.world.get(idx, n) {
-        Some(Value::Float(v)) => *v,
-        _ => 0.0,
     }
 }
 
@@ -107,8 +100,12 @@ pub fn matrix_quat(m: &Mat34) -> [f32; 4] {
     [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
 }
 
-fn ptb_matrix(ptb: &[f32; 12]) -> Mat34 {
-    [[ptb[0], ptb[1], ptb[2], ptb[3]], [ptb[4], ptb[5], ptb[6], ptb[7]], [ptb[8], ptb[9], ptb[10], ptb[11]]]
+/// Where a part of a ragdoll is attached, in the frame of the part that holds it.
+fn joint_frame(studio: &Studio, parent: i32, child: i32) -> Mat34 {
+    match (studio.root().bones.get(parent as usize), studio.root().bones.get(child as usize)) {
+        (Some(p), Some(c)) => concat(&p.pose_to_bone, &invert(&c.pose_to_bone)),
+        _ => IDENT,
+    }
 }
 
 fn transform_aabb(m: &Mat34, mins: [f32; 3], maxs: [f32; 3]) -> ([f32; 3], [f32; 3]) {
@@ -160,11 +157,6 @@ fn quantize(g: &Game, idx: usize, name: &str, v: Value) -> Value {
     let bytes = w.into_bytes();
     let mut r = bitbuf::BitReader::new(&bytes);
     sendtable::decode(p, &mut r).unwrap_or(v)
-}
-
-pub struct ModelPose {
-    pub mdl: mdl::Model,
-    pub bones: Vec<Mat34>,
 }
 
 impl Game {
@@ -230,59 +222,9 @@ impl Game {
         list
     }
 
-    pub fn model_pose(&self, model: &str, seq: i32, cycle: f32) -> Option<ModelPose> {
-        let data = self.read_model(model)?;
-        let m = mdl::parse(&data)?;
-        let mut local: Vec<([f32; 3], [f32; 4])>;
-        let seq = seq.max(0) as usize;
-        if mdl::anim::sequence_count(&data) > 0 {
-            let frames = m.sequences.get(seq).map(|s| s.frames).unwrap_or(1).max(1);
-            let frame = (cycle.clamp(0.0, 1.0) * (frames - 1) as f32) as i32;
-            local = mdl::anim::sequence_pose(&data, seq, frame)?;
-        } else {
-            let defaults = mdl::anim::bone_defaults(&data);
-            local = defaults.iter().map(|b| (b.pos, b.quat)).collect();
-            for inc in &m.includes {
-                let Some(idata) = self.read_model(inc) else { continue };
-                let Some(im) = mdl::parse(&idata) else { continue };
-                if mdl::anim::sequence_count(&idata) == 0 {
-                    continue;
-                }
-                let frames = im.sequences.get(seq).map(|s| s.frames).unwrap_or(1).max(1);
-                let frame = (cycle.clamp(0.0, 1.0) * (frames - 1) as f32) as i32;
-                let Some(ip) = mdl::anim::sequence_pose(&idata, seq.min(im.sequences.len().saturating_sub(1)), frame) else { continue };
-                for (bi, b) in m.bones.iter().enumerate() {
-                    if let Some(j) = im.bones.iter().position(|x| x.name.eq_ignore_ascii_case(&b.name)) {
-                        if let (Some(dst), Some(src)) = (local.get_mut(bi), ip.get(j)) {
-                            *dst = *src;
-                        }
-                    }
-                }
-                break;
-            }
-        }
-        let bones = mdl::anim::pose_to_model(&data, &local);
-        Some(ModelPose { mdl: m, bones })
-    }
-
-    pub fn model_pose_defaults(&self, model: &str) -> Vec<f32> {
-        let Some(data) = self.read_model(model) else { return Vec::new() };
-        let Some(m) = mdl::parse(&data) else { return Vec::new() };
-        let mut params: Vec<mdl::PoseParam> = m.pose_params.clone();
-        for inc in &m.includes {
-            if let Some(im) = self.read_model(inc).and_then(|d| mdl::parse(&d)) {
-                for p in im.pose_params {
-                    if !params.iter().any(|x| x.name.eq_ignore_ascii_case(&p.name)) {
-                        params.push(p);
-                    }
-                }
-            }
-        }
-        params.iter().map(|p| if p.end != p.start { ((0.0 - p.start) / (p.end - p.start)).clamp(0.0, 1.0) } else { 0.0 }).collect()
-    }
-
-    fn ragdoll_bone_manipulations(&self, source: usize, num_bones: usize) -> Vec<BoneManipulation> {
-        let handle = geti(self, source, "m_pBoneManipulator");
+    /// How scripts move the bones of an entity.
+    pub fn bone_manipulations(&self, idx: usize, num_bones: usize) -> Vec<BoneManipulation> {
+        let handle = geti(self, idx, "m_pBoneManipulator");
         let Some(manipulator) = crate::game::idx_of_handle(handle).filter(|&idx| {
             idx != 0 && (self.handle(idx) as i32 & EHANDLE_INVALID) == (handle & EHANDLE_INVALID)
         }) else { return Vec::new() };
@@ -313,19 +255,22 @@ impl Game {
         if phy.solids.len() < 2 {
             return false;
         }
-        let seq = geti(self, idx, "m_nSequence");
-        let cycle = getf(self, idx, "m_flCycle");
-        let Some(pose) = self.model_pose(&key, seq, cycle) else { return false };
-        let source_bones = source
-            .filter(|&source| self.model_name(source).as_deref() == Some(model.as_str()))
-            .and_then(|source| {
-                let studio = self.studio_for(source)?;
-                let manipulations = self.ragdoll_bone_manipulations(source, studio.num_bones());
-                let bones = self.compute_bones(source, &studio, self.anim_curtime(), mdl::studio::BONE_USED_BY_ANYTHING, &manipulations);
-                Some((bones, self.anim_model_scale(source)))
-            });
+        let Some(studio) = self.studio_for(idx) else { return false };
+        for i in 0..studio.poses.len().min(24) {
+            let name = format!("m_flPoseParameter.{i:03}");
+            let q = quantize(self, idx, &name, Value::Float(studio.set_pose_parameter(i as i32, 0.0).0));
+            self.world.set(idx, &name, q);
+        }
+        // The pose of the entity that it comes from, or its own, which on stock leaves out the sequences that always play.
+        let source = source.filter(|&source| self.model_name(source).as_deref() == Some(model.as_str()));
+        let posed = source.unwrap_or(idx);
+        let mut pose = self.compute_bones(posed, &studio, self.anim_curtime(), BONE_USED_BY_ANYTHING, source.is_some());
+        let scale = self.anim_model_scale(posed);
+        for element in pose.iter_mut().flatten().flat_map(|row| &mut row[..3]) {
+            *element /= scale;
+        }
         self.phys_remove(idx);
-        let ent = angle_matrix(getv(self, idx, "m_angRotation"), getv(self, idx, "m_vecOrigin"));
+        let entity = angle_matrix(self.get_angles(idx), self.get_origin_local(idx));
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
         let n = phy.solids.len().min(RAGDOLL_MAX_ELEMENTS);
         let mut bodies: Vec<BodyId> = Vec::with_capacity(n);
@@ -337,20 +282,8 @@ impl Game {
         for i in 0..n {
             let solid = &phy.solids[i];
             let params = phy.solid_params(i);
-            let bone = params.and_then(|p| pose.mdl.bones.iter().position(|b| b.name.eq_ignore_ascii_case(&p.name))).map(|b| b as i32).unwrap_or(if n == 1 { 0 } else { -1 });
-            let world_bone = source_bones.as_ref().and_then(|(bones, scale)| {
-                let mut matrix = *bones.get(usize::try_from(bone).ok()?)?;
-                for row in &mut matrix {
-                    for element in &mut row[..3] {
-                        *element /= scale;
-                    }
-                }
-                Some(matrix)
-            });
-            let w = world_bone.unwrap_or_else(|| {
-                let local = pose.bones.get(bone as usize).unwrap_or(&IDENT);
-                concat(&ent, local)
-            });
+            let bone = params.map_or(-1, |p| studio.find_bone(&p.name));
+            let w = pose.get(bone as usize).copied().unwrap_or(entity);
             let shape = CollisionShape::from_phy_solid(solid);
             let mass = params.map(|p| p.mass).filter(|m| *m > 0.0).unwrap_or(1.0);
             let p = self.phys.as_mut().unwrap();
@@ -379,14 +312,7 @@ impl Game {
                 continue;
             }
             parents[ch as usize] = pa;
-            let (bc, bp) = (bones[ch as usize], bones[pa as usize]);
-            let c2a = if bc >= 0 && bp >= 0 {
-                let ptb_p = ptb_matrix(&pose.mdl.bones[bp as usize].pose_to_bone);
-                let ptb_c = ptb_matrix(&pose.mdl.bones[bc as usize].pose_to_bone);
-                concat(&ptb_p, &invert(&ptb_c))
-            } else {
-                IDENT
-            };
+            let c2a = joint_frame(&studio, bones[pa as usize], bones[ch as usize]);
             let j = RagdollJoint {
                 child: bodies[ch as usize],
                 parent: bodies[pa as usize],
@@ -414,7 +340,7 @@ impl Game {
             }
         }
         let tick = self.world.tick as i64;
-        let rag = Ragdoll { bodies: bodies.clone(), constraints: cons, serial, bones, parents, aabb, surfaceprop: surf, damping, volume, sim_tick: tick, anim_tick: tick - 1, was_awake: true, fresh: 1 };
+        let rag = Ragdoll { bodies: bodies.clone(), constraints: cons, serial, bones, parents, aabb, surfaceprop: surf, damping, volume, sim_tick: tick, anim_tick: tick - 1, was_awake: true, fresh: 2 };
         {
             let p = self.phys.as_mut().unwrap();
             p.bodies.insert(idx, (bodies[0], serial));
@@ -433,11 +359,6 @@ impl Game {
         self.world.set(idx, "m_nOverlaySequence", Value::Int(-1));
         self.world.set(idx, "m_flBlendWeight", Value::Float(0.0));
         self.world.set(idx, "m_hUnragdoll", Value::Int(EHANDLE_INVALID));
-        for (i, v) in self.model_pose_defaults(&key).into_iter().enumerate().take(24) {
-            let name = format!("m_flPoseParameter.{i:03}");
-            let q = quantize(self, idx, &name, Value::Float(v));
-            self.world.set(idx, &name, q);
-        }
         self.ragdoll_write(idx, true);
         true
     }
@@ -453,6 +374,39 @@ impl Game {
             return None;
         }
         r.bodies.get(bone).copied()
+    }
+
+    /// The bones of a ragdoll: those of its parts, and the others at rest on the bone that holds them.
+    pub fn ragdoll_bones(&self, idx: usize) -> Option<Vec<Mat34>> {
+        let studio = self.studio_for(idx)?;
+        let p = self.phys.as_ref()?;
+        let r = p.ragdolls.get(&idx)?;
+        let entity = angle_matrix(self.get_angles(idx), self.get_origin_local(idx));
+        let mut out = vec![entity; studio.num_bones()];
+        let mut posed = vec![false; out.len()];
+        for (i, &body) in r.bodies.iter().enumerate() {
+            let Some(bone) = usize::try_from(r.bones[i]).ok().filter(|b| *b < out.len()) else { continue };
+            let mut m = quat_matrix(p.world.get_quat(body)?, p.world.get_pos(body)?);
+            // A part stays attached to its parent, even when the simulation pulled them apart.
+            if let Some(&parent) = usize::try_from(r.parents[i]).ok().and_then(|parent| r.bones.get(parent)).filter(|parent| **parent >= 0) {
+                let attached = concat(&out[parent as usize], &joint_frame(&studio, parent, r.bones[i]));
+                for (row, at) in m.iter_mut().zip(&attached) {
+                    row[3] = at[3];
+                }
+            }
+            (out[bone], posed[bone]) = (m, true);
+        }
+        let used = |i: usize| studio.bone_flags[i] & (BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT) != 0;
+        for (i, bone) in studio.root().bones.iter().enumerate().filter(|(i, _)| used(*i)) {
+            if let (Ok(parent), false) = (usize::try_from(bone.parent), posed[i]) {
+                out[i] = concat(&out[parent], &mdl::math::quaternion_matrix(&bone.quat, bone.pos));
+            }
+        }
+        // As for any entity, the server does not know the others.
+        for (_, m) in out.iter_mut().enumerate().filter(|(i, _)| !used(*i)) {
+            *m = entity;
+        }
+        Some(out)
     }
 
     pub fn is_ragdoll(&self, idx: usize) -> bool {
@@ -474,7 +428,7 @@ impl Game {
         }
         let aabb = r.aabb.clone();
         let (sim, anim) = (r.sim_tick, r.anim_tick);
-        let fresh = r.fresh > 0;
+        let fresh = r.fresh > 1;
         r.fresh = r.fresh.saturating_sub(1);
         if moved && !poses.is_empty() {
             if poses.iter().any(|(p, q)| p.iter().chain(q.iter()).any(|v| !v.is_finite())) {
@@ -523,7 +477,8 @@ impl Game {
                 continue;
             }
             let awake = r.bodies.iter().any(|b| !p.world.is_asleep(*b) && p.world.is_motion_enabled(*b));
-            list.push((*idx, awake));
+            // The box of a ragdoll frozen right away follows its parts too.
+            list.push((*idx, awake || r.fresh > 0));
         }
         for (idx, awake) in list {
             self.ragdoll_write(idx, awake);

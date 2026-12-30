@@ -17,7 +17,7 @@ impl HdrSource for Dir {
 }
 
 fn input<'a>(seq: i32, cycle: f32, pose: &'a [f32], layers: &'a [Layer]) -> SetupInput<'a> {
-    SetupInput { sequence: seq, cycle, pose, controllers: &[0.0; 4], layers, time: 0.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: BONE_USED_BY_ANYTHING }
+    SetupInput { sequence: seq, cycle, pose, controllers: &[0.0; 4], layers, time: 0.0, origin: [0.0; 3], angles: [0.0; 3], scale: 1.0, mask: BONE_USED_BY_ANYTHING, autoplay: true }
 }
 
 fn main() {

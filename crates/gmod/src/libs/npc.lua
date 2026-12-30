@@ -3856,15 +3856,18 @@ local function npc_frame(now)
 			NPCS[i] = nil
 		elseif st.npc then
 			if not st.dead then
-				if not disabled then
-					if now >= st.next_think and turns > 0 then
-						turns = turns - 1
-						st.next_think = now + 0.1
-						st.think_dt, st.last_think = now - (st.last_think or now - 0.1), now
-						E.layers_think(st, st.think_dt)
+				if now >= st.next_think and turns > 0 then
+					turns = turns - 1
+					st.next_think = now + 0.1
+					st.think_dt, st.last_think = now - (st.last_think or now - 0.1), now
+					-- Without its AI, an NPC still moves on the spot.
+					E.layers_think(st, st.think_dt)
+					if not disabled then
 						local ok, err = pcall(think, st, now)
 						if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 					end
+				end
+				if not disabled then
 					local ok, err = pcall(npc_tick, st, now, dt)
 					if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 				end
@@ -4020,53 +4023,6 @@ end
 end
 
 do
-local function hitgroup_for(ent, a, b)
-	local i = IDX[ent]
-	if not i then return 0, 0 end
-	local r = E.get(i, string.format("hitbox_ray:%f %f %f %f %f %f", a.x, a.y, a.z, b.x, b.y, b.z))
-	if not r then
-		local m = minfo(ent:GetModel() or "")
-		if not m or not m.hitboxes or #m.hitboxes == 0 then return 0, 0 end
-		local mid = (a + b) * 0.5
-		local best, bd, bi = nil, nil, 1
-		local o = ent:GetPos()
-		for k, h in ipairs(m.hitboxes) do
-			local c = o + Vector((h.min[1] + h.max[1]) * 0.5, (h.min[2] + h.max[2]) * 0.5, (h.min[3] + h.max[3]) * 0.5)
-			local d = c:DistToSqr(mid)
-			if not bd or d < bd then best, bd, bi = h, d, k end
-		end
-		return best and best.group or 0, bi - 1
-	end
-	local g, hb = r:match("^(%-?%d+) (%-?%d+)")
-	return tonumber(g) or 0, tonumber(hb) or 0
-end
-
-local base_tl, base_th = util.TraceLine, util.TraceHull
-local function fix_hitgroup(t, tr)
-	if __lemni_hbtested and __lemni_hbtested[tr] then return tr end
-	local ent = tr.Entity
-	if tr.Hit and IsValid(ent) and not ent:IsPlayer() and ANIM[IDX[ent]] and not (ent:IsNPC() or ent:IsNextBot()) and t.mins == nil and bit.band(t.mask or MASK_SOLID or 33570827, 0x40000000) ~= 0 then
-		local a = t.start or tr.StartPos
-		local b = t.endpos or tr.HitPos
-		if a and b then
-			local g, hb = hitgroup_for(ent, a, b)
-			tr.HitGroup = g
-			tr.HitBox = hb
-		end
-	end
-	return tr
-end
-function util.TraceLine(t)
-	local tr = base_tl(t)
-	if tr and t then return fix_hitgroup(t, tr) end
-	return tr
-end
-function util.TraceHull(t)
-	local tr = base_th(t)
-	if tr and t and not (t.filter and ANIM[IDX[t.filter] or -1] and t.mask == MASK_NPCSOLID) then return fix_hitgroup(t, tr) end
-	return tr
-end
-
 local function npc_st(self) local i = IDX[self] local st = i and NPCS[i] if st and st.e == self then return st end return nil end
 
 function NPCMeta:IsNPC() return true end
