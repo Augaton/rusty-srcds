@@ -1998,6 +1998,33 @@ fn soldiers_crouch_like_stock() {
     );
 }
 
+/// The model of a soldier has no animation for a pistol. As on stock, it then shoots with the one of any weapon, else with the
+/// one of the AR2, never with the one of the SMG.
+#[test]
+fn an_npc_whose_model_has_no_pistol_shoots_as_with_an_ar2() {
+    let _alone = alone();
+    let e = npc_env("npc_pistol");
+    e.run::<()>(
+        r#"
+        function SHOOTS(low, ...)
+            local seqs, by = {}, {}
+            for i, a in ipairs({ ... }) do seqs[i] = { looping = true } by[a:lower()] = { i - 1 } end
+            local st = PUT(NPC, "npc_combine_s", 0, 0, { wtype = "pistol", crouching = low, m = { sequences = seqs, seqbyact = by }, seq = -1, cycle = 0, par = 0, rate = 1 })
+            N.play(st, "attack")
+            return st.actname
+        end
+        "#,
+    );
+    for (low, has, want) in [
+        (false, "'ACT_RANGE_ATTACK_SMG1', 'ACT_RANGE_ATTACK_AR2', 'ACT_RANGE_ATTACK1', 'ACT_RANGE_ATTACK_PISTOL'", "ACT_RANGE_ATTACK_PISTOL"),
+        (false, "'ACT_RANGE_ATTACK_SMG1', 'ACT_RANGE_ATTACK_AR2', 'ACT_RANGE_ATTACK1'", "ACT_RANGE_ATTACK1"),
+        (false, "'ACT_RANGE_ATTACK_SMG1', 'ACT_RANGE_ATTACK_AR2'", "ACT_RANGE_ATTACK_AR2"),
+        (true, "'ACT_RANGE_ATTACK_AR2', 'ACT_RANGE_ATTACK_SMG1_LOW', 'ACT_RANGE_ATTACK_AR2_LOW'", "ACT_RANGE_ATTACK_AR2_LOW"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return SHOOTS({low}, {has})")), want, "{has}");
+    }
+}
+
 /// Beyond the range of its weapon, an NPC knows it, with one condition below 1024 units and another above. The spawn flag
 /// SF_NPC_LONG_RANGE takes the limit away, that of the police sets it to 3500, but not for the weapon of another NPC. The
 /// height only counts when one stands above the other.
