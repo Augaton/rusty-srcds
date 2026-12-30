@@ -666,7 +666,7 @@ local function no_conds()
 		COND_CAN_RANGE_ATTACK1 = false, COND_CAN_RANGE_ATTACK2 = false, COND_CAN_MELEE_ATTACK1 = false, COND_CAN_MELEE_ATTACK2 = false, COND_WEAPON_HAS_LOS = false, COND_WEAPON_SIGHT_OCCLUDED = false, COND_WEAPON_BLOCKED_BY_FRIEND = false, COND_WEAPON_PLAYER_IN_SPREAD = false, COND_ENEMY_UNREACHABLE = false,
 		COND_LOST_ENEMY = false, COND_NO_PRIMARY_AMMO = false, COND_LOW_PRIMARY_AMMO = false, COND_HEAVY_DAMAGE = false, COND_LIGHT_DAMAGE = false,
 		COND_HEAR_DANGER = false, COND_HEAR_COMBAT = false, COND_HEAR_WORLD = false, COND_HEAR_PLAYER = false, COND_HEAR_BULLET_IMPACT = false, COND_HEAR_MOVE_AWAY = false,
-		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false, COND_ZOMBINE_GRENADE = false, COND_HEADCRAB_ILLEGAL_GROUNDENT = false,
+		COND_REPEATED_DAMAGE = false, COND_TASK_FAILED = false, COND_PLAYER_PUSHING = false, COND_ZOMBINE_GRENADE = false, COND_ZOMBIE_CHARGE_TARGET_MOVED = false, COND_HEADCRAB_ILLEGAL_GROUNDENT = false,
 	}
 end
 -- How far the enemy is, how well the NPC faces it, how much it looks away from the NPC, its height above it, and how far it
@@ -945,6 +945,7 @@ function AI.gather(st, now)
 	if st.task_failed then C.COND_TASK_FAILED = true end
 	if HEADCRAB[st.class] and AI.on_somebody(st) then C.COND_HEADCRAB_ILLEGAL_GROUNDENT = true end
 	if IsValid(en) then st.by_ear = nil end
+	if st.charged and st.moving and st.cur and st.cur.name == "SCHED_ZOMBIE_CHARGE_ENEMY" and (not IsValid(en) or (st.mem[en] and st.mem[en].pos or en:GetPos()):DistToSqr(st.charged) > 3600) then C.COND_ZOMBIE_CHARGE_TARGET_MOVED = true end
 	AI.listen(st, C, now)
 	if st.lit and AI.GIVES_ROOM[st.class] and st.e:IsOnFire() then C.COND_PC_HURTBYFIRE = true end
 	-- Only addons set these two, between two thinks.
@@ -1572,7 +1573,8 @@ function AI.translate_zombie(st, name)
 	if name == "SCHED_MELEE_ATTACK1" then return AI.defs.SCHED_ZOMBIE_MELEE_ATTACK1 and "SCHED_ZOMBIE_MELEE_ATTACK1" or name end
 	if name == "SCHED_STANDOFF" then return "SCHED_ZOMBIE_WANDER_STANDOFF" end
 	-- As measured on stock: it waits for a second before it tries again.
-	if name == "SCHED_FAIL_TAKE_COVER" or name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then return "SCHED_FAIL" end
+	if name == "SCHED_FAIL_TAKE_COVER" or name == "SCHED_FAIL_ESTABLISH_LINE_OF_FIRE" then name = "SCHED_FAIL" end
+	if name == "SCHED_FAIL" and st.class == "npc_zombie" then return "SCHED_ZOMBIE_FAIL" end
 	if name == "SCHED_COMBAT_FACE" and has(st, "COND_ENEMY_UNREACHABLE") and not FAST[st.class] then return "SCHED_TAKE_COVER_FROM_ENEMY" end
 	if name == "SCHED_ESTABLISH_LINE_OF_FIRE" and not __lemni_int.E.nest_left(st) or name == "SCHED_MOVE_TO_WEAPON_RANGE" then return "SCHED_ZOMBIE_CHASE_ENEMY" end
 	return name
@@ -1634,8 +1636,16 @@ AI.CLASS.npc_citizen.fail = function(st, failed)
 end
 AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_combine }
 AI.CLASS.npc_metropolice = { select = AI.flee_or(AI.select_police), translate = AI.translate_police }
-for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
-AI.CLASS.npc_poisonzombie.fail = function(st) return st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and __lemni_int.E.nest_left(st) and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end
+for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie, fail = function(_, failed) return failed == "SCHED_ZOMBIE_WANDER_MEDIUM" and "SCHED_ZOMBIE_WANDER_FAIL" or nil end } end
+AI.CLASS.npc_poisonzombie.fail = function(st, failed) return failed == "SCHED_ZOMBIE_WANDER_MEDIUM" and "SCHED_ZOMBIE_WANDER_FAIL" or st.fail_sched == "SCHED_CHASE_ENEMY_FAILED" and __lemni_int.E.nest_left(st) and "SCHED_ESTABLISH_LINE_OF_FIRE" or nil end
+-- A plain zombie that finds no way walks straight at its enemy one time out of two, as far as it can. The other times it looks
+-- for cover, then wanders without looking at anything (CZombie::SelectFailSchedule).
+AI.CLASS.npc_zombie.fail = function(st, failed, task)
+	if failed ~= "SCHED_ZOMBIE_CHARGE_ENEMY" and (task == "TASK_WAIT_FOR_MOVEMENT" or task:find("PATH", 1, true)) and random(1, 100) < 50 then return "SCHED_ZOMBIE_CHARGE_ENEMY" end
+	if failed == "SCHED_TAKE_COVER_FROM_ENEMY" or failed == "SCHED_CHASE_ENEMY_FAILED" then return "SCHED_ZOMBIE_WANDER_ANGRILY" end
+	return failed == "SCHED_ZOMBIE_WANDER_MEDIUM" and "SCHED_ZOMBIE_WANDER_FAIL" or nil
+end
+AI.CLASS.npc_zombie_torso.fail = AI.CLASS.npc_zombie.fail
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_headcrab, translate = AI.translate_headcrab } end
 AI.CLASS.npc_antlion = { select = AI.select_antlion }
 for _, c in ipairs({ "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
@@ -1720,7 +1730,7 @@ end
 
 function AI.fail(st, why)
 	st.task_failed = why or "failed"
-	if st.cur then st.cur.failed = true end
+	if st.cur then st.cur.failed = why or "failed" end
 end
 
 function AI.complete(st)
@@ -1865,6 +1875,15 @@ T.TASK_WANDER = function(st, a)
 	local p = I.random_point(st, max(mn, 32), mx)
 	return p ~= nil and set_path(st, p)
 end
+-- Straight at the enemy, up to what stands in the way.
+T.TASK_ZOMBIE_CHARGE_ENEMY = function(st)
+	if not IsValid(st.enemy) then return false end
+	local pos, to = st.e:GetPos(), st.enemy:GetPos()
+	local mt = __lemni_ainet.move_limit(AI.p(st), 0, pos.x, pos.y, pos.z, to.x, to.y, pos.z, MASK_NPCSOLID, -1)
+	if not mt.ok and mt.total - mt.obstructed < 0.01 then return false end
+	st.charged = to
+	return set_path(st, V(mt.x, mt.y, mt.z))
+end
 local function los_task(flank)
 	return function(st, a)
 		if not IsValid(st.enemy) then return false end
@@ -2004,7 +2023,12 @@ T.TASK_RUN_PATH_FOR_UNITS = function(st, a) st.run = true st.ts = { units = tonu
 T.TASK_WALK_PATH_FOR_UNITS = function(st, a) st.run = false st.ts = { units = tonumber(a) or 100, from = st.e:GetPos() } return nil end
 T.TASK_RUN_PATH_WITHIN_DIST = function(st, a) st.run = true st.ts = { within = tonumber(a) or 100 } return nil end
 T.TASK_WALK_PATH_WITHIN_DIST = function(st, a) st.run = false st.ts = { within = tonumber(a) or 100 } return nil end
-T.TASK_WAIT_FOR_MOVEMENT = function(st) return nil end
+-- With a number, it waits that many seconds at most.
+T.TASK_WAIT_FOR_MOVEMENT = function(st, a, now)
+	local most = tonumber(a) or 0
+	st.move_end = most > 0 and now + most or nil
+	return nil
+end
 T.TASK_WAIT_FOR_MOVEMENT_STEP = T.TASK_WAIT_FOR_MOVEMENT
 -- An NPC that has the animation of a turn plays it for more than 45 degrees (CAI_BaseNPC::SetTurnActivity).
 local function start_turn(st)
@@ -2222,6 +2246,7 @@ function AI.run_task(st, name, a, now)
 		if name == "TASK_WAIT_FOR_MOVEMENT" or name == "TASK_WAIT_FOR_MOVEMENT_STEP" then
 			if st.failed then st.failed = false return false end
 			if st.arrived or not st.moving then return true end
+			if st.move_end and now > st.move_end then I.stop_move(st) return true end
 			return nil
 		end
 		return true
@@ -2344,7 +2369,7 @@ function AI.maintain(st, now)
 			local cl = AI.CLASS[st.class]
 			-- One that wakes up chooses anew, even after a failure.
 			local failed = not AI.wake(st, now) and cur and cur.failed
-			local name = failed and (cl and cl.fail and cl.fail(st, cur.name) or st.fail_sched)
+			local name = failed and (cl and cl.fail and cl.fail(st, cur.name, failed) or st.fail_sched)
 			AI.vacate(st)
 			if name then
 				-- The way out of the schedule that failed.

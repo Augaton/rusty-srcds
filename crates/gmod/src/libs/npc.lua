@@ -125,7 +125,7 @@ local DEFS
 do
 local SND_ZOMBIE = { idle = "Zombie.Idle", alert = "Zombie.Alert", pain = "Zombie.Pain", die = "Zombie.Die" }
 -- `reach`: how near the enemy has to be for the attack to begin, from the code of Valve; without it, `range` between the two boxes.
-local ZMELEE = function(dmgcv, dmgdef, range, snd) return { range = range or 55, reach = 55, dmg = { dmgcv, dmgdef }, both = { "sk_zombie_dmg_both_slash", 25 }, dmgtype = DMG_SLASH, act = "melee", sound = snd and snd.attack or "Zombie.Attack", hit = snd and snd.hit or "Zombie.AttackHit", miss = snd and snd.miss or "Zombie.AttackMiss", hitfrac = 0.45, cooldown = 0.6 } end
+local ZMELEE = function(dmgcv, dmgdef, range, snd) return { range = range or 55, reach = 55, dmg = { dmgcv, dmgdef }, both = { "sk_zombie_dmg_both_slash", 25 }, dmgtype = DMG_SLASH, act = "melee", sound = snd and snd.attack or "Zombie.Attack", hit = snd and snd.hit or "Zombie.AttackHit", miss = snd and snd.miss or "Zombie.AttackMiss", hitfrac = 0.45, cooldown = 0 } end
 
 DEFS = {
 	npc_citizen = { model = citizen_model, hull = 0, hp = { "sk_citizen_health", 40 }, cls = 2, blood = 0, brain = "human", weapons = true, prof = 1, eye = 64, die = "npc_citizen.die", unarmed = "flee", ally = true },

@@ -1180,6 +1180,61 @@ fn the_list_of_sounds_is_that_of_stock() {
     assert_eq!(e.run::<(i64, i64)>("KEYS, SPEED = 0, 900 local a = LOUD(1) FLAGS = 65536 return a, LOUD(1)"), (512, 0));
 }
 
+/// A plain zombie that finds no way walks straight at its enemy one time out of two, else it looks for cover and wanders. The
+/// other zombies do neither.
+#[test]
+fn zombies_that_find_no_way_charge_or_wander() {
+    let _alone = alone();
+    let e = npc_env("zombie_no_way");
+    e.run::<()>(
+        r#"
+        function CurTime() return 100 end
+        function AFTER(class, failed, task)
+            local st = PUT(NPC, class, 0, 0, { fail_sched = "own" })
+            local f = AI.CLASS[class].fail
+            local seen = {}
+            for _ = 1, 200 do seen[f(st, failed, task) or "own"] = true end
+            local names = {}
+            for name in pairs(seen) do names[#names + 1] = name end
+            table.sort(names)
+            return table.concat(names, " ")
+        end
+        "#,
+    );
+    let after = |code: &str| e.run::<String>(&format!("return AFTER({code})"));
+    let charge = "SCHED_ZOMBIE_CHARGE_ENEMY";
+    for (code, want) in [
+        ("'npc_zombie', 'SCHED_ZOMBIE_CHASE_ENEMY', 'TASK_GET_CHASE_PATH_TO_ENEMY'", format!("{charge} own")),
+        ("'npc_zombie_torso', 'SCHED_ZOMBIE_CHASE_ENEMY', 'TASK_WAIT_FOR_MOVEMENT'", format!("{charge} own")),
+        ("'npc_zombie', 'SCHED_CHASE_ENEMY_FAILED', 'TASK_FIND_COVER_FROM_ENEMY'", "SCHED_ZOMBIE_WANDER_ANGRILY".into()),
+        ("'npc_zombie', 'SCHED_CHASE_ENEMY_FAILED', 'TASK_WAIT_FOR_MOVEMENT'", format!("{charge} SCHED_ZOMBIE_WANDER_ANGRILY")),
+        ("'npc_zombie', 'SCHED_ZOMBIE_CHARGE_ENEMY', 'TASK_WAIT_FOR_MOVEMENT'", "own".into()),
+        ("'npc_zombie', 'SCHED_ZOMBIE_WANDER_ANGRILY', 'TASK_WANDER'", "own".into()),
+        ("'npc_zombine', 'SCHED_ZOMBIE_CHASE_ENEMY', 'TASK_GET_CHASE_PATH_TO_ENEMY'", "own".into()),
+        ("'npc_zombine', 'SCHED_ZOMBIE_WANDER_MEDIUM', 'TASK_WANDER'", "SCHED_ZOMBIE_WANDER_FAIL".into()),
+    ] {
+        assert_eq!(after(code), want, "{code}");
+    }
+    // It goes up to what stands in the way, and gives up once its enemy has moved by more than 60 units.
+    e.run::<()>(
+        r#"
+        function N.nearest_player() end
+        I.E.sight_block = function() end
+        function AINET.move_limit(_, _, x, _, _, tx) return { ok = false, x = CLEAR, y = 0, z = 0, total = tx - x, obstructed = tx - x - CLEAR, blocker = 206 } end
+        N.move_to = function(_, pos) GOAL = pos.x return true end
+        function CHARGE(clear)
+            CLEAR, GOAL = clear, nil
+            PUT(A, "npc_citizen", 500)
+            ST = PUT(NPC, "npc_zombie", 0, 0, { enemy = A, moving = true, cur = { name = "SCHED_ZOMBIE_CHARGE_ENEMY" } })
+            return AI.T.TASK_ZOMBIE_CHARGE_ENEMY(ST), GOAL
+        end
+        function MOVED(x) POS[A] = Vector(x, 0, 0) ST.mem = {} return AI.gather(ST, 100).COND_ZOMBIE_CHARGE_TARGET_MOVED end
+        "#,
+    );
+    assert_eq!((e.run::<(bool, Option<f64>)>("return CHARGE(0)"), e.run::<(bool, Option<f64>)>("return CHARGE(120)")), ((false, None), (true, Some(120.0))));
+    assert_eq!(e.run::<(bool, bool)>("return MOVED(550), MOVED(570)"), (false, true));
+}
+
 /// A frag grenade only counts what blows or burns, and is its own attacker; grenades and makers are not NPCs.
 #[test]
 fn grenades_answer_to_blasts() {
@@ -1482,6 +1537,22 @@ fn claws_strike_when_their_animation_does() {
         ("'npc_poisonzombie', false, 'AE_ZOMBIE_ATTACK_BOTH'", "25"), ("'npc_metropolice', true", "10"), ("'npc_metropolice', false", "40"),
     ] {
         assert_eq!(e.run::<String>(&format!("return BLOWS({code})")), want, "{code}");
+    }
+    // Nothing keeps a zombie from striking again as soon as its animation is over. A hunter waits for two seconds.
+    e.run::<()>(
+        r#"
+        function util.TraceHull() return { Hit = true, Entity = A } end
+        function AGAIN(class, after)
+            BLOWS(class, false)
+            local st = PUT(NPC, class, 0, 0, { enemy = A, prev_enemy = A, mem = { [A] = { last = after } }, melee = N.DEFS[class].melee, radius = 13 })
+            __lemni_metas.Entity.GetForward = function(e) return Vector(e == A and -1 or 1, 0, 0) end
+            N.do_melee_hit(st, { kind = "melee", target = A, md = st.melee, t0 = 0, dur = 1, hit = 0 })
+            return AI.gather(st, after).COND_CAN_MELEE_ATTACK1
+        end
+        "#,
+    );
+    for (class, want) in [("npc_zombie", true), ("npc_zombie_torso", true), ("npc_zombine", true), ("npc_poisonzombie", true), ("npc_hunter", false)] {
+        assert_eq!(e.run::<(bool, bool)>(&format!("return AGAIN('{class}', 0.01), AGAIN('{class}', 2.01)")), (want, true), "{class}");
     }
 }
 
@@ -2384,7 +2455,10 @@ fn npcs_give_up_enemies_they_cannot_reach() {
     ] {
         assert_eq!(e.run::<String>(&format!("return AFTER({npc})")), want, "{npc}");
     }
-    assert!((2..=3).contains(&e.run::<i64>("return TRIES")), "searches of the zombie in 6 seconds");
+    // A zombie that does not see it wanders until something happens. One that sees it looks again, every three seconds.
+    e.run::<()>("function TRIED(sees) local low, high = 99, 0 for _ = 1, 50 do AFTER('npc_zombie', sees) low, high = math.min(low, TRIES), math.max(high, TRIES) end return low, high end");
+    assert_eq!(e.run::<(i64, i64)>("return TRIED(false)"), (1, 1), "searches in 6 seconds of a zombie that does not see its enemy");
+    assert_eq!(e.run::<(i64, i64)>("return TRIED(true)"), (2, 2), "searches in 6 seconds of a zombie that sees its enemy");
     // It looks at once when the enemy has moved.
     e.run::<()>("ST = { unreachable = nil } NOW = 10 N.no_way(ST, FOE)");
     assert!(e.run::<bool>("return N.unreachable(ST, FOE, 12.9)"));
