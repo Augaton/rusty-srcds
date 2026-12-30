@@ -2342,9 +2342,12 @@ function E.regulate(st, target)
 	end
 	st.reg = r
 end
--- A soldier that stands, and anyone with a shotgun, starts its animation again with each shot and lets it end (TASK_RANGE_ATTACK1
--- in the code of Valve).
-function E.whole_shots(st) return st.class == "npc_combine_s" or st.wdef ~= nil and st.wdef.t == "shotgun" and st.brain == "sched" end
+-- Without CAP_USE_SHOT_REGULATOR, an NPC that stands never rests between two attacks. Soldiers have bursts of their own; the
+-- others, Grigori above all, shoot once per animation, whatever the delay of the weapon.
+function E.unpaced(st) return st.brain == "sched" and bit.band(st.caps or 0, 16777216) == 0 end
+-- They start their animation again with each shot and let it end, and so does anyone with a shotgun (TASK_RANGE_ATTACK1 in the
+-- code of Valve).
+function E.whole_shots(st) return E.unpaced(st) or st.wdef ~= nil and st.wdef.t == "shotgun" and st.brain == "sched" end
 E.GUNFIRE = { weapon_pistol = true, weapon_smg1 = true, weapon_ar2 = true }
 local function fire_tick(st, now)
 	local t = st.firetarget
@@ -2376,7 +2379,7 @@ local function fire_tick(st, now)
 	local rate = E.slow_shotgun(st) and 0.8 or st.class == "npc_metropolice" and wd == NW.weapon_pistol and 0.2 + random() * 0.3 or wd.rate or 0.1
 	if st.ts and st.ts.burst and E.whole_shots(st) then
 		play(st, wd.act or "attack", true)
-		rate = max(rate - 0.1, E.act_dur(st))
+		rate = max(E.unpaced(st) and st.class ~= "npc_combine_s" and 0 or rate - 0.1, E.act_dur(st))
 	end
 	st.next_shot = now + rate
 	if st.burst_left <= 0 or st.clip == 0 then
@@ -2385,21 +2388,22 @@ local function fire_tick(st, now)
 		E.regulate(st, t)
 		-- Soldiers that stand only wait for the pause of SCHED_COMBINE_RANGE_ATTACK1, and with a rocket launcher for the end of
 		-- the last rocket, see AI.gather.
-		if st.class == "npc_combine_s" and (wd.rocket or not st.movefire) then st.next_fire = now end
+		if E.unpaced(st) and (wd.rocket or not st.movefire) then st.next_fire = now end
 		if st.clip == 0 then st.need_reload = true end
 	end
 end
 
 local function start_burst(st, target, now, walking)
 	local wd = st.wdef
-	-- A burst that was cut short goes on where it stopped, except for a soldier that stands: it always begins a new one.
-	if (st.burst_left or 0) <= 0 or st.class == "npc_combine_s" and not walking then
+	-- A burst that was cut short goes on where it stopped, except without a regulator, for an NPC that stands.
+	local anew = E.unpaced(st) and not walking
+	if (st.burst_left or 0) <= 0 or anew then
 		local b = wd.burst or { 1, 3 }
-		st.burst_left = random(b[1], b[2])
+		st.burst_left = anew and st.class ~= "npc_combine_s" and 1 or random(b[1], b[2])
 	end
 	st.firing, st.attack_t = true, now
 	st.firetarget = target
-	st.next_shot = st.class == "npc_combine_s" and now or max(st.next_shot or 0, now)
+	st.next_shot = E.unpaced(st) and now or max(st.next_shot or 0, now)
 	st.movefire = walking
 	if not walking and st.npcstate ~= 4 then play(st, (wd.act or "attack")) end
 end
@@ -3220,7 +3224,7 @@ local function apply_hull(st, e)
 	E.setint(st.idx, "prop:m_nSurroundType", 0)
 end
 
-local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
+local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fisherman = 2141199425, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_magnusson = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
 local function npc_init(e, class, def)
 	if __lemni_precache_chain then __lemni_precache_chain(class) end
 	def = def or DEFS[class]
@@ -4661,7 +4665,7 @@ __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set
 	no_way = E.no_way, unreachable = E.unreachable, lose = E.lose,
 	BRAINS = BRAINS, SQUADS = SQUADS, NAV = NAV, move_to = move_to, stop_move = stop_move, face = face, facing = facing, has_act = has_act, seq_dur = seq_dur,
 	sync_clip = E.sync_clip, npc_line = E.npc_line, shot_block = E.shot_block, gun_at = E.gun_at, attack_spread = E.attack_spread, body_target = E.body_target, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, leap_think = E.leap_think, skill = skill, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
-	sense = sense, path_time = E.path_time, transition = E.transition, whole_shots = E.whole_shots, auto_move = E.auto_move, blows = E.blows, act_dur = E.act_dur, alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, muzzle_pos = muzzle_pos, visible_from = visible_from, candidates = candidates,
+	sense = sense, path_time = E.path_time, transition = E.transition, unpaced = E.unpaced, whole_shots = E.whole_shots, auto_move = E.auto_move, blows = E.blows, act_dur = E.act_dur, alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, muzzle_pos = muzzle_pos, visible_from = visible_from, candidates = candidates,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
 	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
 	TASKID = TASKID, TASKNAMES = TASKNAMES }

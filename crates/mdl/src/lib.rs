@@ -22,6 +22,8 @@ pub struct Sequence {
     pub entry_node: i32,
     pub exit_node: i32,
     pub node_flags: i32,
+    /// The entry and exit nodes numbered across the model and those that it includes, where a name stands for one node.
+    pub nodes: [i32; 2],
     pub keyvalues: String,
     pub activity_modifiers: Vec<String>,
     pub group_size: [i32; 2],
@@ -154,6 +156,8 @@ pub struct Model {
     pub contents: i32,
     pub anim_bones: Vec<[f32; 12]>,
     pub num_nodes: i32,
+    pub node_names: Vec<String>,
+    /// The next node on the way from one to another. Empty for a model that includes others: the engine only looks for a direct way.
     pub transitions: Vec<u8>,
 }
 
@@ -313,6 +317,7 @@ pub fn parse(data: &[u8]) -> Option<Model> {
             node_flags: r.i32(s + 120).unwrap_or(0),
             ..Default::default()
         };
+        seq.nodes = [seq.entry_node, seq.exit_node];
         let kvi = r.i32(s + 172).unwrap_or(0);
         let kvs = r.i32(s + 176).unwrap_or(0);
         if kvi > 0 && kvs > 0 {
@@ -424,6 +429,8 @@ pub fn parse(data: &[u8]) -> Option<Model> {
             m.num_nodes = numnodes as i32;
             m.transitions = t.to_vec();
         }
+        let names = r.i32(256).unwrap_or(0).max(0) as usize;
+        m.node_names = (0..numnodes).map(|k| r.rel_str(0, r.i32(names + k * 4).unwrap_or(0))).collect();
     }
     let numtex = count(r.i32(204)?, 4096);
     let texindex = r.i32(208)? as usize;

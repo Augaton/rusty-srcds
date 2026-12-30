@@ -83,6 +83,10 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
     for (i, a) in m.anims.iter().enumerate() {
         anim_names.entry(a.name.to_ascii_lowercase()).or_insert(i as i32);
     }
+    let mut nodes = m.node_names.clone();
+    if !m.includes.is_empty() {
+        m.transitions.clear();
+    }
     let mut poses: HashSet<String> = m.pose_params.iter().map(|s| s.name.to_ascii_lowercase()).collect();
     let mut seen = HashSet::new();
     seen.insert(p);
@@ -113,7 +117,20 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
                 for (n, k) in added {
                     anim_names.entry(n).or_insert(k);
                 }
+                let known = nodes.len();
+                let master: Vec<i32> = im
+                    .node_names
+                    .into_iter()
+                    .map(|n| match nodes[..known].iter().position(|x| x.eq_ignore_ascii_case(&n)) {
+                        Some(k) => k as i32 + 1,
+                        None => {
+                            nodes.push(n);
+                            nodes.len() as i32
+                        }
+                    })
+                    .collect();
                 for mut s in im.sequences.into_iter() {
+                    s.nodes = s.nodes.map(|n| master.get(n.wrapping_sub(1) as usize).copied().unwrap_or(0));
                     for a in s.anims.iter_mut() {
                         *a = map.get((*a).max(0) as usize).copied().unwrap_or(0);
                     }
@@ -197,8 +214,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     hash_sequence(s, &mut h);
                     s.label.hash(&mut hn);
                     s.activity_name.hash(&mut hn);
-                    s.entry_node.hash(&mut hn);
-                    s.exit_node.hash(&mut hn);
+                    s.nodes.hash(&mut hn);
                     s.node_flags.hash(&mut hn);
                 }
                 m.num_nodes.hash(&mut hn);
@@ -285,8 +301,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             for (i, s) in m.sequences.iter().enumerate() {
                 names.raw_set(i + 1, s.label.as_str())?;
                 acts.raw_set(i + 1, s.activity_name.as_str())?;
-                entry.raw_set(i + 1, s.entry_node)?;
-                exit.raw_set(i + 1, s.exit_node)?;
+                entry.raw_set(i + 1, s.nodes[0])?;
+                exit.raw_set(i + 1, s.nodes[1])?;
                 nflags.raw_set(i + 1, s.node_flags)?;
             }
             t.set("seqnames", names)?;
@@ -294,7 +310,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             t.set("seqentry", entry)?;
             t.set("seqexit", exit)?;
             t.set("seqnodeflags", nflags)?;
-            if m.num_nodes > 0 {
+            if !m.transitions.is_empty() {
                 let tr = lua.create_table_with_capacity(m.transitions.len(), 0)?;
                 for (k, v) in m.transitions.iter().enumerate() {
                     tr.raw_set(k + 1, *v as i32)?;
@@ -416,7 +432,7 @@ fn hash_sequence(s: &mdl::Sequence, h: &mut impl std::hash::Hasher) {
     let mdl::Sequence {
         label, activity_name, activity_weight, flags, duration, fps, frames, activity, bbmin, bbmax, num_blends, anim_flags, anims,
         movements, ground_speed, movement, fade_in, fade_out, events, entry_node, exit_node, node_flags, keyvalues, activity_modifiers, group_size,
-        param_index, param_start, param_end, move_yaw,
+        param_index, param_start, param_end, move_yaw, nodes: _,
     } = s;
     (label, activity_name, keyvalues, activity_modifiers, anims).hash(h);
     (activity_weight, flags, frames, activity, num_blends, anim_flags, entry_node, exit_node, node_flags, group_size, param_index, move_yaw).hash(h);

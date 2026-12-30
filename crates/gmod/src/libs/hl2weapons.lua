@@ -464,30 +464,13 @@ local function vm_anim(W, seq)
 	A.speed = 1
 	A.reset = true
 end
-local function find_transition(m, cur, goal)
-	local nn = m and m.numnodes or 0
-	if nn == 0 or not cur or cur < 0 then return goal end
-	local cs, gs = m.sequences[cur + 1], m.sequences[goal + 1]
-	if not cs or not gs then return goal end
-	if (cs.entry or 0) == 0 or (gs.entry or 0) == 0 then return goal end
-	local endn = cs.exit
-	if endn == gs.entry then return goal end
-	local inter = m.transitions and m.transitions[(endn - 1) * nn + gs.entry] or 0
-	if inter == 0 then return goal end
-	local en, ex, nf = m.seqentry, m.seqexit, m.seqnodeflags
-	for i = 1, m.seqcount do
-		if en[i] == endn and ex[i] == inter then return i - 1 end
-		if (nf[i] or 0) ~= 0 and ex[i] == endn and en[i] == inter then return -1 end
-	end
-	return goal
-end
 local function set_ideal(W, name)
 	local m = model_of(W)
 	local seq = pick_seq(m, name, W.s.seq)
 	if seq < 0 then return false end
 	local S = W.s
 	S.ideal, S.idealSeq = name, seq
-	local nxt = find_transition(m, S.seq, seq)
+	local nxt = E.find_transition(m, S.seq or -1, seq)
 	if name ~= "ACT_VM_DRAW" and W.P.vmvis ~= false and nxt ~= seq then
 		S.act = "ACT_TRANSITION"
 		S.seq = nxt

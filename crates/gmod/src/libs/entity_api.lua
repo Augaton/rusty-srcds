@@ -1354,17 +1354,23 @@ function EntityMeta:GetSequenceInfo(i)
 	if nev > 0 then fl = bit.bor(fl, 0x2000) end
 	return { label = s.name, activityname = s.act, activity = (s.actid and s.actid >= 0) and s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = fl, numevents = nev, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = s.anims and #s.anims > 0 and { unpack(s.anims) } or { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
 end
-function EntityMeta:FindTransitionSequence(cur, goal)
-	local m = emdl(self)
-	if not m then return goal end
-	local a, b = m.sequences[(tonumber(cur) or -1) + 1], m.sequences[(tonumber(goal) or -1) + 1]
-	if not a or not b then return goal end
-	if a.exit == b.entry or (a.exit or 0) == 0 or (b.entry or 0) == 0 then return goal end
-	local en, ex = m.seqentry, m.seqexit
-	for k = 1, m.seqcount do
-		if en[k] == a.exit and ex[k] == b.entry then return k - 1 end
+-- The sequence to play before `goal` to get there from `cur`, or `goal` itself. -1: one that has to be played backwards.
+function E.find_transition(m, cur, goal)
+	local en, ex, nf = m.seqentry, m.seqexit, m.seqnodeflags
+	local from, to = ex[cur + 1], en[goal + 1]
+	if not from or not to or en[cur + 1] == 0 or to == 0 or from == to then return goal end
+	local by = to
+	if m.transitions then by = m.transitions[(from - 1) * m.numnodes + to] or 0 end
+	if by == 0 then return goal end
+	for i = 1, m.seqcount do
+		if en[i] == from and ex[i] == by then return i - 1 end
+		if nf[i] ~= 0 and ex[i] == from and en[i] == by then return -1 end
 	end
 	return goal
+end
+function EntityMeta:FindTransitionSequence(cur, goal)
+	local m = emdl(self)
+	return m and E.find_transition(m, tonumber(cur) or -1, tonumber(goal) or -1) or goal
 end
 
 function EntityMeta:GetAnimTimeInterval()

@@ -407,7 +407,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         function FIRE(class)
             local foe, rocket = body(900), {}
             local gun = setmetatable({ shoot = function(st) st.missile = rocket end }, { __index = N.NW.weapon_rpg })
-            local st = { e = body(0), maxs = Vector(13, 13, 72), class = class, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
+            local st = { e = body(0), maxs = Vector(13, 13, 72), class = class, brain = "sched", caps = class == "npc_combine_s" and 0 or 16777216, enemy = foe, firetarget = foe, mem = { [foe] = { last = 100 } }, def = {}, fovdot = 0.5, yaw = 0, wdef = gun, clip = gun.clip, burst_left = 1, firing = true }
             N.fire_tick(st, 100)
             assert(st.missile == rocket and not st.firing, "it did not fire")
             local flying = AI.gather(st, 100.1).COND_CAN_RANGE_ATTACK1 == true
@@ -542,7 +542,7 @@ fn npc_env(name: &str) -> Env {
         -- Puts an NPC of a class on the ground, and returns its state.
         function PUT(e, class, x, y, more)
             POS[e] = Vector(x, y or 0, 0)
-            local st = { e = e, idx = e:EntIndex(), class = class, brain = "sched", def = N.DEFS[class] or {}, cls = 0, yaw = 0, conds = {}, mem = {}, entrel = {}, classrel = {}, ignore = {}, memory = {}, npcstate = 3, eye = 64, enemy = NULL, mins = Vector(-13, -13, 0), maxs = Vector(13, 13, 72), lookdist = 2048, fovdot = 0.2, onground = true }
+            local st = { e = e, idx = e:EntIndex(), class = class, brain = "sched", def = N.DEFS[class] or {}, cls = 0, yaw = 0, caps = (class == "npc_combine_s" or class == "npc_monk") and 0 or 16777216, conds = {}, mem = {}, entrel = {}, classrel = {}, ignore = {}, memory = {}, npcstate = 3, eye = 64, enemy = NULL, mins = Vector(-13, -13, 0), maxs = Vector(13, 13, 72), lookdist = 2048, fovdot = 0.2, onground = true }
             for k, v in pairs(more or {}) do st[k] = v end
             N.NPCS[st.idx], N.ANIM[st.idx] = st, st
             return st
@@ -702,7 +702,7 @@ fn npcs_speed_up_and_slow_down_like_stock() {
     assert!((time - 2.5).abs() < 0.05, "{time} s");
 }
 
-/// The pause after a burst and the length of the next one: none for a soldier that stands, short after a long one for a companion
+/// The pause after a burst and the length of the next one: none for a soldier or Grigori who stand, short after a long one for a companion
 /// next to its enemy, long for the pistol of the police.
 #[test]
 fn npcs_rest_between_bursts_like_stock() {
@@ -717,7 +717,7 @@ fn npcs_rest_between_bursts_like_stock() {
             PUT(A, "npc_zombie", dist)
             local gun = setmetatable({ shoot = function() end }, { __index = N.NW[weapon] })
             if class == "npc_metropolice" then gun = N.NW[weapon] gun.shoot = function() end end
-            local st = PUT(NPC, class, 0, 0, { wdef = gun, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = class == "npc_citizen" and 2141199425 or 0, npcstate = 4, last_think = 99 })
+            local st = PUT(NPC, class, 0, 0, { wdef = gun, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = class == "npc_citizen" and 2141199425 or nil, npcstate = 4, last_think = 99 })
             for k, v in pairs(more or {}) do st[k] = v end
             return st
         end
@@ -744,6 +744,8 @@ fn npcs_rest_between_bursts_like_stock() {
     };
     check("'npc_combine_s', 'weapon_smg1', 400", (2, 5), (0.0, 0.0), true);
     check("'npc_combine_s', 'weapon_smg1', 400, true", (2, 5), (0.3, 0.6), true);
+    check("'npc_monk', 'weapon_smg1', 400", (1, 1), (0.0, 0.0), true);
+    check("'npc_monk', 'weapon_smg1', 400, true", (2, 5), (0.3, 0.6), true);
     check("'npc_citizen', 'weapon_smg1', 400", (2, 5), (0.3, 0.6), true);
     check("'npc_citizen', 'weapon_smg1', 100", (4, 10), (0.18, 0.36), false);
     check("'npc_metropolice', 'weapon_pistol', 100", (4, 8), (0.6, 1.2), true);
@@ -773,7 +775,7 @@ fn npcs_go_on_with_the_burst_they_were_firing() {
         local gun = setmetatable({ burst = { 9, 9 }, shoot = function() end }, { __index = N.NW.weapon_smg1 })
         function BEGIN(class)
             PUT(A, "npc_zombie", 400)
-            ST = PUT(NPC, class, 0, 0, { enemy = A, wdef = gun, weapon = B, clip = 30, npcstate = 4, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = 64 })
+            ST = PUT(NPC, class, 0, 0, { enemy = A, wdef = gun, weapon = B, clip = 30, npcstate = 4, conds = { COND_CAN_RANGE_ATTACK1 = true }, caps = 64 + (class == "npc_combine_s" and 0 or 16777216) })
         end
         function ATTACK(now) return AI.T.TASK_RANGE_ATTACK1(ST, 0, now) == nil end
         -- Fires three shots of nine, is hit, and attacks again.
@@ -885,6 +887,8 @@ fn soldiers_let_their_animation_end_between_two_shots() {
     assert_eq!(burst("'npc_combine_s', 'weapon_357', 0.133, 1"), (1, 0, 0), "a .357 has no delay of its own");
     assert_eq!(burst("'npc_citizen', 'weapon_shotgun', 1.5, 3"), (3, 26, 13), "anyone does with a shotgun");
     assert_eq!(burst("'npc_citizen', 'weapon_ar2', 1.5, 3"), (3, 2, 0), "the others only wait for their weapon");
+    assert_eq!(burst("'npc_monk', 'weapon_smg1', 1.5, 3"), (1, 0, 13), "Grigori shoots once per animation");
+    assert_eq!(burst("'npc_monk', 'weapon_annabelle', 1.2, 1"), (1, 0, 10), "and does not wait for his weapon");
     // The others rest for 1 to 2 seconds after each shot of a .357.
     let (least, most): (f64, f64) = e.run(
         r#"
@@ -898,6 +902,92 @@ fn soldiers_let_their_animation_end_between_two_shots() {
         "#,
     );
     assert!((1.0..1.1).contains(&least) && (1.9..=2.0).contains(&most), "{least} {most}");
+}
+
+/// Grigori empties his clip in a fight. The others reload with a quarter of it left.
+#[test]
+fn grigori_empties_his_clip() {
+    let _alone = alone();
+    let e = npc_env("npc_clip");
+    e.run::<()>(
+        r#"
+        function N.sync_clip() end
+        function AMMO(class, clip, state)
+            local C = AI.gather(PUT(NPC, class, 0, 0, { wdef = N.NW.weapon_smg1, weapon = B, clip = clip, npcstate = state }), 100)
+            return C.COND_NO_PRIMARY_AMMO and "none" or C.COND_LOW_PRIMARY_AMMO and "low" or "enough"
+        end
+        "#,
+    );
+    for (code, want) in [("'npc_citizen', 12, 3", "enough"), ("'npc_citizen', 11, 3", "low"), ("'npc_monk', 1, 3", "enough"), ("'npc_monk', 1, 2", "low"), ("'npc_monk', 0, 3", "none")] {
+        assert_eq!(e.run::<String>(&format!("return AMMO({code})")), want, "{code}");
+    }
+    let cut: bool = e.run("return AI.defs[AI.translate_companion({ class = 'npc_monk' }, 'SCHED_RANGE_ATTACK1')].ints.COND_NO_PRIMARY_AMMO == true");
+    assert!(!cut, "his last shot lets its animation end");
+}
+
+/// A model without bones: its nodes, its sequences with their entry and exit nodes, the way from each node to the others, and the
+/// model that it includes.
+fn model_of_nodes(nodes: &[&str], sequences: &[(&str, i32, i32)], ways: &[u8], include: &str) -> Vec<u8> {
+    let (seqs, names) = (408, 408 + sequences.len() * 212);
+    let (table, inc) = (names + nodes.len() * 4, names + nodes.len() * 4 + ways.len());
+    let mut d = vec![0u8; inc + 8];
+    let text = |d: &mut Vec<u8>, s: &str| {
+        let at = d.len() as i32;
+        d.extend(s.bytes().chain([0]));
+        at
+    };
+    let put = |d: &mut Vec<u8>, at: usize, v: i32| d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    d[table..inc].copy_from_slice(ways);
+    for (at, v) in [(0, 0x5453_4449), (4, 48), (188, sequences.len()), (192, seqs), (248, nodes.len()), (252, table), (256, names), (336, !include.is_empty() as usize), (340, inc)] {
+        put(&mut d, at, v as i32);
+    }
+    for (i, (name, entry, exit)) in sequences.iter().enumerate() {
+        let (s, at) = (seqs + i * 212, text(&mut d, name));
+        for (o, v) in [(4, at - s as i32), (112, *entry), (116, *exit)] {
+            put(&mut d, s + o, v);
+        }
+    }
+    for (i, name) in nodes.iter().enumerate() {
+        let at = text(&mut d, name);
+        put(&mut d, names + i * 4, at);
+    }
+    let at = text(&mut d, include);
+    put(&mut d, inc + 4, at - inc as i32);
+    d
+}
+
+/// A model and the one that it includes number their poses each on its own: those of the same name are the same. Grigori went
+/// through a crouched pose between his aim and his shot.
+#[test]
+fn poses_of_an_included_model_go_by_their_name() {
+    let _alone = alone();
+    let vfs = Arc::new(vfs::Vfs::new());
+    let e = env_with("mdl_nodes", cvar::Registry::new(), vfs.clone());
+    let game = e.root.join("garrysmod");
+    std::fs::create_dir_all(game.join("models")).unwrap();
+    let write = |name: &str, d: Vec<u8>| std::fs::write(game.join("models").join(name), d).unwrap();
+    write("a.mdl", model_of_nodes(&["idle", "aim"], &[("idle", 1, 1), ("aim", 2, 2), ("raise", 1, 2)], &[0, 2, 1, 0], "models/b.mdl"));
+    write("b.mdl", model_of_nodes(&["crouch", "run", "AIM"], &[("low", 1, 1), ("shoot", 3, 3), ("rise", 1, 3)], &[0, 3, 3, 3, 0, 3, 1, 2, 0], ""));
+    write("c.mdl", model_of_nodes(&["1", "2", "3"], &[("one", 1, 1), ("three", 3, 3), ("first", 1, 2), ("then", 2, 3)], &[1, 2, 2, 0, 2, 3, 0, 0, 3], ""));
+    vfs.mount_dir("test", vfs::Tag::Base, &game).unwrap();
+    let inner = gmod::ienv(&e.rt.lua);
+    let load: mlua::Function = inner.get("__lemni_mdl").unwrap();
+    let find: mlua::Function = inner.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Table>("E").unwrap().get("find_transition").unwrap();
+    let way = |model: &str, from: usize, to: usize| {
+        let m: mlua::Table = load.call(model).unwrap();
+        let names: Vec<String> = m.get("seqnames").unwrap();
+        let k: usize = find.call((m, from, to)).unwrap();
+        names[k].clone()
+    };
+    // idle, aim, raise, then low, shoot and rise of the included model.
+    assert_eq!(way("models/a.mdl", 1, 4), "shoot", "from the aim to the shot at once");
+    assert_eq!(way("models/a.mdl", 0, 4), "raise");
+    assert_eq!(way("models/a.mdl", 3, 1), "rise");
+    assert_eq!(way("models/a.mdl", 1, 3), "low", "nothing leads there");
+    // A model on its own can say to go through another pose first.
+    assert_eq!(way("models/c.mdl", 0, 1), "first");
+    assert_eq!(way("models/c.mdl", 2, 1), "then");
+    assert_eq!(way("models/c.mdl", 1, 0), "one");
 }
 
 /// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy. It

@@ -183,6 +183,7 @@ local SCHED_DEFS = {
 	SCHED_FASTZOMBIE_TORSO_MELEE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_MELEE_ATTACK1", "0" }, { "TASK_MELEE_ATTACK1", "0" }, { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_CHASE_ENEMY" }, { "TASK_FASTZOMBIE_VERIFY_ATTACK", "0" } }, i = { "COND_NEW_ENEMY", "COND_ENEMY_DEAD", "COND_ENEMY_OCCLUDED" } },
 	SCHED_CITIZEN_HEAL = { t = { { "TASK_GET_PATH_TO_TARGET", "0" }, { "TASK_MOVE_TO_TARGET_RANGE", "50" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_CIT_HEAL", "0" } }, i = {  } },
 	SCHED_CITIZEN_HEAL_TOSS = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_IDEAL", "0" }, { "TASK_CIT_HEAL_TOSS", "0" } }, i = {  } },
+	SCHED_MONK_RANGE_ATTACK1 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_RANGE_ATTACK1", "0" } }, i = { "COND_HEAVY_DAMAGE", "COND_ENEMY_OCCLUDED", "COND_HEAR_DANGER", "COND_WEAPON_BLOCKED_BY_FRIEND", "COND_WEAPON_SIGHT_OCCLUDED" } },
 	SCHED_CITIZEN_RANGE_ATTACK1_RPG = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_RANGE_ATTACK1", "0" }, { "TASK_CIT_RPG_AUGER", "1" } }, i = {  } },
 	SCHED_CITIZEN_STRIDER_RANGE_ATTACK1_RPG = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_ENEMY", "0" }, { "TASK_ANNOUNCE_ATTACK", "1" }, { "TASK_WAIT", "1" }, { "TASK_RANGE_ATTACK1", "0" }, { "TASK_CIT_RPG_AUGER", "1" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_TAKE_COVER_FROM_ENEMY" } }, i = {  } },
 	SCHED_CITIZEN_PATROL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "901024" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_WAIT", "3" }, { "TASK_WAIT_RANDOM", "3" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_CITIZEN_PATROL" } }, i = { "COND_ENEMY_DEAD", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_HEAR_DANGER", "COND_NEW_ENEMY" } },
@@ -870,7 +871,9 @@ function AI.gather(st, now)
 	if has_gun(st) and (st.wdef.clip or 0) > 0 then
 		I.sync_clip(st)
 		local clip = st.clip or st.wdef.clip
-		if clip <= 0 then C.COND_NO_PRIMARY_AMMO = true elseif clip <= floor(st.wdef.clip / 4) then C.COND_LOW_PRIMARY_AMMO = true end
+		-- Grigori empties his clip in a fight, and otherwise waits for his last shot.
+		local low = st.class ~= "npc_monk" and floor(st.wdef.clip / 4) or st.npcstate == ST_COMBAT and 0 or 1
+		if clip <= 0 then C.COND_NO_PRIMARY_AMMO = true elseif clip <= low then C.COND_LOW_PRIMARY_AMMO = true end
 	end
 	if IsValid(en) then
 		local m = st.mem[en]
@@ -1618,6 +1621,8 @@ function AI.translate_companion(st, name)
 		-- Out of a fight, those with less than half a clip reload in turn.
 		local size = has_gun(st) and st.wdef.clip or 0
 		if size > 0 and (st.clip or size) < size * 0.5 and AI.occupy(st, SLOT.EXCLUSIVE_RELOAD) then return "SCHED_RELOAD" end
+	-- His last shot does not cut its animation short.
+	elseif name == "SCHED_RANGE_ATTACK1" and st.class == "npc_monk" then return "SCHED_MONK_RANGE_ATTACK1"
 	elseif name == "SCHED_RANGE_ATTACK1" then
 		if CurTime() < (st.next_fire or 0) or not AI.occupy_range(st, SLOT.ATTACK1, SLOT.ATTACK2) then return "SCHED_STANDOFF" end
 	-- With nowhere to run, it shoots.
@@ -2147,8 +2152,8 @@ T.TASK_RANGE_ATTACK1 = function(st, a, now)
 		return nil
 	end
 	if not has_gun(st) then return false end
-	-- No burst begins before the end of the rest that follows the last one. Soldiers only rest on the run.
-	if st.class ~= "npc_combine_s" and now < (st.next_fire or 0) then return false end
+	-- No burst begins before the end of the rest that follows the last one.
+	if not I.unpaced(st) and now < (st.next_fire or 0) then return false end
 	-- Some first take the pose that they shoot from.
 	local lead = a ~= POSED and I.transition(st, "attack")
 	if lead then st.ts = { posed = now + lead } return nil end
