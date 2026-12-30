@@ -740,6 +740,25 @@ fn a_sweep_with_a_limit_only_leaves_out_hits_past_it() {
     assert!(hits > 500 && past > 200, "{hits} hits, {past} left out");
 }
 
+/// As on stock, whatever the length of the trace.
+#[test]
+fn a_trace_that_starts_inside_a_body_has_no_normal() {
+    let corners = (0..8).map(|i| std::array::from_fn(|k| if i >> k & 1 == 0 { -10.0 } else { 12.0 })).collect();
+    for (name, shape) in [("box", CollisionShape::cuboid([-10.0; 3], [12.0; 3])), ("sphere", CollisionShape::sphere(12.0)), ("hull", CollisionShape::convex_hulls(vec![corners]))] {
+        let mut w = PhysWorld::new();
+        let body = w.add_body(&shape, 30.0, [0.0; 3], [0.0, 30.0, 0.0], 1).unwrap();
+        for half in [0.0, 3.0] {
+            for end in [[100.0, 20.0, 5.0], [1.0, 1.0, 1.0], [0.0; 3]] {
+                assert_eq!(w.sweep_box_body(body, [0.0; 3], end, [-half; 3], [half; 3]), Some((0.0, [0.0; 3], true)), "{name}, half {half}, to {end:?}");
+            }
+            assert_eq!(w.sweep_box_body(body, [50.0, 0.0, 0.0], [50.0, 0.0, 0.0], [-half; 3], [half; 3]), None, "{name}, half {half}");
+            let (f, n, inside) = w.sweep_box_body(body, [50.0, 0.0, 0.0], [0.0; 3], [-half; 3], [half; 3]).unwrap();
+            assert!(f > 0.5 && n[0] > 0.8 && !inside, "{name}, half {half}: {f} {n:?}");
+        }
+        assert_eq!(w.raycast_bodies([0.0; 3], [0.0; 3], &[body]).map(|h| (h.fraction, h.normal)), Some((0.0, [0.0; 3])), "{name}");
+    }
+}
+
 #[test]
 fn a_moved_body_is_hit_at_its_new_place_before_the_next_step() {
     let mut w = PhysWorld::new();

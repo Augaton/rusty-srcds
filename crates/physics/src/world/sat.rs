@@ -1,10 +1,17 @@
 use rapier3d::parry::shape::Shape;
 use rapier3d::prelude::*;
 
-/// Where a ray, of a direction of length 1, enters a shape. `Shape::cast_ray_and_get_normal` gets close to a convex hull step
-/// by step; the planes of its faces give the exact answer in one pass, which costs much less.
+/// Where a ray, of a direction of length 1 or 0, enters a shape. `Shape::cast_ray_and_get_normal` gets close to a convex hull
+/// step by step; the planes of its faces give the exact answer in one pass, which costs much less. A ray that starts inside
+/// has no normal, as on stock.
 pub(crate) fn cast_ray(shape: &dyn Shape, pose: &Pose, ray: &Ray, len: f32) -> Option<RayIntersection> {
-    let Some(hull) = shape.as_convex_polyhedron() else { return shape.cast_ray_and_get_normal(pose, ray, len, true) };
+    let inside = RayIntersection::new(0.0, Vector::ZERO, rapier3d::parry::shape::FeatureId::Unknown);
+    let Some(hull) = shape.as_convex_polyhedron() else {
+        if shape.contains_point(pose, ray.origin) {
+            return Some(inside);
+        }
+        return if len > 0.0 { shape.cast_ray_and_get_normal(pose, ray, len, true) } else { None };
+    };
     let (o, d) = (pose.inverse_transform_point(ray.origin), pose.rotation.inverse() * ray.dir);
     let (points, corners) = (hull.points(), hull.vertices_adj_to_face());
     let (mut enter, mut exit) = (f32::NEG_INFINITY, len);
@@ -30,7 +37,7 @@ pub(crate) fn cast_ray(shape: &dyn Shape, pose: &Pose, ray: &Ray, len: f32) -> O
         }
     }
     if enter <= 0.0 {
-        return shape.cast_ray_and_get_normal(pose, ray, len, true);
+        return Some(inside);
     }
     Some(RayIntersection::new(enter, pose.rotation * normal, rapier3d::parry::shape::FeatureId::Unknown))
 }

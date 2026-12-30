@@ -23,6 +23,7 @@ impl HitboxCache {
 pub struct HitboxHit {
     pub fraction: f32,
     pub normal: [f32; 3],
+    pub startsolid: bool,
     pub group: i32,
     pub hitbox: i32,
     pub bone: i32,
@@ -116,9 +117,10 @@ impl Game {
         let mut best: Option<HitboxHit> = None;
         for (k, h) in pm.hitboxes.iter().enumerate() {
             let Some(m) = bones.get(h.bone.max(0) as usize) else { continue };
-            if let Some((t, n)) = ray_obb(m, h.bbmin, h.bbmax, start, end) {
-                if best.map(|b| t < b.fraction).unwrap_or(true) {
-                    best = Some(HitboxHit { fraction: t, normal: n, group: h.group, hitbox: k as i32, bone: h.bone });
+            if let Some((t, n, inside)) = ray_obb(m, h.bbmin, h.bbmax, start, end) {
+                // Of several hitboxes around the start, stock keeps the last.
+                if inside || best.is_none_or(|b| t < b.fraction) {
+                    best = Some(HitboxHit { fraction: t, normal: n, startsolid: inside, group: h.group, hitbox: k as i32, bone: h.bone });
                 }
             }
         }

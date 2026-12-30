@@ -665,7 +665,9 @@ fn blend_bones(a: &mut [Bone], b: &[Bone], s: f32) {
     }
 }
 
-pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: [f32; 3]) -> Option<(f32, [f32; 3])> {
+/// Where a line enters a box that turns with `m`, the normal there, and whether it starts inside. It then gets the X axis of
+/// the box for a normal, as on stock.
+pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: [f32; 3]) -> Option<(f32, [f32; 3], bool)> {
     let ds = [start[0] - m[0][3], start[1] - m[1][3], start[2] - m[2][3]];
     let de = [end[0] - m[0][3], end[1] - m[1][3], end[2] - m[2][3]];
     let c2 = |k: usize| {
@@ -682,8 +684,9 @@ pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: 
     let le = to_local(de);
     let mut tmin = 0.0f32;
     let mut tmax = 1.0f32;
-    let mut axis = 3usize;
-    let mut sign = 0.0f32;
+    let mut inside = true;
+    let mut axis = 0usize;
+    let mut sign = 1.0f32;
     for k in 0..3 {
         let d = le[k] - ls[k];
         if d.abs() < 1e-9 {
@@ -702,6 +705,7 @@ pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: 
         }
         if t1 > tmin {
             tmin = t1;
+            inside = false;
             axis = k;
             sign = sg;
         }
@@ -710,23 +714,26 @@ pub fn ray_obb(m: &Mat34, bmin: [f32; 3], bmax: [f32; 3], start: [f32; 3], end: 
             return None;
         }
     }
-    let n = if axis < 3 {
-        let v = [m[0][axis] * sign, m[1][axis] * sign, m[2][axis] * sign];
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if l > 0.0 {
-            [v[0] / l, v[1] / l, v[2] / l]
-        } else {
-            v
-        }
-    } else {
-        [0.0; 3]
-    };
-    Some((tmin, n))
+    let v = [m[0][axis] * sign, m[1][axis] * sign, m[2][axis] * sign];
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    Some((tmin, if l > 0.0 { v.map(|c| c / l) } else { v }, inside))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_from_inside_a_box_gets_the_x_axis_of_the_box() {
+        // Turned by 90 degrees around Z: the X axis of the box is the Y axis of the map.
+        let m = [[0.0, -1.0, 0.0, 100.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let hit = |start, end| ray_obb(&m, [-4.0; 3], [4.0; 3], start, end);
+        for end in [[100.0, 0.0, 0.0], [101.0, 1.0, 1.0], [100.0, 0.0, -50.0]] {
+            assert_eq!(hit([100.0, 0.0, 0.0], end), Some((0.0, [0.0, 1.0, 0.0], true)));
+        }
+        assert_eq!(hit([120.0, 0.0, 0.0], [100.0, 0.0, 0.0]), Some((0.8, [1.0, 0.0, 0.0], false)));
+        assert_eq!(hit([120.0, 0.0, 0.0], [120.0, 0.0, 0.0]), None);
+    }
 
     /// The nod of the citizens: three animations, for -34, 0 and 25 degrees.
     #[test]

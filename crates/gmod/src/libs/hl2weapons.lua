@@ -2610,6 +2610,8 @@ STEP.cball = function(p, dt, t)
 			return true
 		end
 		if IsValid(ent) then
+			-- A trace has no normal inside a prop: the ball flies out of it, like on stock.
+			if tr.StartSolid then e:SetPos(to) return true end
 			local ph = ent:GetPhysicsObject()
 			if IsValid(ph) then ph:ApplyForceOffset(p.vel * 150, tr.HitPos) end
 		end

@@ -155,7 +155,8 @@ pub fn sweep_box_obb(start: [f32; 3], end: [f32; 3], hmin: [f32; 3], hmax: [f32;
         }
     }
     if inside {
-        return Some((0.0, [0.0; 3], true));
+        // As on stock: the X axis of the box for a line, and of the map for a hull.
+        return Some((0.0, if ha == [0.0; 3] { ax[0] } else { world[0] }, true));
     }
     if enter < 0.0 || enter > 1.0 || exit < 0.0 {
         return None;
@@ -279,7 +280,7 @@ fn test_large_unit(g: &Game, idx: usize, q: &TraceQuery) -> Option<mdl::studio::
         let Some(hull) = physics::BodyHull::at(&f.shape, [m[0][3], m[1][3], m[2][3]], crate::ragdoll::matrix_quat(m)) else { continue };
         let Some((fraction, normal, startsolid)) = hull.sweep(q.start, q.end, q.mins, q.maxs) else { continue };
         if best.as_ref().is_none_or(|b| fraction < b.fraction || startsolid && !b.startsolid) {
-            best = Some(mdl::studio::StudioTrace { fraction, normal, startsolid, allsolid: startsolid, hitgroup: f.group, physicsbone: f.solid, bone: f.bone as i32, contents: CONTENTS_SOLID, ..Default::default() });
+            best = Some(mdl::studio::StudioTrace { fraction, normal: if startsolid { [0.0; 3] } else { normal }, startsolid, allsolid: startsolid, hitgroup: f.group, physicsbone: f.solid, bone: f.bone as i32, contents: CONTENTS_SOLID, ..Default::default() });
         }
     }
     best
@@ -918,7 +919,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 match g.hitbox_trace(idx, q.start, q.end) {
                     Some(h) => {
                         hbhit = Some(h);
-                        Some((h.fraction, h.normal, false))
+                        Some((h.fraction, h.normal, h.startsolid))
                     }
                     None => {
                         if g.bone_matrices(idx).is_some() {
@@ -944,7 +945,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 match g.ragdoll_trace(idx, q.start, q.end) {
                     Some((f, n, el)) => {
                         physics_bone = el as i32;
-                        Some((f, n, false))
+                        Some((f, n, f <= 0.0))
                     }
                     None => None,
                 }
@@ -976,7 +977,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 }
             } else if let (false, false, true, Some(body), Some(p)) = (is_player, npc, fi(e, cix.solid_type) == 6, g.phys_body(idx), g.phys.as_ref()) {
                 if p.world.is_sphere_body(body) {
-                    g.phys_model_trace_hull(idx, body).and_then(|hull| hull.sweep(q.start, q.end, q.mins, q.maxs))
+                    g.phys_model_trace_hull(idx, body).and_then(|hull| hull.sweep(q.start, q.end, q.mins, q.maxs)).map(|(f, n, ss)| (f, if ss { [0.0; 3] } else { n }, ss))
                 } else {
                     let len = ((q.end[0] - q.start[0]).powi(2) + (q.end[1] - q.start[1]).powi(2) + (q.end[2] - q.start[2]).powi(2)).sqrt();
                     let eps = if len > 0.0 { 0.03125 / len } else { 0.0 };
@@ -1069,7 +1070,8 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     best.normal = n;
                     best.entity = idx as i32;
                     best.startsolid = startsolid;
-                    best.allsolid = startsolid;
+                    // On stock a line never lies whole in a hitbox.
+                    best.allsolid = startsolid && hbhit.is_none();
                     best.contents = contents;
                     best.surface_flags = 0;
                     best.texture = if g.brush_of(idx).is_some() { tex_empty() } else { tex_studio() };
@@ -1426,6 +1428,16 @@ mod tests {
         assert_eq!((hit(&g, false), hit(&g, true)), (100, 101));
         g.see_past.insert(101);
         assert_eq!(hit(&g, true), -1);
+    }
+
+    #[test]
+    fn a_turned_box_gives_its_x_axis_to_a_line_that_starts_inside() {
+        let ax = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let hit = |half: f32, end| sweep_box_obb([1.0; 3], end, [-half; 3], [half; 3], [0.0; 3], ax, [-8.0; 3], [8.0; 3]);
+        for end in [[1.0; 3], [50.0, 3.0, 2.0]] {
+            assert_eq!(hit(0.0, end), Some((0.0, ax[0], true)));
+            assert_eq!(hit(2.0, end), Some((0.0, [1.0, 0.0, 0.0], true)));
+        }
     }
 
     #[test]
