@@ -62,7 +62,7 @@ end
 -- The bullets of these weapons have the damage and the push of their ammo, unless `dmg` and `push` give others.
 local NW = {
 	weapon_pistol = { t = "pistol", rate = 0.5, burst = { 1, 3 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Pistol.NPC_Single", tracer = "Tracer", clip = 18, range = 1500, minrange = 24, ammo = "Pistol", model = "models/weapons/w_pistol.mdl" },
-	weapon_357 = { t = "pistol", rate = 0.8, burst = { 1, 1 }, rest = { 0.8, 1.4 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1024, minrange = 65, ammo = "357", model = "models/weapons/w_357.mdl" },
+	weapon_357 = { t = "pistol", rate = 0, burst = { 1, 1 }, rest = { 1, 2 }, spread = 0.02, sound = "Weapon_357.Single", tracer = "Tracer", clip = 6, range = 1024, minrange = 65, ammo = "357", model = "models/weapons/w_357.mdl" },
 	weapon_alyxgun = { t = "pistol", rate = 0.1, burst = { 4, 7 }, rest = { 0.3, 0.6 }, spread = 0.04, sound = "Weapon_Alyx_Gun.NPC_Single", tracer = "Tracer", clip = 30, range = 5000, ammo = "AlyxGun", model = "models/weapons/w_alyx_gun.mdl" },
 	weapon_smg1 = { t = "smg", rate = 0.075, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.05, sound = "Weapon_SMG1.NPC_Single", tracer = "Tracer", clip = 45, range = 1400, ammo = "SMG1", model = "models/weapons/w_smg1.mdl" },
 	weapon_ar2 = { t = "ar2", rate = 0.1, burst = { 2, 5 }, rest = { 0.3, 0.6 }, spread = 0.03, sound = "Weapon_AR2.NPC_Single", tracer = "AR2Tracer", clip = 30, range = 2048, minrange = 65, ammo = "AR2", model = "models/weapons/w_irifle.mdl" },

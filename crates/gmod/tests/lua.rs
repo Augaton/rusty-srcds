@@ -882,8 +882,22 @@ fn soldiers_let_their_animation_end_between_two_shots() {
     assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 3"), (3, 26, 13));
     assert_eq!(burst("'npc_combine_s', 'weapon_shotgun', 1.5, 6"), (6, 65, 13), "a burst of more than 5 seconds");
     assert_eq!(burst("'npc_combine_s', 'weapon_rpg', 0.133, 1"), (1, 0, 9));
+    assert_eq!(burst("'npc_combine_s', 'weapon_357', 0.133, 1"), (1, 0, 0), "a .357 has no delay of its own");
     assert_eq!(burst("'npc_citizen', 'weapon_shotgun', 1.5, 3"), (3, 26, 13), "anyone does with a shotgun");
     assert_eq!(burst("'npc_citizen', 'weapon_ar2', 1.5, 3"), (3, 2, 0), "the others only wait for their weapon");
+    // The others rest for 1 to 2 seconds after each shot of a .357.
+    let (least, most): (f64, f64) = e.run(
+        r#"
+        local st, least, most = PUT(NPC, "npc_citizen", 0, 0, { wdef = N.NW.weapon_357, weapon = B }), 99, 0
+        for _ = 1, 500 do
+            I.E.rest(st, 100)
+            assert(st.burst_left == 1)
+            least, most = math.min(least, st.next_fire - 100), math.max(most, st.next_fire - 100)
+        end
+        return least, most
+        "#,
+    );
+    assert!((1.0..1.1).contains(&least) && (1.9..=2.0).contains(&most), "{least} {most}");
 }
 
 /// An NPC takes the enemy of the highest priority, then the nearest, unless its schedule does not stop for a new enemy. It
