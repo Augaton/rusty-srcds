@@ -154,7 +154,7 @@ local function prop_collision(prop, other, other_idx, px, py, pz, pre_my, post_m
 	local other_static = other_idx == 0 or not valid(other)
 	if not other_static then
 		local op = other:GetPhysicsObject()
-		other_static = not valid(op) or not op:IsMotionEnabled()
+		other_static = not valid(op) or not op:IsMoveable()
 	end
 	local damage = calc_impact(PROP_TABLE, po:GetMass(), HELD[prop] ~= nil, other, other_static, pre_my, post_my, pre_ot, post_ot, scale, true)
 	if damage <= 0 then return end

@@ -243,7 +243,10 @@ pdoor_close = function(e, s)
 	fire(e, "OnClose", s.activator)
 end
 PDOOR.init = function(e, s, kv)
-	if not IsValid(e:GetPhysicsObject()) and e:GetModel() then e:PhysicsInitShadow(false, false) end
+	if not IsValid(e:GetPhysicsObject()) and e:GetModel() then
+		e:SetSolid(SOLID_VPHYSICS or 6)
+		e:PhysicsInitShadow(false, false)
+	end
 	if e:GetMoveType() == 0 or e:GetMoveType() == 6 then e:SetMoveType(MOVETYPE_PUSH or 7) end
 	s.dist = kn(kv, "distance", 90)
 	s.speed = kn(kv, "speed", 100)
@@ -340,7 +343,9 @@ ITEM.init = function(e, s, kv)
 	s.homeang = e:GetAngles()
 	if e:GetSolid() == 0 then e:SetSolid(6) end
 	if not hasf(s, 8) and e.PhysicsInit then
+		local flags = e:GetSolidFlags()
 		e:PhysicsInit(6)
+		e:SetSolidFlags(flags)
 		local ph = e:GetPhysicsObject()
 		if IsValid(ph) then ph:Wake() end
 	end
@@ -461,7 +466,9 @@ WEAPON.init = function(e, s, kv)
 	if not isvalid(e:GetOwner()) then
 		if e:GetSolid() == 0 then e:SetSolid(6) end
 		if not hasf(s, 1) and e.PhysicsInit then
+			local flags = e:GetSolidFlags()
 			e:PhysicsInit(6)
+			e:SetSolidFlags(flags)
 			local ph = e:GetPhysicsObject()
 			if IsValid(ph) then ph:Wake() end
 		end

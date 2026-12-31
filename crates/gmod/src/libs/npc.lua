@@ -3213,7 +3213,7 @@ local function apply_hull(st, e)
 	local mn, mx = V(b[1], b[2], b[3]), V(b[4], b[5], b[6])
 	if def.vphys and e:PhysicsInit(6) then
 		st.vphys = true
-		e:SetMoveType(6)
+		e:PhysWake()
 		e:SetCollisionGroup(def.collision or 9)
 		if def.sflags then e:AddSolidFlags(def.sflags) end
 		if def.vbounds then e:SetCollisionBounds(mn, mx) end

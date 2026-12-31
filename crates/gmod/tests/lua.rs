@@ -3489,6 +3489,60 @@ fn a_new_model_gives_its_box() {
     assert_eq!(after("NPC:SetModel('a.mdl') NPC:SetHullSizeNormal() return box(NPC)"), [-13.0, -8.0, 13.0, 72.0], "only once");
 }
 
+/// Read on the stock server: the solid type, the movement and the solid flags after each function, from 2, 5 and 8.
+#[test]
+fn physics_leave_the_solid_type_and_movement_of_stock() {
+    let _alone = alone();
+    let e = env("physics_init", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local E, props = __lemni_int.E, {}
+        E.serial = function() return 1 end
+        E.get = function(_, k) return props[k] end
+        E.setvec, E.setnum = function() return true end, function() props.body = "awake" return true end
+        E.setint = function(_, k, v)
+            if k == "physdestroy" then props.body = nil
+            elseif k == "phys_sleep" then props.body = "asleep"
+            elseif k == "physinit_model" and not MODEL then return false
+            elseif k:sub(1, 9) == "physinit_" then props.body = k
+            else props[k] = v end
+            return true
+        end
+        local e = __lemni_ent(9, 1, "prop_physics")
+        local points = { Vector(-5, -5, -5), Vector(5, -5, -5), Vector(0, 6, -5), Vector(0, 0, 8) }
+        function after(solid, model, name, ...)
+            MODEL = model
+            props["prop:m_nSolidType"], props.movetype, props["prop:m_usSolidFlags"], props.body = solid, 5, 8, "old"
+            local a = ...
+            if a == "points" then a = points elseif a == "hulls" then a = { points } end
+            local ok = e[name](e, a, select(2, ...))
+            return string.format("%s %d %d %d %s", ok, props["prop:m_nSolidType"], props.movetype, props["prop:m_usSolidFlags"], props.body)
+        end
+        "#,
+    );
+    let after = |call: &str| e.run::<String>(&format!("return after({call})"));
+    assert_eq!(after("0, true, 'PhysicsInit', 6"), "true 6 6 0 asleep");
+    assert_eq!(after("0, true, 'PhysicsInit', 2"), "true 2 6 0 asleep", "each solid type gets a body");
+    assert_eq!(after("0, true, 'PhysicsInit', 8"), "true 6 6 0 asleep");
+    assert_eq!(after("2, true, 'PhysicsInit', 0"), "true 0 5 0 nil");
+    assert_eq!(after("2, false, 'PhysicsInit', 6"), "false 2 5 8 old", "a model without physics changes nothing");
+    assert_eq!(after("2, false, 'PhysicsInit', 0"), "false 2 5 8 old");
+    assert_eq!(after("2, true, 'PhysicsInitStatic', 6"), "true 6 5 8 physinit_static", "a static body keeps the movement");
+    assert_eq!(after("2, true, 'PhysicsInitStatic', 0"), "true 0 5 8 nil");
+    assert_eq!(after("2, true, 'PhysicsInitShadow', true"), "true 2 5 8 physinit_shadow");
+    assert_eq!(after("6, true, 'PhysicsInitShadow', true"), "true 6 5 8 physinit_mshadow");
+    assert_eq!(after("0, true, 'PhysicsInitShadow', true"), "false 0 5 8 nil", "nothing solid, no shadow");
+    assert_eq!(after("0, true, 'PhysicsInitConvex', 'points'"), "true 0 5 8 asleep", "the addon sets the rest");
+    assert_eq!(after("0, true, 'PhysicsInitMultiConvex', 'hulls'"), "true 0 5 8 asleep");
+    assert_eq!(after("0, true, 'PhysicsInitConvex', {}"), "false 0 5 8 old");
+    assert_eq!(after("0, true, 'PhysicsInitSphere', 9"), "true 6 6 8 asleep");
+    assert_eq!(after("0, true, 'PhysicsInitBox', Vector(-7, -8, -9), Vector(10, 11, 12)"), "true 2 6 8 asleep");
+}
+
 /// The speeds and the damage are those of the stock server, for `wood_crate001a`.
 #[test]
 fn a_thrown_crate_hurts_like_stock() {

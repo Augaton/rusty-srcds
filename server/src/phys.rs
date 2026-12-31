@@ -430,7 +430,6 @@ impl Game {
         if self.phys.is_none() || self.world.ents.get(idx).map(|e| e.is_none()).unwrap_or(true) {
             return false;
         }
-        self.phys_remove(idx);
         let pos = getv(self, idx, "m_vecOrigin");
         let ang = self.get_angles(idx);
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
@@ -486,6 +485,8 @@ impl Game {
             }
             _ => return false,
         };
+        // Without a shape, the entity keeps the body it has.
+        self.phys_remove(idx);
         let (params, pos) = center_on_mass(params, pos, ang);
         let p = self.phys.as_mut().unwrap();
         let Some(b) = p.world.add_body_with(&shape, MotionType::Dynamic, &params, pos, ang, idx as u32) else { return false };
@@ -577,18 +578,28 @@ impl Game {
         }
     }
 
-    pub fn phys_create_model_shadow(&mut self, idx: usize) -> bool {
-        if !self.phys_create(idx, "model", [0.0; 3], true) {
+    /// The weight of the model of an entity, or that of a player.
+    fn first_mass(&mut self, idx: usize) -> f32 {
+        self.model_name(idx).and_then(|m| self.phys_shape(&m)).map_or(85.0, |s| s.first_mass)
+    }
+
+    /// A body that follows the entity and that nothing else moves: its model, or its box when `box_mass` is given.
+    pub fn phys_create_model_shadow(&mut self, idx: usize, box_mass: Option<f32>) -> bool {
+        if !self.phys_create(idx, if box_mass.is_some() { "box" } else { "model" }, [0.0; 3], true) {
             return false;
         }
         let Some(b) = self.phys_body(idx) else { return false };
         let notsolid = matches!(self.world.get(idx, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
         let pos = crate::vehicle::abs_origin(&self.world, idx);
-        let ang = self.abs_angles(idx);
+        // SOLID_BBOX never turns.
+        let ang = if box_mass.is_some() && geti(self, idx, "m_nSolidType") == 2 { [0.0; 3] } else { self.abs_angles(idx) };
         let Some(p) = self.phys.as_mut() else { return false };
         p.world.set_motion_type(b, MotionType::Kinematic);
         p.world.set_gravity_scale(b, 0.0);
         p.world.set_pos_ang(b, pos, ang);
+        if let Some(mass) = box_mass {
+            p.world.set_mass(b, mass);
+        }
         if notsolid {
             p.world.enable_collisions(b, false);
         }
@@ -610,7 +621,7 @@ impl Game {
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
         let shape = Arc::new(CollisionShape::cuboid(a, b));
         // The shadow of an entity that is not an NPC weighs as much as the first solid of its model.
-        let mass = self.model_name(idx).and_then(|m| self.phys_shape(&m)).map_or(85.0, |s| s.first_mass);
+        let mass = self.first_mass(idx);
         let p = self.phys.as_mut().unwrap();
         let params = BodyParams { mass, ..Default::default() };
         let Some(body) = p.world.add_body_with(&shape, MotionType::Kinematic, &params, pos, [0.0; 3], idx as u32) else { return false };
@@ -1050,8 +1061,14 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         },
         "physinit_box" => return g.phys_create(idx, "box", [0.0; 3], true),
         "physinit_shadow" => return g.phys_create_shadow(idx),
+        "physinit_static" => {
+            let box_mass = (geti(g, idx, "m_nSolidType") == 2).then(|| g.first_mass(idx));
+            return g.phys_create_model_shadow(idx, box_mass);
+        }
         "physinit_mshadow" => {
-            let ok = g.phys_create_model_shadow(idx);
+            // The box of SOLID_OBB weighs 85, whatever the model.
+            let box_mass = (geti(g, idx, "m_nSolidType") == 3).then_some(85.0);
+            let ok = g.phys_create_model_shadow(idx, box_mass);
             if let Some(p) = g.phys.as_mut() {
                 if ok {
                     p.lua_shadows.insert(idx);

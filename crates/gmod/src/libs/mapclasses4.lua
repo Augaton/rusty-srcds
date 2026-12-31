@@ -504,6 +504,7 @@ ICRATE.init = function(e, s, kv)
 	if not ks(kv, "itemclass", nil) then timer.Simple(0, function() if isvalid(e) then e:Remove() end end) return end
 	e:SetModel(kn(kv, "crateappearance", 0) == 1 and "models/items/item_beacon_crate.mdl" or "models/items/item_item_crate.mdl")
 	e:PhysicsInit(6)
+	e:PhysWake()
 	e:SetCollisionGroup(0)
 end
 ICRATE.broken = function(e, s, attacker)

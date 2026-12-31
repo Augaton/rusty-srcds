@@ -2831,44 +2831,6 @@ function EntityMeta:GetTrigger() return bit.band(self:GetSolidFlags(), FSOLID_TR
 function EntityMeta:IsSolid() return self:GetSolid() ~= 0 and bit.band(self:GetSolidFlags(), FSOLID_NOT_SOLID or 4) == 0 end
 function EntityMeta:SetCollisionGroup(m) local i = IDX[self] if i and i >= 0 then E.setint(i, "collisiongroup", math.floor(m)) end end
 
-function EntityMeta:PhysicsInitBox(mn, mx)
-	self:SetCollisionBounds(mn, mx)
-	self:SetSolid(SOLID_BBOX or 2)
-	self:SetMoveType(MOVETYPE_VPHYSICS or 6)
-	return true
-end
-function EntityMeta:PhysicsInitSphere()
-	self:SetSolid(SOLID_VPHYSICS or 6)
-	self:SetMoveType(MOVETYPE_VPHYSICS or 6)
-	return true
-end
-function EntityMeta:PhysicsInit(solid)
-	local m = __lemni_model_info(self:GetModel() or "")
-	solid = tonumber(solid) or 6
-	self:SetSolid(solid)
-	if solid == (SOLID_VPHYSICS or 6) then self:SetMoveType(MOVETYPE_VPHYSICS or 6) end
-	return m ~= nil
-end
-function EntityMeta:PhysicsInitStatic(solid) local r = self:PhysicsInit(solid) self:SetMoveType(MOVETYPE_NONE or 0) return r end
-function EntityMeta:PhysicsInitShadow() return self:PhysicsInit(SOLID_VPHYSICS or 6) end
-function EntityMeta:PhysicsInitConvex(points)
-	if type(points) ~= "table" or #points == 0 then return false end
-	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
-	for _, p in ipairs(points) do
-		mn = Vector(math.min(mn.x, p.x), math.min(mn.y, p.y), math.min(mn.z, p.z))
-		mx = Vector(math.max(mx.x, p.x), math.max(mx.y, p.y), math.max(mx.z, p.z))
-	end
-	self:SetCollisionBounds(mn, mx)
-	self:SetSolid(SOLID_VPHYSICS or 6)
-	return true
-end
-function EntityMeta:PhysicsInitMultiConvex(list)
-	if type(list) ~= "table" then return false end
-	local all = {}
-	for _, c in ipairs(list) do for _, p in ipairs(c) do all[#all + 1] = p end end
-	return self:PhysicsInitConvex(all)
-end
-function EntityMeta:PhysicsDestroy() end
 function EntityMeta:SetModel(m)
 	local i = IDX[self]
 	if not i or i < 0 then return end
@@ -4645,46 +4607,72 @@ local function physinit(self, key, arg)
 	return E.setint(i, key, 1) == true
 end
 
-local base_init = EntityMeta.PhysicsInit
+-- The PhysicsInit functions leave what the stock server leaves, read there for each solid type and movement.
+local VPHYSICS_SOLID, VPHYSICS_MOVE = SOLID_VPHYSICS or 6, MOVETYPE_VPHYSICS or 6
+local function solid_type(n) return math.max(0, math.min(math.floor(tonumber(n) or 0), VPHYSICS_SOLID)) end
+-- This body does not move until something wakes it.
+local function sleeping_body(self, key, arg)
+	if not physinit(self, key, arg) then return false end
+	E.setint(IDX[self], "phys_sleep", 1)
+	return true
+end
+function EntityMeta:PhysicsDestroy() local i = IDX[self] if i and i > 0 then E.setint(i, "physdestroy", 1) __lemni_phys_reset(self) end end
+-- A model without physics changes nothing, not even for SOLID_NONE: hence the body before the rest.
 function EntityMeta:PhysicsInit(solid)
-	local os, om = self:GetSolid(), self:GetMoveType()
-	base_init(self, solid)
-	solid = tonumber(solid) or 6
-	if solid == (SOLID_VPHYSICS or 6) then
-		if physinit(self, "physinit_model") then return true end
-		self:SetSolid(os)
-		self:SetMoveType(om)
-		return false
-	end
-	if solid == 0 then E.setint(IDX[self] or 0, "physdestroy", 1) end
+	if not sleeping_body(self, "physinit_model") then return false end
+	solid = solid_type(solid)
+	self:SetSolid(solid)
+	self:SetSolidFlags(0)
+	if solid == 0 then self:PhysicsDestroy() else self:SetMoveType(VPHYSICS_MOVE) end
+	return true
+end
+-- Nothing moves this body, and the entity keeps its movement.
+function EntityMeta:PhysicsInitStatic(solid)
+	self:PhysicsDestroy()
+	solid = solid_type(solid)
+	self:SetSolid(solid)
+	return solid == 0 or physinit(self, "physinit_static")
+end
+-- The body follows the entity, which keeps its solid type and its movement (CBaseEntity::VPhysicsInitShadow).
+function EntityMeta:PhysicsInitShadow(movable)
+	self:PhysicsDestroy()
+	local solid = self:GetSolid()
+	if solid == 0 or not physinit(self, solid == 2 and "physinit_shadow" or "physinit_mshadow") then return false end
+	if not movable then self:GetPhysicsObject():SetMass(50000) end
 	return true
 end
 local function pendmat(self, mat) local i = IDX[self] if i and i > 0 and mat ~= nil then E.setstr(i, "physmat_pending", tostring(mat)) end end
-local base_box = EntityMeta.PhysicsInitBox
-function EntityMeta:PhysicsInitBox(mn, mx, mat) base_box(self, mn, mx) pendmat(self, mat) return physinit(self, "physinit_box") end
-local base_sphere = EntityMeta.PhysicsInitSphere
-function EntityMeta:PhysicsInitSphere(r, mat) base_sphere(self, r) pendmat(self, mat) return physinit(self, "physinit_sphere", tonumber(r) or 1) end
-local base_convex = EntityMeta.PhysicsInitConvex
-function EntityMeta:PhysicsInitConvex(pts) base_convex(self, pts) return physinit(self, "physinit_box") end
-local base_mconvex = EntityMeta.PhysicsInitMultiConvex
-function EntityMeta:PhysicsInitMultiConvex(l) base_mconvex(self, l) return physinit(self, "physinit_box") end
-function EntityMeta:PhysicsInitShadow(movable)
-	-- With a bounding box, the shadow is a box of that size, and the entity keeps its solid type and its movement (CBaseEntity::VPhysicsInitShadow).
-	if self:GetSolid() == 2 then
-		local ok = physinit(self, "physinit_shadow")
-		if ok and not movable then self:GetPhysicsObject():SetMass(50000) end
-		return ok
+function EntityMeta:PhysicsInitBox(mn, mx, mat)
+	self:SetCollisionBounds(mn, mx)
+	self:SetSolid(SOLID_BBOX or 2)
+	self:SetMoveType(VPHYSICS_MOVE)
+	pendmat(self, mat)
+	return sleeping_body(self, "physinit_box")
+end
+function EntityMeta:PhysicsInitSphere(r, mat)
+	self:SetSolid(VPHYSICS_SOLID)
+	self:SetMoveType(VPHYSICS_MOVE)
+	pendmat(self, mat)
+	return sleeping_body(self, "physinit_sphere", tonumber(r) or 1)
+end
+-- The caller sets the solid type and the movement of an entity made of points.
+local function init_convex(self, points)
+	if type(points) ~= "table" or #points < 4 then return false end
+	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+	for _, p in ipairs(points) do
+		mn = Vector(math.min(mn.x, p.x), math.min(mn.y, p.y), math.min(mn.z, p.z))
+		mx = Vector(math.max(mx.x, p.x), math.max(mx.y, p.y), math.max(mx.z, p.z))
 	end
-	base_init(self, SOLID_VPHYSICS or 6)
-	return physinit(self, "physinit_mshadow")
+	self:SetCollisionBounds(mn, mx)
+	return sleeping_body(self, "physinit_box")
 end
-function EntityMeta:PhysicsInitStatic(solid)
-	local ok = self:PhysicsInit(solid)
-	local p = self:GetPhysicsObject()
-	if IsValid(p) then p:EnableMotion(false) end
-	return ok
+function EntityMeta:PhysicsInitConvex(points) return init_convex(self, points) end
+function EntityMeta:PhysicsInitMultiConvex(list)
+	if type(list) ~= "table" then return false end
+	local all = {}
+	for _, c in ipairs(list) do for _, p in ipairs(c) do all[#all + 1] = p end end
+	return init_convex(self, all)
 end
-function EntityMeta:PhysicsDestroy() local i = IDX[self] if i and i > 0 then E.setint(i, "physdestroy", 1) __lemni_phys_reset(self) end end
 
 local base_spawn3 = EntityMeta.Spawn
 function EntityMeta:Spawn()
