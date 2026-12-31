@@ -1660,16 +1660,6 @@ function EntityMeta:MakePhysicsObjectAShadow(allowmove, allowrot)
 	local p = self:GetPhysicsObject()
 	if IsValid(p) then p:EnableGravity(false) end
 end
-function EntityMeta:PhysicsFromMesh(verts, mat)
-	if type(verts) ~= "table" then return false end
-	local pts = {}
-	for _, v in ipairs(verts) do
-		local p = v.pos or v
-		if isvector(p) then pts[#pts + 1] = p end
-	end
-	if #pts < 4 then return false end
-	return self:PhysicsInitConvex(pts, mat)
-end
 
 local MOTION = setmetatable({}, { __mode = "k" })
 function EntityMeta:StartMotionController() local m = MOTION[self] or { objs = {} } m.on = true MOTION[self] = m end

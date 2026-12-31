@@ -4604,6 +4604,7 @@ local function physinit(self, key, arg)
 	if not i or i <= 0 then return false end
 	__lemni_phys_reset(self)
 	if key == "physinit_sphere" then return E.setnum(i, key, arg) == true end
+	if arg then return E.setstr(i, key, arg) == true end
 	return E.setint(i, key, 1) == true
 end
 
@@ -4656,23 +4657,35 @@ function EntityMeta:PhysicsInitSphere(r, mat)
 	return sleeping_body(self, "physinit_sphere", tonumber(r) or 1)
 end
 -- The caller sets the solid type and the movement of an entity made of points.
-local function init_convex(self, points, mat)
-	if type(points) ~= "table" or #points < 4 then return false end
-	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
-	for _, p in ipairs(points) do
-		mn = Vector(math.min(mn.x, p.x), math.min(mn.y, p.y), math.min(mn.z, p.z))
-		mx = Vector(math.max(mx.x, p.x), math.max(mx.y, p.y), math.max(mx.z, p.z))
+local function init_convexes(self, list, mat, key)
+	if type(list) ~= "table" then return false end
+	local mn, mx, n, out = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge), 0, {}
+	for _, points in ipairs(list) do
+		if type(points) ~= "table" then return false end
+		for _, p in ipairs(points) do
+			local x, y, z = p.x, p.y, p.z
+			mn = Vector(math.min(mn.x, x), math.min(mn.y, y), math.min(mn.z, z))
+			mx = Vector(math.max(mx.x, x), math.max(mx.y, y), math.max(mx.z, z))
+			n = n + 1
+			out[#out + 1] = x .. " " .. y .. " " .. z
+		end
+		out[#out + 1] = ";"
 	end
+	if n < 4 then return false end
 	self:SetCollisionBounds(mn, mx)
 	pendmat(self, mat)
-	return sleeping_body(self, "physinit_convex")
+	return sleeping_body(self, key, table.concat(out, " "))
 end
-function EntityMeta:PhysicsInitConvex(points, mat) return init_convex(self, points, mat) end
-function EntityMeta:PhysicsInitMultiConvex(list, mat)
-	if type(list) ~= "table" then return false end
-	local all = {}
-	for _, c in ipairs(list) do for _, p in ipairs(c) do all[#all + 1] = p end end
-	return init_convex(self, all, mat)
+function EntityMeta:PhysicsInitConvex(points, mat) return init_convexes(self, { points }, mat, "physinit_convex") end
+function EntityMeta:PhysicsInitMultiConvex(list, mat) return init_convexes(self, list, mat, "physinit_convex") end
+function EntityMeta:PhysicsFromMesh(verts, mat)
+	if type(verts) ~= "table" then return false end
+	local points = {}
+	for _, v in ipairs(verts) do
+		local p = v.pos or v
+		if isvector(p) then points[#points + 1] = p end
+	end
+	return init_convexes(self, { points }, mat, "physinit_mesh")
 end
 
 local base_spawn3 = EntityMeta.Spawn

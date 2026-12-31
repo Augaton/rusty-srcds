@@ -3504,7 +3504,7 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
         E.serial = function() return 1 end
         E.get = function(_, k) return props[k] end
         E.setvec, E.setnum = function() return true end, function() props.body = "awake" return true end
-        E.setstr = function(_, k, v) props[k] = v return true end
+        E.setstr = function(_, k, v) props[k] = v if k:sub(1, 9) == "physinit_" then props.body = k end return true end
         E.setint = function(_, k, v)
             if k == "physdestroy" then props.body = nil
             elseif k == "phys_sleep" then props.body = "asleep"
@@ -3524,6 +3524,7 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
             return string.format("%s %d %d %d %s", ok, props["prop:m_nSolidType"], props.movetype, props["prop:m_usSolidFlags"], props.body)
         end
         function material(...) props.physmat_pending = nil after(6, true, ...) return props.physmat_pending end
+        function sent(key, ...) props[key] = nil after(0, true, ...) return props[key] end
         "#,
     );
     let after = |call: &str| e.run::<String>(&format!("return after({call})"));
@@ -3548,6 +3549,10 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
         assert_eq!(material(call), None, "{call}");
         assert_eq!(material(&format!("{call}, 'wood'")).as_deref(), Some("wood"), "{call}");
     }
+    let sent = |call: &str| e.run::<Option<String>>(&format!("return sent({call})"));
+    assert_eq!(sent("'physinit_convex', 'PhysicsInitConvex', 'points'").as_deref(), Some("-5 -5 -5 5 -5 -5 0 6 -5 0 0 8 ;"));
+    assert_eq!(sent("'physinit_convex', 'PhysicsInitMultiConvex', { { Vector(1, 2, 3), Vector(4.5, 5, 6) }, { Vector(7, 8, 9), Vector() } }").as_deref(), Some("1 2 3 4.5 5 6 ; 7 8 9 0 0 0 ;"));
+    assert_eq!(sent("'physinit_mesh', 'PhysicsFromMesh', { { pos = Vector(1, 2, 3) }, { pos = Vector(4, 5, 6) }, Vector(7, 8, 9), Vector() }").as_deref(), Some("1 2 3 4 5 6 7 8 9 0 0 0 ;"));
 }
 
 /// The speeds and the damage are those of the stock server, for `wood_crate001a`.

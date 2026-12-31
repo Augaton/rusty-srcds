@@ -61,11 +61,12 @@ pub struct ShapeInfo {
     pub area: f32,
 }
 
-/// What the body of an entity is made of: its model, its box, or a ball.
-#[derive(Clone, Copy)]
+/// What the body of an entity is made of: its model, its box, convexes made of points, or a ball.
+#[derive(Clone)]
 pub enum BodyShape {
     Model,
     Box { mass: f32, surface: u16 },
+    Convexes { hulls: Vec<Vec<[f32; 3]>>, mesh: bool, surface: u16 },
     Ball { radius: f32, surface: u16 },
 }
 
@@ -466,6 +467,24 @@ impl Game {
                 }
                 (Arc::new(CollisionShape::cuboid(a, b)), BodyParams { mass, surface, ..Default::default() }, self.box_volume(idx))
             }
+            BodyShape::Convexes { mut hulls, mesh, surface } => {
+                // Stock leaves out the flat ones, and those as small as this.
+                hulls.retain(|h| CollisionShape::convex_hulls(vec![h.clone()]).volume() > 0.05);
+                if hulls.is_empty() {
+                    return false;
+                }
+                let shape = CollisionShape::convex_hulls(hulls);
+                let mut params = BodyParams { mass: 1.0, surface, ..Default::default() };
+                if mesh {
+                    // A mesh has no volume on stock: its box gives the centre, and the same inertia on each axis.
+                    let (a, b) = shape.bounds();
+                    let half = [0, 1, 2].map(|k| (b[k] - a[k]) * 0.5 * physics::INCHES_TO_METERS);
+                    params.mass_center = Some([0, 1, 2].map(|k| (a[k] + b[k]) * 0.5));
+                    params.unit_inertia = Some([half.iter().map(|h| h * h).sum::<f32>() * 0.5; 3]);
+                }
+                let volume = shape.volume();
+                (Arc::new(shape), params, volume)
+            }
             BodyShape::Ball { radius, surface } => {
                 if !(radius > 0.0) {
                     return false;
@@ -570,14 +589,15 @@ impl Game {
 
     /// A body that follows the entity and that nothing else moves.
     pub fn phys_create_model_shadow(&mut self, idx: usize, what: BodyShape) -> bool {
+        // SOLID_BBOX never turns.
+        let upright = matches!(what, BodyShape::Box { .. }) && geti(self, idx, "m_nSolidType") == 2;
         if !self.phys_create(idx, what, true) {
             return false;
         }
         let Some(b) = self.phys_body(idx) else { return false };
         let notsolid = matches!(self.world.get(idx, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
         let pos = crate::vehicle::abs_origin(&self.world, idx);
-        // SOLID_BBOX never turns.
-        let ang = if matches!(what, BodyShape::Box { .. }) && geti(self, idx, "m_nSolidType") == 2 { [0.0; 3] } else { self.abs_angles(idx) };
+        let ang = if upright { [0.0; 3] } else { self.abs_angles(idx) };
         let Some(p) = self.phys.as_mut() else { return false };
         p.world.set_motion_type(b, MotionType::Kinematic);
         p.world.set_gravity_scale(b, 0.0);
@@ -1017,6 +1037,12 @@ fn surface_get(s: &physics::SurfaceProps, rest: &str) -> Option<gmod::engine::EV
     })
 }
 
+/// The coordinates of the points, separated by spaces, with a ";" after each convex.
+fn parse_hulls(points: &str) -> Vec<Vec<[f32; 3]>> {
+    let point = |c: &[f32]| [c[0], c[1], c[2]];
+    points.split(';').map(|h| h.split_whitespace().map(|n| n.parse().unwrap_or(0.0)).collect::<Vec<f32>>().chunks_exact(3).map(point).collect()).collect()
+}
+
 pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> bool {
     use gmod::engine::EVal;
     let vec = |v: &EVal| match v {
@@ -1048,9 +1074,11 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             let (mass, surface) = ((g.box_volume(idx) / 100.0).min(50000.0), g.pending_surface(idx));
             return g.phys_create(idx, BodyShape::Box { mass, surface }, true);
         }
-        "physinit_convex" => {
+        "physinit_convex" | "physinit_mesh" => {
+            let EVal::Str(points) = &v else { return false };
             let surface = g.pending_surface(idx);
-            return g.phys_create(idx, BodyShape::Box { mass: 1.0, surface }, true);
+            let what = BodyShape::Convexes { hulls: parse_hulls(points), mesh: key == "physinit_mesh", surface };
+            return g.phys_create(idx, what, true);
         }
         "physinit_shadow" => return g.phys_create_shadow(idx),
         "physinit_static" => {
@@ -1268,6 +1296,7 @@ fn center_on_mass(mut params: BodyParams, pos: [f32; 3], ang: [f32; 3]) -> (Body
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gmod::engine::EVal;
 
     /// Read on the stock server: the grenade of an NPC, a picture frame, an electric box.
     #[test]
@@ -1282,10 +1311,8 @@ mod tests {
         assert_eq!(start([0.1199, 0.0, 0.0], [0.0; 3]), ([0.1199, 0.0, 0.0], [10.0, 0.0, 0.0]));
     }
 
-    /// Read on the stock server, for an oil drum: neither its weight nor its surface goes to a box or a ball.
-    #[test]
-    fn bodies_weigh_and_feel_like_those_of_stock() {
-        use gmod::engine::EVal;
+    /// A prop with the model of an oil drum, number 5, and the surface of that model.
+    fn drum() -> (Game, u16) {
         let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
         let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
         let mut map = vec![0u8; 2048];
@@ -1311,17 +1338,28 @@ mod tests {
         let class = g.world.class_index("CPhysicsProp").unwrap();
         g.world.spawn_at(5, class, None);
         g.world.set(5, "m_nModelIndex", Value::Int(1));
-        // The box of the entity, its solid type, the material that Lua names, and the function.
+        (g, surface)
+    }
+
+    /// Gives a body to the prop, from the size of its box, its solid type and the function of Lua.
+    fn give_body(g: &mut Game, half: f32, solid: i32, key: &str, v: EVal) -> bool {
+        for (name, side) in [("m_vecMins", -half), ("m_vecMaxs", half)] {
+            g.world.set(5, name, Value::Vector([side; 3]));
+        }
+        g.world.set(5, "m_nSolidType", Value::Int(solid));
+        phys_set(g, 5, "physdestroy", EVal::Int(1));
+        phys_set(g, 5, key, v)
+    }
+
+    /// Read on the stock server, for an oil drum: neither its weight nor its surface goes to a box or a ball.
+    #[test]
+    fn bodies_weigh_and_feel_like_those_of_stock() {
+        let (mut g, surface) = drum();
         let mut make = |half: f32, solid: i32, material: &str, key: &str, v: EVal| {
-            for (name, side) in [("m_vecMins", -half), ("m_vecMaxs", half)] {
-                g.world.set(5, name, Value::Vector([side; 3]));
-            }
-            g.world.set(5, "m_nSolidType", Value::Int(solid));
-            phys_set(&mut g, 5, "physdestroy", EVal::Int(1));
             if !material.is_empty() {
                 phys_set(&mut g, 5, "physmat_pending", EVal::Str(material.into()));
             }
-            if !phys_set(&mut g, 5, key, v) {
+            if !give_body(&mut g, half, solid, key, v) {
                 return "no body".to_string();
             }
             assert_eq!(g.phys_surface_index(5), surface as i32, "a trace meets the surface of the model");
@@ -1333,8 +1371,10 @@ mod tests {
         assert_eq!(make(10.0, 2, "Wood", "physinit_box", one()), "80.00 wood", "the material does not change the weight");
         assert_eq!(make(10.0, 2, "nonsense", "physinit_box", one()), "80.00 default");
         assert_eq!(make(200.0, 2, "", "physinit_box", one()), "50000.00 default");
-        assert_eq!(make(10.0, 6, "", "physinit_convex", one()), "1.00 default");
-        assert_eq!(make(10.0, 6, "wood", "physinit_convex", one()), "1.00 wood");
+        let tetra = || EVal::Str("-5 -5 -5 5 -5 -5 0 6 -5 0 0 8 ;".into());
+        assert_eq!(make(10.0, 6, "", "physinit_convex", tetra()), "1.00 default");
+        assert_eq!(make(10.0, 6, "wood", "physinit_convex", tetra()), "1.00 wood");
+        assert_eq!(make(10.0, 6, "", "physinit_convex", EVal::Str("0 0 0 9 0 0 9 9 0 0 9 0 ;".into())), "no body", "a plane");
         assert_eq!(make(10.0, 6, "", "physinit_sphere", EVal::Float(32.0)), "1.00 default");
         assert_eq!(make(10.0, 6, "wood", "physinit_sphere", EVal::Float(9.0)), "1.00 wood");
         assert_eq!(make(10.0, 6, "", "physinit_sphere", EVal::Float(0.0)), "no body");
@@ -1357,5 +1397,35 @@ mod tests {
         crate::mapsim_engine::engine_set(&mut g, 5, "classname", &EVal::Str("prop_door_rotating".into()));
         assert!(phys_set(&mut g, 5, "physinit_mshadow", one()));
         assert_eq!(phys_get(&g, 5, "phys_surfaceindex"), Some(EVal::Int(surface as i64)), "a door keeps the surface of its model");
+    }
+
+    /// Read on the stock server: a box, convexes tilted or apart, and meshes. The products of inertia do not count.
+    #[test]
+    fn boxes_and_convexes_have_the_inertia_of_stock() {
+        let (mut g, _) = drum();
+        let mut check = |key: &str, points: String, inertia: [f64; 3], center: [f64; 3]| {
+            let v = if points.is_empty() { EVal::Int(1) } else { EVal::Str(points) };
+            assert!(give_body(&mut g, 10.0, 6, key, v));
+            let (Some(EVal::Vec(i)), Some(EVal::Vec(c))) = (phys_get(&g, 5, "phys_inertia"), phys_get(&g, 5, "phys_masscenter")) else { panic!() };
+            for k in 0..3 {
+                assert!((i[k] as f64 / inertia[k] - 1.0).abs() < 2e-3 && (c[k] as f64 - center[k]).abs() < 2e-2, "{key}: {i:?} {c:?}");
+            }
+        };
+        let corners = |half: [f32; 3], at: [f32; 3], yaw: f32| -> String {
+            let (s, c) = yaw.to_radians().sin_cos();
+            let corner = |k: usize| {
+                let p = [0, 1, 2].map(|a| if k >> a & 1 == 0 { -half[a] } else { half[a] });
+                format!("{} {} {} ", p[0] * c - p[1] * s + at[0], p[0] * s + p[1] * c + at[1], p[2] + at[2])
+            };
+            (0..8).map(corner).collect::<String>() + ";"
+        };
+        check("physinit_box", String::new(), [2.4331; 3], [0.0; 3]);
+        check("physinit_convex", "-5 -5 -5 5 -5 -5 0 6 -5 0 0 8 ;".into(), [0.0048697, 0.0043953, 0.0030981], [0.0, -1.0, -1.75]);
+        check("physinit_convex", corners([30.0, 10.0, 5.0], [0.0; 3], 30.0), [0.06474, 0.15063, 0.16378], [0.0; 3]);
+        check("physinit_convex", corners([50.0, 1.0, 1.0], [0.0; 3], 0.0), [0.038016, 0.53763, 0.53763], [0.0; 3]);
+        let apart = corners([10.0; 3], [0.0; 3], 0.0) + &corners([5.0; 3], [40.0, 0.0, 0.0], 0.0);
+        check("physinit_convex", apart.clone(), [0.02788, 0.1233, 0.1233], [4.444, 0.0, 0.0]);
+        check("physinit_mesh", apart, [0.30847; 3], [17.5, 0.0, 0.0]);
+        check("physinit_mesh", corners([8.5, 9.5, 10.5], [0.0; 3], 0.0), [0.087984; 3], [0.0; 3]);
     }
 }

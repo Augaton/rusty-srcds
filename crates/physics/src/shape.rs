@@ -63,6 +63,41 @@ impl CollisionShape {
         self.shared().is_some()
     }
 
+    /// The inertia that the stock server gives to 1 kg of a box or of convexes, around the axes of the entity: for each
+    /// axis, the length of the two other second moments instead of their sum, without the products of inertia.
+    /// Computed here because parry loses the axes of a shape as small as a prop.
+    pub(crate) fn stock_inertia(&self) -> Option<Vector> {
+        let mut second = [0.0f64; 3];
+        match &*self.kind {
+            ShapeKind::Box { mins, maxs } => second = [0, 1, 2].map(|k| (maxs[k] - mins[k]) as f64).map(|d| d * d / 12.0),
+            ShapeKind::Convex(hulls) => {
+                let from = *hulls.iter().flatten().next()?;
+                let (mut volume, mut first) = (0.0f64, [0.0f64; 3]);
+                for t in hulls.iter().flat_map(|h| crate::hull_triangles(h)) {
+                    let [a, b, c] = t.map(|p| [0, 1, 2].map(|k| (p[k] - from[k]) as f64));
+                    let v = a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+                    volume += v;
+                    for k in 0..3 {
+                        first[k] += v * (a[k] + b[k] + c[k]) / 4.0;
+                        second[k] += v * (a[k] * a[k] + b[k] * b[k] + c[k] * c[k] + a[k] * b[k] + b[k] * c[k] + c[k] * a[k]) / 10.0;
+                    }
+                }
+                if volume <= 0.0 {
+                    return None;
+                }
+                second = [0, 1, 2].map(|k| (second[k] / volume - (first[k] / volume).powi(2)).max(0.0));
+            }
+            _ => return None,
+        }
+        let [x, y, z] = second.map(|s| s as f32 * INCHES_TO_METERS * INCHES_TO_METERS);
+        Some(Vector::new(y.hypot(z), x.hypot(z), x.hypot(y)))
+    }
+
+    /// In cubic Source units.
+    pub fn volume(&self) -> f32 {
+        self.shared().map_or(0.0, |s| s.mass_properties(1.0).mass() / INCHES_TO_METERS.powi(3))
+    }
+
     pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
         match &*self.kind {
             ShapeKind::Box { mins, maxs } => (*mins, *maxs),

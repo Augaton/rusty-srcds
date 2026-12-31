@@ -780,7 +780,11 @@ impl PhysWorld {
         .user_data(user_data as u128)
         .build();
         let h = self.world.insert_body(rb);
-        let mp = build_mass_props(&s, mass, params.unit_inertia, params.mass_center, params.inertia_scale, params.rot_inertia_limit);
+        let own = s.mass_properties(1.0);
+        let unit = params.unit_inertia.filter(|i| i.iter().all(|v| *v > 0.0)).map(Vector::from);
+        let unit = unit.or_else(|| shape.stock_inertia()).unwrap_or_else(|| own.principal_inertia() * own.inv_mass);
+        let inertia = limit_inertia(unit * (mass * if params.inertia_scale > 0.0 { params.inertia_scale } else { 1.0 }), params.rot_inertia_limit);
+        let mp = MassProperties::new(params.mass_center.map(point_m).unwrap_or(own.local_com), mass, inertia);
         let (area, ang_basis) = drag_basis(&*s, params.ortho_areas);
         let radius = s.compute_local_bounding_sphere().radius + mp.local_com.length();
         let cb = self.surface_collider(ColliderBuilder::new(s), params.surface)
@@ -2883,23 +2887,6 @@ fn limit_inertia(i: Vector, limit: f32) -> Vector {
     }
     let m = i.length() * limit;
     Vector::new(i.x.max(m), i.y.max(m), i.z.max(m))
-}
-
-fn build_mass_props(s: &SharedShape, mass: f32, unit_inertia: Option<[f32; 3]>, mass_center: Option<[f32; 3]>, scale: f32, limit: f32) -> MassProperties {
-    let scale = if scale > 0.0 { scale } else { 1.0 };
-    let shape_mp = s.mass_properties(1.0);
-    let com = mass_center.map(point_m).unwrap_or(shape_mp.local_com);
-    match unit_inertia {
-        Some(ui) if ui.iter().all(|v| *v > 0.0) => {
-            let i = limit_inertia(Vector::new(ui[0], ui[1], ui[2]) * (mass * scale), limit);
-            MassProperties::new(com, mass, i)
-        }
-        _ => {
-            let k = if shape_mp.mass() > 0.0 { mass / shape_mp.mass() } else { mass };
-            let i = limit_inertia(shape_mp.principal_inertia() * (k * scale), limit);
-            MassProperties::with_principal_inertia_frame(com, mass, i, shape_mp.principal_inertia_local_frame)
-        }
-    }
 }
 
 fn ang_drag_integral(l: f32, w: f32, h: f32) -> f32 {
