@@ -609,8 +609,6 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
 
         let mut solver_vel1 = bodies.gather_vels(constraint.solver_vel1);
         let mut solver_vel2 = bodies.gather_vels(constraint.solver_vel2);
-        let poses1 = bodies.gather_transforms(constraint.solver_vel1);
-        let poses2 = bodies.gather_transforms(constraint.solver_vel2);
         let touch_dist = SimdReal::splat(super::RESTITUTION_TOUCH_DIST);
         let step_dt = SimdReal::splat(step_dt);
         let impact = self.impact.simd_gt(SimdReal::zero());
@@ -618,14 +616,20 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             // The arms of the solver go to the middle of the gap that the bodies had, and not to
             // their surfaces: friction turned a fast body more than twice too much.
             let half = SimdReal::splat(0.5);
-            let heights = self.infos.map(|info| {
-                [
-                    (poses1.transform_point(info.local_p1) - poses1.translation).gdot(constraint.dir1)
-                        + info.dist * half,
-                    (poses2.translation - poses2.transform_point(info.local_p2)).gdot(constraint.dir1)
-                        + info.dist * half,
-                ]
-            });
+            let (dir1, ids1, ids2) =
+                (constraint.dir1, constraint.solver_vel1, constraint.solver_vel2);
+            let heights = || {
+                let poses1 = bodies.gather_transforms(ids1);
+                let poses2 = bodies.gather_transforms(ids2);
+                self.infos.map(|info| {
+                    [
+                        (poses1.transform_point(info.local_p1) - poses1.translation).gdot(dir1)
+                            + info.dist * half,
+                        (poses2.translation - poses2.transform_point(info.local_p2)).gdot(dir1)
+                            + info.dist * half,
+                    ]
+                })
+            };
             constraint.collide(
                 self.infos.map(|info| info.restitution_toc),
                 heights,
@@ -643,6 +647,13 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             .map(|info| SimdReal::zero().select(impact, info.restitution_seed));
 
         let num = constraint.num_contacts as usize;
+        if !seeds[..num].iter().any(|seed| seed.simd_lt(SimdReal::zero()).any()) {
+            bodies.scatter_vels(constraint.solver_vel1, solver_vel1);
+            bodies.scatter_vels(constraint.solver_vel2, solver_vel2);
+            return;
+        }
+        let poses1 = bodies.gather_transforms(constraint.solver_vel1);
+        let poses2 = bodies.gather_transforms(constraint.solver_vel2);
         let mut touching = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
         for (info, touch) in self.infos[..num].iter().zip(touching.iter_mut()) {
             let p1 = poses1.transform_point(info.local_p1);
@@ -851,8 +862,8 @@ pub(crate) struct ContactWithTwistFriction<N: ScalarType> {
 impl ContactWithTwistFriction<SimdReal> {
     /// Solves again the collisions of a step, on some `lanes`, with their friction and from the
     /// speeds that the bodies had before: one corner after the other, in the order in which they
-    /// touch, like vphysics. `tocs` is the time that each point needed to touch, and `heights` how
-    /// far its surface is from the center of each body along the normal. `again` is for the bodies
+    /// touch, like vphysics. `tocs` is the time that each point needed to touch, and `heights` gives
+    /// how far its surface is from the center of each body along the normal. `again` is for the bodies
     /// that touch at several places: the impulses stay, and what has touched can hit again.
     ///
     /// The substeps do not know when the bodies met. A body that landed near the end of the step
@@ -862,7 +873,7 @@ impl ContactWithTwistFriction<SimdReal> {
     fn collide(
         &mut self,
         tocs: [SimdReal; MAX_MANIFOLD_POINTS],
-        heights: [[SimdReal; 2]; MAX_MANIFOLD_POINTS],
+        heights: impl Fn() -> [[SimdReal; 2]; MAX_MANIFOLD_POINTS],
         restitution: SimdReal,
         lanes: <SimdReal as SimdValue>::SimdBool,
         step_dt: SimdReal,
@@ -930,6 +941,7 @@ impl ContactWithTwistFriction<SimdReal> {
         }
         let mut left = step_dt;
         let mut first = zero;
+        let mut known_heights = None;
         for round in 0..IMPACT_ROUNDS {
             let mut next = never;
             let mut speeds = [zero; MAX_MANIFOLD_POINTS];
@@ -944,6 +956,7 @@ impl ContactWithTwistFriction<SimdReal> {
             if !hits.any() {
                 break;
             }
+            let heights = *known_heights.get_or_insert_with(&heights);
             left -= next.select(hits, zero);
             let soon = next + SimdReal::splat(IMPACT_SAME_TIME);
             if round == 0 {
@@ -1034,14 +1047,22 @@ impl ContactWithTwistFriction<SimdReal> {
 
         // What still touches must not go in.
         for _ in 0..2 {
+            let mut goes_in = false;
             for (k, part) in parts.iter_mut().enumerate() {
                 let holds = lanes & gaps[k].simd_le(SimdReal::splat(super::RESTITUTION_TOUCH_DIST));
-                let mut push = *part;
-                push.impulse = (-part.r * speed(part, solver_vel1, solver_vel2))
+                let impulse = (-part.r * speed(part, solver_vel1, solver_vel2))
                     .simd_max(zero)
                     .select(holds, zero);
-                push.warmstart(dir1, im1, im2, solver_vel1, solver_vel2);
-                part.impulse += push.impulse;
+                if impulse.simd_gt(zero).any() {
+                    let mut push = *part;
+                    push.impulse = impulse;
+                    push.warmstart(dir1, im1, im2, solver_vel1, solver_vel2);
+                    part.impulse += impulse;
+                    goes_in = true;
+                }
+            }
+            if !goes_in {
+                break;
             }
         }
 

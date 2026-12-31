@@ -625,7 +625,29 @@ impl Collider {
     /// The AABB is the smallest box (aligned with world axes) that contains the shape.
     /// Doesn't include contact skin.
     pub fn compute_aabb(&self) -> Aabb {
-        self.shape.compute_aabb(&self.pos)
+        self.compute_aabb_at(&self.pos)
+    }
+
+    /// The AABB of this collider if it was at `pose`.
+    ///
+    /// Every body that moves needs it twice per step, and most props are convex hulls: their
+    /// points go through one matrix, instead of a quaternion for each of them.
+    pub(crate) fn compute_aabb_at(&self, pose: &Pose) -> Aabb {
+        #[cfg(feature = "dim3")]
+        if let Some(hull) = self.shape.as_convex_polyhedron() {
+            use crate::glamx::{Mat3A, Vec3A};
+            let turn = Mat3A::from_quat(pose.rotation);
+            let mut points = hull.points().iter().map(|p| turn * Vec3A::from(*p));
+            if let Some(first) = points.next() {
+                let (mins, maxs) =
+                    points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
+                return Aabb::new(
+                    pose.translation + Vector::from(mins),
+                    pose.translation + Vector::from(maxs),
+                );
+            }
+        }
+        self.shape.compute_aabb(pose)
     }
 
     /// A box around the collider at that position, which costs nothing once the bounds of its shape are known. It is
@@ -639,9 +661,7 @@ impl Collider {
     ///
     /// This is the AABB used for collision detection (slightly larger than the visual shape).
     pub fn compute_collision_aabb(&self, prediction: Real) -> Aabb {
-        self.shape
-            .compute_aabb(&self.pos)
-            .loosened(self.contact_skin + prediction)
+        self.compute_aabb().loosened(self.contact_skin + prediction)
     }
 
     /// Computes the AABB swept from current position to `next_position`.
@@ -678,8 +698,7 @@ impl Collider {
         let mut aabb = self.compute_collision_aabb(prediction_distance / 2.0 + soft_motion_margin);
         if let Some(next_pose) = next_pose {
             let next_aabb = self
-                .shape
-                .compute_aabb(&next_pose)
+                .compute_aabb_at(&next_pose)
                 .loosened(self.contact_skin() + prediction_distance / 2.0);
             aabb.merge(&next_aabb);
         }

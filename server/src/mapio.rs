@@ -533,12 +533,16 @@ impl Server {
             let surfaces = p.world.surfaces();
             for s in scrapes {
                 let playing = self.scraping.iter_mut().find(|x| x.ent == s.user);
-                let share = if playing.is_some() { NEXT_SHARE } else { FIRST_SHARE };
+                let fresh = playing.is_none();
+                let share = if fresh { FIRST_SHARE } else { NEXT_SHARE };
                 if let Some(x) = playing.filter(|x| g.curtime < x.changed + 0.5) {
                     x.last = g.curtime;
                     continue;
                 }
                 let loud = (s.energy * share / LOUDEST).min(1.0).powi(2);
+                if fresh && (loud <= 0.1 || self.scraping.len() >= HEARD_AT_ONCE) {
+                    continue;
+                }
                 let (own, hit) = (surfaces.get(s.surface), surfaces.get(s.other_surface));
                 if s.user == 0 || loud <= 1.0 / 128.0 || own.game_material == b'X' || hit.game_material == b'X' {
                     continue;
@@ -557,7 +561,7 @@ impl Server {
             if slot.is_some_and(|i| self.scraping[i].changed == now) {
                 continue;
             }
-            if slot.is_none() && (loud <= 0.1 || self.scraping.len() >= HEARD_AT_ONCE) || !play(ent, Some((loud, &name, slot.is_none()))) {
+            if slot.is_none() && self.scraping.len() >= HEARD_AT_ONCE || !play(ent, Some((loud, &name, slot.is_none()))) {
                 continue;
             }
             let state = Scraping { ent, last: now, changed: now };

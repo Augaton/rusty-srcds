@@ -88,6 +88,20 @@ pub fn hull_triangles(points: &[[f32; 3]]) -> Vec<[[f32; 3]; 3]> {
 mod tests {
     use super::*;
 
+    /// The quick way through a matrix must give the same box as the shape itself.
+    #[test]
+    fn the_box_of_a_turned_hull_is_exact() {
+        use rapier3d::prelude::*;
+        let points: Vec<Vector> = (0..40u32).map(|i| Vector::new((i * 37 % 23) as f32 - 11.0, (i * 53 % 19) as f32 - 4.0, (i * 71 % 29) as f32) * 0.05).collect();
+        let hull = SharedShape::convex_hull(&points).unwrap();
+        for i in 0..200 {
+            let turn = Rotation::from_euler(rapier3d::glamx::EulerRot::XYZ, i as f32 * 0.7, i as f32 * 1.3, i as f32 * 2.1);
+            let pose = Pose::from_parts(Vector::new(i as f32 * 3.0 - 300.0, 40.0, -250.0), turn);
+            let (quick, exact) = (ColliderBuilder::new(hull.clone()).position(pose).build().compute_aabb(), hull.compute_aabb(&pose));
+            assert!((quick.mins - exact.mins).abs().max_element() < 1.0e-4 && (quick.maxs - exact.maxs).abs().max_element() < 1.0e-4, "{quick:?} {exact:?}");
+        }
+    }
+
     #[test]
     fn collision_groups_meet_like_on_stock() {
         let who = |f: fn(i32, i32) -> bool, a: i32| (0..=20).map(|b| if f(a, b) { '1' } else { '0' }).collect::<String>();

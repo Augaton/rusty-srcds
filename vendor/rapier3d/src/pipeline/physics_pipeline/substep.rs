@@ -112,8 +112,7 @@ impl PhysicsPipeline {
                     rb.soft_ccd_prediction(),
                 ) * co.parent.as_ref().unwrap().pos_wrt_parent;
                 let next_aabb = co
-                    .shape
-                    .compute_aabb(&next_pose)
+                    .compute_aabb_at(&next_pose)
                     .loosened(co.contact_skin() + prediction / 2.0);
                 aabb.merge(&next_aabb);
             }

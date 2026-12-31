@@ -220,6 +220,18 @@ struct BodyExtra {
     character: bool,
 }
 
+/// What the contacts of an awake body were at the end of a step.
+#[derive(Debug, Clone, Copy, Default)]
+struct Sliding {
+    /// The step that follows.
+    stamp: u32,
+    touching: bool,
+    /// It moves enough to be heard.
+    moves: bool,
+    /// The energy, the collider and the other collider of the contact that takes the most energy from it.
+    worst: Option<(f32, ColliderHandle, ColliderHandle)>,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct PairState {
     last_time: f32,
@@ -382,6 +394,7 @@ pub struct PhysWorld {
     contacts: Vec<ContactEvent>,
     scrapes: Vec<Scrape>,
     extra: Vec<BodyExtra>,
+    sliding: Vec<Sliding>,
     pairs: HashMap<(u64, u64), PairState>,
     surfaces: SurfaceProps,
     air_density: f32,
@@ -452,6 +465,7 @@ impl PhysWorld {
             contacts: Vec::new(),
             scrapes: Vec::new(),
             extra: Vec::new(),
+            sliding: Vec::new(),
             pairs: HashMap::default(),
             surfaces: SurfaceProps::new(),
             air_density: 2.0,
@@ -832,6 +846,9 @@ impl PhysWorld {
         self.terrain_recovery.remove(id.0);
         if let Some(e) = self.extra.get_mut(hidx(id.0)) {
             *e = BodyExtra::default();
+        }
+        if let Some(s) = self.sliding.get_mut(hidx(id.0)) {
+            *s = Sliding::default();
         }
         self.world.remove_body(id.0).is_some()
     }
@@ -2068,9 +2085,15 @@ impl PhysWorld {
                 if self.players.contains_key(&h) || self.wheels.contains_key(&h) || self.world.impulse_joints.attached_joints(h).next().is_some() {
                     continue;
                 }
-                let touching = self.world.bodies.get(h).is_some_and(|b| {
-                    b.colliders().iter().any(|c| self.world.narrow_phase.contact_pairs_with(*c).any(|p| p.has_any_active_contact()))
-                });
+                // The contacts only change in a step: the end of the last one has looked at those of the bodies that were awake.
+                let look = || {
+                    self.world.bodies.get(h).is_some_and(|b| {
+                        b.colliders().iter().any(|c| self.world.narrow_phase.contact_pairs_with(*c).any(|p| p.has_any_active_contact()))
+                    })
+                };
+                let known = self.sliding.get(hidx(h)).filter(|s| s.stamp == self.step_id).map(|s| s.touching);
+                debug_assert!(known.is_none_or(|k| k == look()));
+                let touching = known.unwrap_or_else(look);
                 if touching {
                     continue;
                 }
@@ -2113,10 +2136,9 @@ impl PhysWorld {
             self.check_breaks((i + 1) % refinements == 0, excess_source_dt);
             self.player_pushes(sub, sub / dt);
             self.sim_time += sub;
-            self.detect_impacts(sub);
+            self.read_contacts(sub, i + 1 == n);
             self.step_id = self.step_id.wrapping_add(1).max(1);
         }
-        self.find_scrapes(sub);
         for (h, s) in pre_grav {
             if let Some(b) = self.world.bodies.get_mut(h) {
                 b.set_gravity_scale(s, false);
@@ -2353,13 +2375,30 @@ impl PhysWorld {
         }
     }
 
-    fn detect_impacts(&mut self, dt: f32) {
+    /// Finds the impacts of a step that took `dt`. After the `last` one of a tick, also finds the bodies that slide, each with the
+    /// contact that takes the most energy from it, and notes which bodies touch something, for the start of the next tick.
+    fn read_contacts(&mut self, dt: f32, last: bool) {
+        const SLOWEST_SCRAPE: f32 = 2.0 * INCHES_TO_METERS;
+        // Below this, vphysics tells nothing.
+        const WEAKEST_SCRAPE: f32 = 75.0;
         let step = self.step_id;
         let now = self.sim_time;
         let min_speed = self.min_event_speed;
         let max_events = self.max_events;
-        let Self { world, extra, pairs, contacts, bodies: states, players, .. } = self;
+        let Self { world, extra, sliding, scrapes, pairs, contacts, bodies: states, players, wheels, .. } = self;
         let PhysicsWorld { islands, bodies, colliders, narrow_phase, .. } = world;
+        if last {
+            for h in islands.active_bodies() {
+                let Some(b) = bodies.get(h).filter(|b| b.is_dynamic()) else { continue };
+                let i = hidx(h);
+                if sliding.len() <= i {
+                    sliding.resize(i + 1, Sliding::default());
+                }
+                let (radius, character) = extra.get(i).map_or((0.0, false), |e| (e.radius, e.character));
+                let moves = !character && b.linvel().length() + b.angvel().length() * radius >= SLOWEST_SCRAPE;
+                sliding[i] = Sliding { stamp: step.wrapping_add(1).max(1), touching: false, moves, worst: None };
+            }
+        }
         let pre = |hh: RigidBodyHandle, body: &RigidBody| -> (Vector, Vector) {
             match extra.get(hidx(hh)) {
                 Some(e) if e.pre_stamp == step => (e.pre_lin, e.pre_ang),
@@ -2376,7 +2415,8 @@ impl PhysWorld {
             l.length() + a.length() * r
         };
         for h in islands.active_bodies() {
-            if contacts.len() >= max_events {
+            let mut full = contacts.len() >= max_events;
+            if full && !last {
                 return;
             }
             let Some(b) = bodies.get(h) else { continue };
@@ -2388,17 +2428,49 @@ impl PhysWorld {
             for &c in b.colliders() {
                 for pair in narrow_phase.contact_pairs_with(c) {
                     let Some(rigid) = pair.rigid() else { continue };
-                    if rigid.manifolds.is_empty() {
-                        continue;
-                    }
-                    let (Some(co1), Some(co2)) = (colliders.get(pair.collider1), colliders.get(pair.collider2)) else { continue };
-                    let (Some(h1), Some(h2)) = (co1.parent(), co2.parent()) else { continue };
+                    // Most pairs are only close to each other.
+                    let Some(touching) = rigid.manifolds.iter().find(|m| !m.points.is_empty()) else { continue };
+                    let (Some(h1), Some(h2)) = (touching.data.rigid_body1, touching.data.rigid_body2) else { continue };
                     if h1 == h2 {
                         continue;
                     }
                     let other = if h1 == h { h2 } else { h1 };
                     let Some(ob) = bodies.get(other) else { continue };
-                    if ob.is_dynamic() && !ob.is_sleeping() && BodyId(other).to_bits() < hb {
+                    // Between two bodies that move, one look is enough for both.
+                    let both = ob.is_dynamic() && !ob.is_sleeping();
+                    if both && BodyId(other).to_bits() < hb {
+                        continue;
+                    }
+                    if last {
+                        let sides = [Some((h, b)), Some((other, ob)).filter(|_| both)];
+                        if rigid.has_any_active_contact() {
+                            for (side, _) in sides.iter().flatten() {
+                                if let Some(slide) = sliding.get_mut(hidx(*side)) {
+                                    slide.touching = true;
+                                }
+                            }
+                        }
+                        if sides.iter().flatten().any(|(side, _)| sliding.get(hidx(*side)).is_some_and(|s| s.moves)) {
+                            let center = b.center_of_mass();
+                            let mut energy = 0.0;
+                            for m in rigid.solver_manifolds() {
+                                for pt in m.points.iter().filter(|pt| pt.data.impulse > 0.0) {
+                                    let p = center + if h1 == h { pt.data.solver_dp1 } else { pt.data.solver_dp2 };
+                                    let slip = (b.velocity_at_point(p) - ob.velocity_at_point(p)).reject_from_normalized(m.data.normal);
+                                    energy += m.data.friction * pt.data.impulse * slip.length();
+                                }
+                            }
+                            for (side, body) in sides.iter().flatten().filter(|_| energy > 0.0) {
+                                let Some(slide) = sliding.get_mut(hidx(*side)) else { continue };
+                                let energy = energy * (body.mass_properties().local_mprops.inv_mass / dt * METERS_TO_INCHES * METERS_TO_INCHES);
+                                if slide.moves && energy > slide.worst.map_or(WEAKEST_SCRAPE, |w| w.0) {
+                                    let (own, against) = if *side == h1 { (pair.collider1, pair.collider2) } else { (pair.collider2, pair.collider1) };
+                                    slide.worst = Some((energy, own, against));
+                                }
+                            }
+                        }
+                    }
+                    if full {
                         continue;
                     }
                     // Two shadows, such as a player and an NPC, do not report their contact (CCollisionEvent::PostCollision).
@@ -2409,6 +2481,7 @@ impl PhysWorld {
                         continue;
                     }
                     let (Some(b1), Some(b2)) = (bodies.get(h1), bodies.get(h2)) else { continue };
+                    let (Some(co1), Some(co2)) = (colliders.get(pair.collider1), colliders.get(pair.collider2)) else { continue };
                     let (l1, a1) = pre(h1, b1);
                     let (l2, a2) = pre(h2, b2);
                     let (com1, com2) = (b1.center_of_mass(), b2.center_of_mass());
@@ -2426,8 +2499,9 @@ impl PhysWorld {
                         if n.length_squared() < 0.25 {
                             n = co1.rotation() * m.local_n1;
                         }
+                        let place = place(m);
                         for pt in &m.points {
-                            let p = place(m) * pt.local_p1;
+                            let p = place * pt.local_p1;
                             let v1 = l1 + a1.cross(p - com1);
                             let v2 = l2 + a2.cross(p - com2);
                             let rel = v1 - v2;
@@ -2541,50 +2615,19 @@ impl PhysWorld {
                             ..event
                         });
                     }
-                    if contacts.len() >= max_events {
-                        return;
-                    }
+                    full = contacts.len() >= max_events;
                 }
             }
         }
-    }
-
-    /// The bodies that slide, each with the contact that takes the most energy from it, from the last solve, which took `dt`.
-    fn find_scrapes(&mut self, dt: f32) {
-        const SLOWEST: f32 = 2.0 * INCHES_TO_METERS;
-        // Below this, vphysics tells nothing.
-        const WEAKEST: f32 = 75.0;
-        let Self { world, extra, scrapes, bodies: states, players, wheels, .. } = self;
-        let PhysicsWorld { islands, bodies, colliders, narrow_phase, .. } = world;
+        if !last {
+            return;
+        }
         for h in islands.active_bodies() {
+            let Some((energy, own, other)) = sliding.get(hidx(h)).and_then(|s| s.worst) else { continue };
             let Some(b) = bodies.get(h).filter(|b| b.is_dynamic()) else { continue };
-            let more = extra.get(hidx(h));
-            if b.linvel().length() + b.angvel().length() * more.map_or(0.0, |e| e.radius) < SLOWEST || more.is_some_and(|e| e.character) {
+            if players.contains_key(&h) || wheels.contains_key(&h) {
                 continue;
             }
-            let center = b.center_of_mass();
-            let scale = b.mass_properties().local_mprops.inv_mass / dt * METERS_TO_INCHES * METERS_TO_INCHES;
-            let mut most: Option<(f32, ColliderHandle, ColliderHandle)> = None;
-            for &c in b.colliders() {
-                for pair in narrow_phase.contact_pairs_with(c) {
-                    let first = pair.collider1 == c;
-                    let other = if first { pair.collider2 } else { pair.collider1 };
-                    let mut moving = None;
-                    let mut energy = 0.0;
-                    for m in pair.solver_manifolds() {
-                        for pt in m.points.iter().filter(|pt| pt.data.impulse > 0.0) {
-                            let Some(ob) = *moving.get_or_insert_with(|| colliders.get(other).and_then(|o| o.parent()).filter(|oh| *oh != h).and_then(|oh| bodies.get(oh))) else { break };
-                            let p = center + if first { pt.data.solver_dp1 } else { pt.data.solver_dp2 };
-                            let slip = (b.velocity_at_point(p) - ob.velocity_at_point(p)).reject_from_normalized(m.data.normal);
-                            energy += m.data.friction * pt.data.impulse * slip.length();
-                        }
-                    }
-                    if energy * scale > most.map_or(WEAKEST, |m| m.0) {
-                        most = Some((energy * scale, c, other));
-                    }
-                }
-            }
-            let Some((energy, own, other)) = most.filter(|_| !players.contains_key(&h) && !wheels.contains_key(&h)) else { continue };
             let surface = |c| colliders.get(c).map_or(0, |c| c.user_data as u16);
             let user = states.get(&h).map_or(b.user_data as u32, |s| s.user_data);
             scrapes.push(Scrape { user, energy, surface: surface(own), other_surface: surface(other) });

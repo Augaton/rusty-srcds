@@ -63,8 +63,8 @@ impl NarrowPhase {
             .get(collider.0)
             .map(|id| id.contact_graph_index)
             .into_iter()
-            .flat_map(move |id| self.contact_graph.interactions_with(id))
-            .map(|pair| pair.2)
+            .flat_map(move |id| self.contact_graph.graph.edges(id))
+            .map(|edge| edge.weight())
     }
 
     /// All the intersection pairs involving the given collider.

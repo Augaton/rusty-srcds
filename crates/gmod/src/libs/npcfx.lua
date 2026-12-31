@@ -201,10 +201,13 @@ local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot,
 end
 
 local base_collide = __lemni_phys_collide
--- Whether phys_extra has something to do: most contacts are between a prop and the world, and cost no table.
+-- Whether phys_extra has something to do: most contacts are between the world and a prop that cannot break, and cost no table.
 local function player_or_breakable(i, dt)
 	if i <= 0 then return false end
-	return i <= game.MaxPlayers() or dt > 0.05 and BREAKABLE_PROPS[CLASSES[wrap(i)] or ""] ~= nil
+	if i <= game.MaxPlayers() then return true end
+	if dt <= 0.05 then return false end
+	local e = wrap(i)
+	return BREAKABLE_PROPS[CLASSES[e] or ""] ~= nil and e:Health() > 0
 end
 -- `along_a` and `along_b` are the speeds of both along the normal, which goes from the first to the second. A character that runs into
 -- a prop, or after the one it pushes, does not hurt itself: only what comes at it does.
