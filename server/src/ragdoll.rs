@@ -171,25 +171,9 @@ impl Game {
         Some(d)
     }
 
-    pub(crate) fn expand_bounds_to_phy(&mut self, idx: usize, model: &str) {
+    pub(crate) fn first_solid_bounds(&self, model: &str) -> Option<([f32; 3], [f32; 3])> {
         let key = model.to_ascii_lowercase().replace(char::from(92u8), "/");
-        let phy_path = format!("{}.phy", key.strip_suffix(".mdl").unwrap_or(&key));
-        let Some(phy) = self.cached_phy(&phy_path) else { return };
-        let Some((a, b)) = phy.solids.first().and_then(|s| s.bounds()) else { return };
-        let mut mn = getv(self, idx, "m_vecMins");
-        let mut mx = getv(self, idx, "m_vecMaxs");
-        let (old_mn, old_mx) = (mn, mx);
-        for k in 0..3 {
-            mn[k] = mn[k].min(a[k]);
-            mx[k] = mx[k].max(b[k]);
-        }
-        if mn == old_mn && mx == old_mx {
-            return;
-        }
-        for (n, v) in [("m_vecMins", mn), ("m_vecMaxs", mx), ("m_vecMinsPreScaled", mn), ("m_vecMaxsPreScaled", mx)] {
-            let q = quantize(self, idx, n, Value::Vector(v));
-            self.world.set(idx, n, q);
-        }
+        self.cached_phy(&format!("{}.phy", key.strip_suffix(".mdl").unwrap_or(&key)))?.solids.first()?.bounds()
     }
 
     fn cached_phy(&self, path: &str) -> Option<std::sync::Arc<PhyFile>> {
@@ -350,7 +334,6 @@ impl Game {
         self.world.set(idx, "m_nSolidType", Value::Int(6));
         let sf = geti(self, idx, "m_usSolidFlags");
         self.world.set(idx, "m_usSolidFlags", Value::Int((sf | FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST) & !FSOLID_FORCE_WORLD_ALIGNED));
-        self.expand_bounds_to_phy(idx, &key);
         self.world.set(idx, "m_nSurroundType", Value::Int(USE_COLLISION_BOUNDS_NEVER_VPHYSICS));
         self.world.set(idx, "m_bSimulatedEveryTick", Value::Int(1));
         self.world.set(idx, "m_takedamage", Value::Int(1));

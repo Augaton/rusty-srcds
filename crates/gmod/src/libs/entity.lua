@@ -2339,10 +2339,10 @@ function EntityMeta:GetModelRadius()
 	local m = emdl(self)
 	if not m then return 0 end
 	local r = 0
-	for k = 1, 3 do r = math.max(r, math.abs(m.hullmin[k]), math.abs(m.hullmax[k])) end
+	for k = 1, 3 do r = math.max(r, math.abs(m.mins[k]), math.abs(m.maxs[k])) end
 	return r
 end
-function EntityMeta:GetModelBounds()
+local function model_box(self, mins, maxs)
 	local m = emdl(self)
 	if not m then
 		local i = IDX[self]
@@ -2353,9 +2353,11 @@ function EntityMeta:GetModelBounds()
 		end
 		return Vector(0, 0, 0), Vector(0, 0, 0)
 	end
-	return Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3])
+	local a, b = m[mins], m[maxs]
+	return Vector(a[1], a[2], a[3]), Vector(b[1], b[2], b[3])
 end
-EntityMeta.GetModelRenderBounds = EntityMeta.GetModelBounds
+function EntityMeta:GetModelBounds() return model_box(self, "mins", "maxs") end
+function EntityMeta:GetModelRenderBounds() return model_box(self, "drawmins", "drawmaxs") end
 function EntityMeta:GetModelKeyValues() local m = emdl(self) return m and m.keyvalues ~= "" and util.KeyValuesToTable(m.keyvalues) or {} end
 
 function EntityMeta:LookupSequence(name)
@@ -2805,8 +2807,10 @@ function EntityMeta:SetCollisionBounds(mn, mx)
 	local min, max = math.min, math.max
 	local ax, ay, az, bx, by, bz = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
 	local lx, ly, lz, hx, hy, hz = min(ax, bx), min(ay, by), min(az, bz), max(ax, bx), max(ay, by), max(az, bz)
-	E.setvec(i, "prop:m_vecMins", lx, ly, lz)
-	E.setvec(i, "prop:m_vecMaxs", hx, hy, hz)
+	-- The box is given for a scale of 1.
+	local s = self:GetModelScale()
+	E.setvec(i, "prop:m_vecMins", lx * s, ly * s, lz * s)
+	E.setvec(i, "prop:m_vecMaxs", hx * s, hy * s, hz * s)
 	E.setvec(i, "prop:m_vecMinsPreScaled", lx, ly, lz)
 	E.setvec(i, "prop:m_vecMaxsPreScaled", hx, hy, hz)
 end
@@ -2840,9 +2844,6 @@ function EntityMeta:PhysicsInitSphere()
 end
 function EntityMeta:PhysicsInit(solid)
 	local m = __lemni_model_info(self:GetModel() or "")
-	if m then
-		self:SetCollisionBounds(Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3]))
-	end
 	solid = tonumber(solid) or 6
 	self:SetSolid(solid)
 	if solid == (SOLID_VPHYSICS or 6) then self:SetMoveType(MOVETYPE_VPHYSICS or 6) end
@@ -2876,11 +2877,10 @@ function EntityMeta:SetModel(m)
 	E.setstr(i, "model", m)
 	local info = __lemni_model_info(m)
 	if not info and string.lower(string.sub(m, -4)) == ".mdl" then info = __lemni_model_info("models/error.mdl") end
+	-- A player gets the box of its hull back when it moves next.
 	if info and not self:IsPlayer() then
-		E.setvec(i, "prop:m_vecMins", info.hullmin[1], info.hullmin[2], info.hullmin[3])
-		E.setvec(i, "prop:m_vecMaxs", info.hullmax[1], info.hullmax[2], info.hullmax[3])
-		E.setvec(i, "prop:m_vecMinsPreScaled", info.hullmin[1], info.hullmin[2], info.hullmin[3])
-		E.setvec(i, "prop:m_vecMaxsPreScaled", info.hullmax[1], info.hullmax[2], info.hullmax[3])
+		local a, b = info.mins, info.maxs
+		self:SetCollisionBounds(Vector(a[1], a[2], a[3]), Vector(b[1], b[2], b[3]))
 	end
 end
 
@@ -4580,14 +4580,13 @@ end
 
 local base_init = EntityMeta.PhysicsInit
 function EntityMeta:PhysicsInit(solid)
-	local os, om, omn, omx = self:GetSolid(), self:GetMoveType(), self:OBBMins(), self:OBBMaxs()
+	local os, om = self:GetSolid(), self:GetMoveType()
 	base_init(self, solid)
 	solid = tonumber(solid) or 6
 	if solid == (SOLID_VPHYSICS or 6) then
 		if physinit(self, "physinit_model") then return true end
 		self:SetSolid(os)
 		self:SetMoveType(om)
-		self:SetCollisionBounds(omn, omx)
 		return false
 	end
 	if solid == 0 then E.setint(IDX[self] or 0, "physdestroy", 1) end

@@ -517,7 +517,9 @@ function EntityMeta:GetGroundEntity()
 	if g == nil then
 		if self:IsPlayer() or self:GetMoveType() == MOVETYPE_STEP or self:GetMoveType() == MOVETYPE_WALK then
 			local p = self:GetPos()
-			local tr = util.TraceHull({ start = p + V(0, 0, 2), endpos = p - V(0, 0, 2), mins = self:OBBMins(), maxs = self:OBBMaxs(), filter = self, mask = MASK_PLAYERSOLID })
+			local mn = self:OBBMins()
+			mn.z = math.max(mn.z, 0) -- the box of a model goes below the feet
+			local tr = util.TraceHull({ start = p + V(0, 0, 2), endpos = p - V(0, 0, 2), mins = mn, maxs = self:OBBMaxs(), filter = self, mask = MASK_PLAYERSOLID })
 			if tr.Hit and tr.HitNormal.z >= 0.7 then return tr.Entity end
 		end
 		return NULL

@@ -181,10 +181,18 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             }
             let t = lua.create_table()?;
             t.set("name", m.name.as_str())?;
-            t.set("hullmin", v3(lua, m.hull_min)?)?;
-            t.set("hullmax", v3(lua, m.hull_max)?)?;
-            t.set("viewmin", v3(lua, m.view_min)?)?;
-            t.set("viewmax", v3(lua, m.view_max)?)?;
+            // Stock makes the box of a model go around its first solid. The box to draw it stays the one of the file.
+            let (mut mins, mut maxs) = (m.hull_min, m.hull_max);
+            if let Some((a, b)) = ctx(lua).engine.lock().first_solid_bounds(&path) {
+                mins = std::array::from_fn(|k| mins[k].min(a[k]));
+                maxs = std::array::from_fn(|k| maxs[k].max(b[k]));
+            }
+            let view = m.view_min != [0.0; 3] || m.view_max != [0.0; 3];
+            let (draw_mins, draw_maxs) = if view { (m.view_min, m.view_max) } else { (m.hull_min, m.hull_max) };
+            t.set("mins", v3(lua, mins)?)?;
+            t.set("maxs", v3(lua, maxs)?)?;
+            t.set("drawmins", v3(lua, draw_mins)?)?;
+            t.set("drawmaxs", v3(lua, draw_maxs)?)?;
             t.set("eye", v3(lua, m.eye)?)?;
             t.set("surfaceprop", m.surface_prop.as_str())?;
             t.set("mass", m.mass)?;

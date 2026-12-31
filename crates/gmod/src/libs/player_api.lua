@@ -140,7 +140,7 @@ function __lemni_player_hull(ply)
 	E.setvec(i, "hull:2", d[1].x * k, d[1].y * k, d[1].z * k)
 	E.setvec(i, "hull:3", d[2].x * k, d[2].y * k, d[2].z * k)
 	local c = ply:Crouching() and d or h
-	ply:SetCollisionBounds(V(c[1].x * k, c[1].y * k, c[1].z * k), V(c[2].x * k, c[2].y * k, c[2].z * k))
+	ply:SetCollisionBounds(c[1], c[2])
 end
 function PlayerMeta:SetHull(mn, mx)
 	if not mn or not mx then return end

@@ -193,6 +193,10 @@ pub trait Engine: Send {
     fn client_convar(&self, index: u32, name: &str) -> Option<String>;
     fn precache_model(&mut self, path: &str) -> i32;
     fn precache_sound(&mut self, path: &str) -> i32;
+    /// The box around the first solid of a model, without the pose of its bone.
+    fn first_solid_bounds(&self, _model: &str) -> Option<([f32; 3], [f32; 3])> {
+        None
+    }
     fn command(&mut self, cmd: EngineCmd);
     fn trace(&self, q: &TraceQuery) -> TraceHit {
         TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() }

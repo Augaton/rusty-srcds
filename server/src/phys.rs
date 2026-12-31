@@ -497,11 +497,6 @@ impl Game {
         } else {
             p.areas.remove(&idx);
         }
-        if kind == "model" {
-            if let Some(m) = self.model_name(idx) {
-                self.expand_bounds_to_phy(idx, &m);
-            }
-        }
         true
     }
 

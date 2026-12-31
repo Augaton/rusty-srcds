@@ -777,7 +777,11 @@ pub fn apply_common(game: &mut Game, idx: usize, e: &Entity, models: &[bsp::Mode
         } else if m.to_ascii_lowercase().ends_with(".mdl") {
             let mi = game.precache(TABLE_MODELPRECACHE, m);
             set(game, idx, "m_nModelIndex", Value::Int(mi));
-            if let Some((mins, maxs)) = read_mdl_hull(vfs, m).or_else(|| read_mdl_hull(vfs, "models/error.mdl")) {
+            if let Some((mut mins, mut maxs)) = read_mdl_hull(vfs, m).or_else(|| read_mdl_hull(vfs, "models/error.mdl")) {
+                if let Some((a, b)) = game.first_solid_bounds(m) {
+                    mins = std::array::from_fn(|k| mins[k].min(a[k]));
+                    maxs = std::array::from_fn(|k| maxs[k].max(b[k]));
+                }
                 set(game, idx, "m_vecMins", Value::Vector(mins));
                 set(game, idx, "m_vecMaxs", Value::Vector(maxs));
                 set(game, idx, "m_vecMinsPreScaled", Value::Vector(mins));

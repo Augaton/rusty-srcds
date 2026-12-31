@@ -3368,6 +3368,43 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
 }
 
+/// Read on the stock server: a new model gives its box, times the scale, and nothing else resizes an NPC that has spawned.
+#[test]
+fn a_new_model_gives_its_box() {
+    let _alone = alone();
+    let e = env("model_box", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.rt.lua.globals().set("INTERNAL", ienv).unwrap();
+    e.run::<()>(
+        r#"
+        local E, EM, props = __lemni_int.E, __lemni_metas.Entity, {}
+        INTERNAL.__lemni_model_info = function(m) return m ~= "" and { mins = { -13, -13, -8 }, maxs = { 13, 13, 72 }, drawmins = { -13, -13, 0 }, drawmaxs = { 13, 13, 72 } } or nil end
+        E.serial = function() return 1 end
+        E.setvec = function(i, k, x, y, z) props[i .. k] = { x, y, z } return true end
+        E.setint, E.setstr = function() return true end, function() return true end
+        EM.IsPlayer = function() return false end
+        SCALE = 1
+        EM.GetModelScale = function() return SCALE end
+        function box(e, pre)
+            local i = __lemni_int.IDX[e]
+            local a, b = props[i .. "prop:m_vecMins" .. (pre or "")], props[i .. "prop:m_vecMaxs" .. (pre or "")]
+            return { a[1], a[3], b[1], b[3] }
+        end
+        PROP, NPC = __lemni_ent(9, 1, "prop_physics"), __lemni_ent(7, 1, "npc_citizen")
+        "#,
+    );
+    let after = |code: &str| e.run::<Vec<f64>>(code);
+    assert_eq!(after("PROP:SetModel('a.mdl') return box(PROP)"), [-13.0, -8.0, 13.0, 72.0]);
+    assert_eq!(after("SCALE = 2 PROP:SetModel('a.mdl') return box(PROP)"), [-26.0, -16.0, 26.0, 144.0]);
+    assert_eq!(after("return box(PROP, 'PreScaled')"), [-13.0, -8.0, 13.0, 72.0]);
+    assert_eq!(after("SCALE = 1 PROP:SetCollisionBounds(Vector(-5, -5, -5), Vector(5, 5, 5)) PROP:PhysicsInit(6) return box(PROP)"), [-5.0, -5.0, 5.0, 5.0], "physics keep the box");
+    assert_eq!(after("NPC:SetModel('a.mdl') NPC:SetHullSizeNormal() return box(NPC)"), [-13.0, 0.0, 13.0, 72.0], "a new NPC takes its hull");
+    assert_eq!(after("NPC:SetModel('a.mdl') NPC:SetHullSizeNormal() return box(NPC)"), [-13.0, -8.0, 13.0, 72.0], "only once");
+}
+
 /// The speeds and the damage are those of the stock server, for `wood_crate001a`.
 #[test]
 fn a_thrown_crate_hurts_like_stock() {

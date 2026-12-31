@@ -1496,6 +1496,10 @@ impl Engine for GameEngine {
         self.0.lock().precache(TABLE_MODELPRECACHE, path)
     }
 
+    fn first_solid_bounds(&self, model: &str) -> Option<([f32; 3], [f32; 3])> {
+        self.0.lock().first_solid_bounds(model)
+    }
+
     fn precache_sound(&mut self, path: &str) -> i32 {
         self.0.lock().precache(TABLE_SOUNDPRECACHE, path)
     }

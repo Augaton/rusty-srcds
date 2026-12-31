@@ -3366,12 +3366,9 @@ local function scripted_init(e)
 	st.cls = (t and t.m_iClass) or 8
 	st.yawspeed = (t and t.m_fMaxYawSpeed) or 200
 	if e:OBBMaxs():LengthSqr() < 1 then e:SetCollisionBounds(V(-13, -13, 0), V(13, 13, 72)) end
-	local hb = pre and pre.hull and HULLS[pre.hull]
-	if hb then
-		st.mins, st.maxs = V(hb[1], hb[2], hb[3]), V(hb[4], hb[5], hb[6])
-	else
-		st.mins, st.maxs = e:OBBMins(), e:OBBMaxs()
-	end
+	-- It moves with the hull of its kind, whatever its box.
+	local hb = HULLS[pre and pre.hull or 0] or HULLS[0]
+	st.mins, st.maxs = V(hb[1], hb[2], hb[3]), V(hb[4], hb[5], hb[6])
 	st.radius = max(abs(st.mins.x), abs(st.maxs.x))
 	if e:Health() <= 0 then e:SetHealth(100) end
 	if e:GetMaxHealth() <= 0 or e:GetMaxHealth() < e:Health() then e:SetMaxHealth(e:Health()) end
@@ -3679,6 +3676,12 @@ local function lua_npc_think(st, now)
 	local t = TABLES[e]
 	if t and t.m_iClass then st.cls = t.m_iClass end
 	if t and t.m_fMaxYawSpeed then st.yawspeed = t.m_fMaxYawSpeed end
+	if not state(e).fullhull then
+		-- Where there is room, it leaves the box of its model for the hull of its kind.
+		local p = e:GetPos()
+		local tr = trace_hull(st, p, p + V(0, 0, 1))
+		if not tr.StartSolid and tr.Fraction == 1 then NPCMeta.SetHullSizeNormal(e) end
+	end
 	sense(st, now)
 	sched_tick(st, now)
 	local f = t and t.RunAI
@@ -4341,9 +4344,15 @@ function NPCMeta:GetHullType() local st = npc_st(self) return (st and (st.hull o
 function NPCMeta:SetHullSizeNormal()
 	local h = HULLS[self:GetHullType()] or HULLS[0]
 	local mn, mx = V(h[1], h[2], h[3]), V(h[4], h[5], h[6])
-	self:SetCollisionBounds(mn, mx)
 	local st = npc_st(self)
 	if st then st.mins, st.maxs = mn, mx st.radius = max(abs(h[1]), abs(h[4])) end
+	-- On stock this only takes a new NPC out of its small hull, once. An NPC of the engine does it when it spawns.
+	local s = state(self)
+	if s.fullhull or st and not st.scripted then return end
+	s.fullhull = true
+	-- The scale counts twice, as on stock.
+	local k = self:GetModelScale()
+	self:SetCollisionBounds(mn * k, mx * k)
 end
 function NPCMeta:CapabilitiesAdd(c) local st = npc_st(self) local s = st or state(self) s.caps = bit.bor(s.caps or 0, tonumber(c) or 0) end
 function NPCMeta:CapabilitiesRemove(c) local st = npc_st(self) local s = st or state(self) s.caps = bit.band(s.caps or 0, bit.bnot(tonumber(c) or 0)) end

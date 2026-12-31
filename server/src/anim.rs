@@ -1105,7 +1105,10 @@ impl Game {
             return false;
         }
         let [x, y, z] = self.get_origin_local(idx);
-        let hit = self.npc_trace(idx, [x, y, z + 2.0], [x, y, z - 2.0], getv(self, idx, "m_vecMins"), getv(self, idx, "m_vecMaxs"));
+        let mut mins = getv(self, idx, "m_vecMins");
+        // The box of a model goes below the feet.
+        mins[2] = mins[2].max(0.0);
+        let hit = self.npc_trace(idx, [x, y, z + 2.0], [x, y, z - 2.0], mins, getv(self, idx, "m_vecMaxs"));
         hit.fraction < 1.0 && hit.normal[2] >= 0.7
     }
 
