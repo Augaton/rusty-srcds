@@ -952,6 +952,7 @@ function EntityMeta:FrameAdvance(interval)
 	if not sq or (sq.duration or 0) <= 0 then return interval end
 	local rate = num(self, "prop:m_flPlaybackRate", 1)
 	local c = num(self, "prop:m_flCycle") + interval * rate / sq.duration
+	if c - c ~= 0 then c = 0 end -- an addon set an infinite rate
 	if bit.band(sq.flags or 0, 1) ~= 0 then
 		c = c - floor(c)
 		st.seqfinished = false

@@ -11,5 +11,6 @@ netchan.workspace = true
 stringtable.workspace = true
 sha2 = "0.10"
 anyhow.workspace = true
+crc32fast = "1"
 rand = "0.8"
 socket2 = "0.5"

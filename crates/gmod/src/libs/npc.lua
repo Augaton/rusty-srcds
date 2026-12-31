@@ -466,6 +466,7 @@ local function anim_tick(st, dt)
 	do
 		-- The legs follow the pace of the walk.
 		local c = st.cycle + dt * (st.rate or 1) * (st.gait or 1) / ((si.duration and si.duration > 0) and si.duration or 0.1)
+		if c - c ~= 0 then c = 0 end -- an addon set an infinite rate
 		-- It is over as soon as it starts to fade out, and its last events come at that moment.
 		local over = not si.looping and c > 1 - (si.fadeout or 0) * (st.rate or 1) / max(si.duration or 0, 0.1)
 		if si.events and (st.rate or 1) > 0 then
@@ -2168,6 +2169,8 @@ function PROF.apply_spread(dir, spread, bias)
 	if bias > 1 then bias = 1 elseif bias < 0 then bias = 0 end
 	local bmin, bmax = cvnum("ai_shot_bias_min", -1.0), cvnum("ai_shot_bias_max", 1.0)
 	local sb = (bmax - bmin) * bias + bmin
+	-- With more, or with NaN, no shot falls in the circle and the search below never ends.
+	if not (sb > -1) then sb = -1 elseif sb > 1 then sb = 1 end
 	local flat = abs(sb) * 0.5
 	local x, y, z
 	repeat
@@ -4563,6 +4566,7 @@ function EntityMeta:SetCycle(c)
 	local i = IDX[self]
 	if not i or i < 0 then return end
 	c = tonumber(c) or 0
+	if c - c ~= 0 then c = 0 end -- neither infinite nor NaN
 	local st = anim_of(self)
 	if st then st.cycle = c st.seqdone = false end
 	setprop(i, "m_flCycle", c)

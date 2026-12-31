@@ -85,6 +85,7 @@ fn flood_msg(kind: &str, i: usize) -> Msg {
         "luaerr" => Msg::GModClientToServer(Bits::from_bytes(b"\x02error\0".to_vec())),
         "luafiles" => Msg::GModClientToServer(proto::gmod::encode_file_request(&[(i % 5) as u16 + 1])),
         "voice" => Msg::ClcVoiceData(Bits { data: vec![1], bits: 1 }),
+        "opus" => Msg::ClcVoiceData(Bits::from_bytes(steam_voice())),
         "say" => Msg::StringCmd("say x".into()),
         "unknown" => Msg::StringCmd("x".into()),
         k if k.starts_with("cmd=") => Msg::StringCmd(k[4..].into()),
@@ -117,6 +118,32 @@ fn flood_msg(kind: &str, i: usize) -> Msg {
         }
         _ => Msg::Nop,
     }
+}
+
+/// A packet of the Steam voice codec that is well formed around random Opus frames, most of them of the length that the server reads.
+fn steam_voice() -> Vec<u8> {
+    let mut frames = Vec::new();
+    let mut seq: u16 = rand::random();
+    for _ in 0..rand::random::<usize>() % 9 {
+        seq = if rand::random::<u8>() < 10 { rand::random() } else { seq.wrapping_add(1) };
+        let mut f = fuzz_bytes(120);
+        if let Some(toc) = f.first_mut().filter(|_| rand::random::<u8>() < 230) {
+            // 20 ms: wide band speech, or music.
+            *toc = [0x48, 0x08, 0x28, 0x68, 0x98, 0xf8][rand::random::<usize>() % 6];
+        }
+        let len = if rand::random::<u8>() < 12 { u16::MAX } else { f.len() as u16 };
+        frames.extend(len.to_le_bytes());
+        frames.extend(seq.to_le_bytes());
+        if len != u16::MAX {
+            frames.extend(f);
+        }
+    }
+    let mut p = rand::random::<u64>().to_le_bytes().to_vec();
+    p.extend([0x0b, 0xc0, 0x5d, 0x06]);
+    p.extend((frames.len() as u16).to_le_bytes());
+    p.extend(frames);
+    p.extend(crc32fast::hash(&p).to_le_bytes());
+    p
 }
 
 /// Up to `max` bytes: random ones, or all the same.

@@ -169,6 +169,9 @@ size_t lj_gc_separateudata(global_State *g, int all)
 
 /* -- Propagation phase --------------------------------------------------- */
 
+/* Lemni: whether a weak key is alive, as far as the marks tell so far. */
+#define gc_keylives(k)	(!tvisgcv(k) || tvisstr(k) || !iswhite(gcV(k)))
+
 /* Traverse a table. */
 static int gc_traverse_tab(global_State *g, GCtab *t)
 {
@@ -213,7 +216,10 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
       if (!tvisnil(&n->val)) {  /* Mark non-empty slot. */
 	lj_assertG(!tvisnil(&n->key), "mark of nil key in non-empty slot");
 	if (!(weak & LJ_GC_WEAKKEY)) gc_marktv(g, &n->key);
-	if (!(weak & LJ_GC_WEAKVAL)) gc_marktv(g, &n->val);
+	/* Lemni: the value of a weak key waits for its key, see gc_converge. */
+	if (!(weak & LJ_GC_WEAKVAL) &&
+	    (weak != LJ_GC_WEAKKEY || gc_keylives(&n->key)))
+	  gc_marktv(g, &n->val);
       }
     }
   }
@@ -468,6 +474,40 @@ static int gc_mayclear(cTValue *o, int val)
   return 0;  /* Cannot clear. */
 }
 
+/* Lemni: mark the values whose weak key is alive, until no other key shows up.
+** As in Lua 5.2, a value that refers to its own key does not keep both: the
+** tables that hold the state of each entity would never let one go.
+*/
+static size_t gc_converge(global_State *g)
+{
+  size_t m = 0;
+  int again;
+  do {
+    GCobj *o;
+    again = 0;
+    for (o = gcref(g->gc.weak); o; o = gcref(gco2tab(o)->gclist)) {
+      GCtab *t = gco2tab(o);
+      if ((t->marked & LJ_GC_WEAK) == LJ_GC_WEAKKEY && t->hmask > 0) {
+	Node *node = noderef(t->node);
+	MSize i, hmask = t->hmask;
+	int found = 0;
+	for (i = 0; i <= hmask; i++) {
+	  Node *n = &node[i];
+	  if (tviswhite(&n->val) && gc_keylives(&n->key)) {
+	    gc_marktv(g, &n->val);
+	    found = 1;
+	  }
+	}
+	if (found) {
+	  m += gc_propagate_gray(g);
+	  again = 1;
+	}
+      }
+    }
+  } while (again);
+  return m;
+}
+
 /* Clear collected entries from weak tables. */
 static void gc_clearweak(global_State *g, GCobj *o)
 {
@@ -632,10 +672,13 @@ static void atomic(global_State *g, lua_State *L)
   setgcrefr(g->gc.gray, g->gc.grayagain);  /* Empty the 2nd chance list. */
   setgcrefnull(g->gc.grayagain);
   gc_propagate_gray(g);  /* Propagate it. */
+  gc_converge(g);
 
   udsize = lj_gc_separateudata(g, 0);  /* Separate userdata to be finalized. */
   gc_mark_mmudata(g);  /* Mark them. */
   udsize += gc_propagate_gray(g);  /* And propagate the marks. */
+  if (gcref(g->gc.mmudata) != NULL)  /* Finalizers read what belongs to them. */
+    udsize += gc_converge(g);
 
   /* All marking done, clear weak tables. */
   gc_clearweak(g, gcref(g->gc.weak));
@@ -729,6 +772,15 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
   if (g->gc.total > g->gc.threshold)
     g->gc.debt += g->gc.total - g->gc.threshold;
   do {
+    /* Lemni: a C function allocates, and may hold a lock that a finalizer waits for.
+    ** The finalizers run at the next step that comes from Lua code.
+    */
+    if (g->gc.state == GCSfinalize && gcref(g->gc.mmudata) != NULL &&
+	iscfunc(curr_func(L))) {
+      g->gc.threshold = g->gc.total + GCSTEPSIZE;
+      g->vmstate = ostate;
+      return -1;
+    }
     lim -= (GCSize)gc_onestep(L);
     if (g->gc.state == GCSpause) {
       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;

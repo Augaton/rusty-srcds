@@ -519,7 +519,7 @@ local function loops(st, list)
 		if l[3] then s:PlayEx(l[3], 100) end
 		on[k] = s
 	end
-	st.loops = on
+	st.looping = on -- not st.loops, which says whether the sequence of the NPC loops
 	st.loopsnd = { Stop = function() for _, s in pairs(on) do s:Stop() end end }
 end
 
@@ -856,7 +856,7 @@ define("npc_helicopter", {
 	think = function(st, now)
 		st.target = seen(st, now)
 		if not st.target then
-			if st.gun == "fire" then st.loops.gun:Stop() end
+			if st.gun == "fire" then st.looping.gun:Stop() end
 			st.gun = nil
 		elseif not st.gun then
 			st.gun, st.gun_until = "wait", now + 1.7 + random() * 0.6
@@ -895,10 +895,10 @@ define("npc_helicopter", {
 				st.e:EmitSound("NPC_AttackHelicopter.ChargeGun")
 			elseif st.gun == "charge" then
 				st.gun, st.gun_until, st.next_shot = "fire", now + 2 + random() * 0.4, now
-				st.loops.gun:PlayEx(1, 100)
+				st.looping.gun:PlayEx(1, 100)
 			else
 				st.gun, st.gun_until = "wait", now + setting("g_helicopter_idletime", 3) + random()
-				st.loops.gun:Stop()
+				st.looping.gun:Stop()
 			end
 		end
 	end,
@@ -925,7 +925,7 @@ local HOLD = 5 -- how many shots of a burst stay on the enemy
 local function cease(st, now, wait)
 	st.e:EmitSound("NPC_CombineGunship.CannonStopSound")
 	st.left, st.next_burst = nil, now + wait
-	st.loops.gun:Stop()
+	st.looping.gun:Stop()
 end
 local function crash(st, now, dt)
 	local c = st.crash
@@ -998,7 +998,7 @@ define("npc_combinegunship", {
 		pose_to(st, "flex_vert", clamp(pitch, -75, 75), 140 * dt)
 		if not st.left or now < st.next_shot then return end
 		if st.left <= 0 then return cease(st, now, 2.05) end
-		if st.shots == 0 then st.loops.gun:PlayEx(1, 100) end
+		if st.shots == 0 then st.looping.gun:PlayEx(1, 100) end
 		st.shots, st.left = st.shots + 1, st.left - 1
 		st.next_shot = now + 0.1
 		-- The impacts come in a line from this side of the enemy, stay on it, and go on beyond.
@@ -1325,6 +1325,7 @@ M.MC.hunter_flechette = {
 			return
 		end
 		if now >= s.lost then e:Remove() return end
+		if not s.fly then return end -- an addon gave it a physics object
 		local v = s.fly.vel
 		if v:LengthSqr() < 1 then return end
 		v = v - V(0, 0, e:GetGravity() * setting("sv_gravity", 600) * dt)

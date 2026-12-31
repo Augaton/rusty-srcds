@@ -763,7 +763,7 @@ MOTOR.init = function(e, s, kv)
 	s.spinup = kn(kv, "spinup", 0)
 	s.addaccel = kn(kv, "addangaccel", 0)
 	s.inertiafactor = kn(kv, "inertiafactor", 1)
-	s.mspeed = 0
+	s.mspeed, s.angaccel = 0, 0 -- without an object at the start, it never turns
 	s.lastspeed, s.lastaccel, s.lastforce, s.damping, s.maxtorque = 0, 0, 0, 0, 0
 	local ax = (vparse(kv.axis) or e:GetPos()) - e:GetPos()
 	local l = ax:Length()
@@ -1434,7 +1434,9 @@ end
 local function surf_pane_pos(s, p)
 	local _, wd, hd = surf_dirs(s)
 	local v = p - s.corner
-	return wd:Dot(v) / s.pw, hd:Dot(v) / s.ph
+	local w, h = wd:Dot(v) / s.pw, hd:Dot(v) / s.ph
+	if w ~= w or h ~= h then return -1, -1 end -- the damage was nowhere
+	return w, h
 end
 local function surf_die(e, s, breaker, dir)
 	if s.broken then return end

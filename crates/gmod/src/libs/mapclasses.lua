@@ -848,7 +848,7 @@ MC.func_areaportalwindow = APWINDOW
 local function path_next(n, reverse)
 	if not isvalid(n) then return nil end
 	local s = STATE[n]
-	if not s then return nil end
+	if not s or not s.lkv then return nil end -- the target can be anything with that name
 	if reverse then
 		local p = s.prev
 		if s.altprev and s.altenabled then p = s.altprev end

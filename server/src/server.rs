@@ -69,7 +69,8 @@ pub struct Server {
     pub vfs: Arc<vfs::Vfs>,
     pub start: Instant,
     pub lua_synced: (usize, usize),
-    pub lua_packs: Vec<(String, Vec<u8>)>,
+    pub lua_packs: Vec<(String, Arc<Vec<u8>>)>,
+    downloads: Arc<netchan::FileShare>,
     pub nopack_ids: std::collections::HashSet<String>,
     pub clrefresh: crate::clrefresh::ClientRefresh,
     pub game_desc: Option<String>,
@@ -274,6 +275,7 @@ impl Server {
             start: Instant::now(),
             lua_synced: (0, 0),
             lua_packs: Vec::new(),
+            downloads: Default::default(),
             nopack_ids: Default::default(),
             clrefresh: crate::clrefresh::ClientRefresh::start(),
             game_desc: None,
@@ -986,7 +988,7 @@ Server Number: {}
             if let Some(b) = built {
                 let raw: usize = inputs.iter().map(|f| f.data.len()).sum();
                 let entries = b.table.len();
-                self.lua_packs = b.packs.clone();
+                self.lua_packs = b.packs.iter().map(|(n, d)| (n.clone(), Arc::new(d.clone()))).collect();
                 if let Some(t) = g.tables.tables.get_mut(0) {
                     for (name, data) in &b.packs {
                         if t.find(name).is_none() {
@@ -1084,7 +1086,7 @@ Server Number: {}
             let asked: Vec<(u32, u32)> = c.downloads.drain(..n).collect();
             let allowed = self.cvars.bool("sv_allowdownload");
             // Name of each file, and its contents when they are not on disk.
-            let wanted: Vec<(u32, u32, String, bool, Option<Vec<u8>>)> = {
+            let wanted: Vec<(u32, u32, String, bool, Option<Arc<Vec<u8>>>)> = {
                 let g = self.game.lock();
                 asked
                     .into_iter()
@@ -1096,7 +1098,7 @@ Server Number: {}
                     })
                     .collect()
             };
-            let vfs = self.vfs.clone();
+            let (vfs, share) = (self.vfs.clone(), self.downloads.clone());
             let (tx, rx) = crossbeam_channel::bounded(1);
             let job = move || {
                 crate::settings::pin_helper(1);
@@ -1107,8 +1109,11 @@ Server Number: {}
                         batch.rest.push((tid, idx));
                         continue;
                     }
-                    let data = pack.or_else(|| vfs.read(&name, vfs::PathId::Game).filter(|d| ok && !d.is_empty()));
-                    let file = data.map(|d| netchan::PreparedFile::new(&name, d, tid, compress_min, frag_size));
+                    let read = || match &pack {
+                        Some(p) => Some(p.as_slice().into()),
+                        None => vfs.read(&name, vfs::PathId::Game).filter(|d| !d.is_empty()).map(Into::into),
+                    };
+                    let file = ok.then(|| share.prepare(&name, tid, compress_min, frag_size, read)).flatten();
                     size += file.as_ref().map_or(0, |f| f.size());
                     batch.files.push((tid, name, file));
                 }
