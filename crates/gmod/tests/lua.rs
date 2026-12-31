@@ -817,6 +817,21 @@ fn npcs_see_from_the_eyes_of_their_model() {
     let at = eye(90);
     assert!(near(at, (99.0, 5.0, 64.0)), "{at:?}");
     assert!(e.run::<bool>("return EYES('npc_zombie') == nil and EYES('npc_combine_s') == nil"), "fixed heights");
+    let cycle: f64 = e.run("EYES('npc_citizen') NPC:SetCycle(0 / 0) return NPC:GetCycle()");
+    assert_eq!(cycle, 0.0, "a cycle that is no number would break what is kept per cycle");
+}
+
+/// The search for a point in the cone of fire never ends when the bias is out of its range.
+#[test]
+fn an_absurd_shot_bias_does_not_hang_the_server() {
+    let _alone = alone();
+    let e = npc_env("npc_bias");
+    e.run::<()>("function math.Rand(a, b) return a + (b - a) * math.random() end");
+    e.run::<()>("function GetConVar(name) return name:find('^ai_shot_bias_m') and { GetFloat = function() return BIAS end } or nil end");
+    for bias in ["65535", "-1e30", "0 / 0", "1 / 0"] {
+        let off: f64 = e.run(&format!("BIAS = {bias} local d = I.E.apply_spread(Vector(1, 0, 0), 0.1, 0.5) return d:Distance(Vector(1, 0, 0))"));
+        assert!(off <= 0.1001, "{bias}: {off}");
+    }
 }
 
 /// With `rusty_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
@@ -3309,6 +3324,7 @@ fn a_rocket_that_an_addon_creates_flies_like_stock() {
     assert_eq!(e.run::<Vec<f64>>("return BLAST"), [50.0, 200.0], "it explodes with the damage that the addon chose");
     assert_eq!(e.run::<String>("return WHO"), "owner");
     assert_eq!(e.run::<String>("launch(false, false) WALL = 400 fly(60) return WHO"), "env_explosion", "nobody owns it");
+    e.run::<()>("launch(false, false) fly(10) R:SetMoveType(6) fly(60)"); // an addon gives it a physics object: no error
 }
 
 /// Read on the stock server: the prop is said to hurt, and to attack too when nobody broke it.
@@ -4246,4 +4262,96 @@ fn damage_to_a_scripted_entity_reports_its_errors() {
     for part in ["[my_addon] addons/my_addon/lua/entities/test_weapon.lua:1: attempt to index field 'missing' (a nil value)", "\n  1. deeper - addons/my_addon/lua/entities/test_weapon.lua:1\n", " - addons/my_addon/lua/entities/test_weapon.lua:2\n    3. TakeDamageInfo - [C]:-1\n"] {
         assert!(printed.contains(part), "{part:?} is not in {printed:?}");
     }
+}
+
+/// Rust code makes Lua strings and tables while it holds the lock of the game. A `__gc` that runs at that moment and
+/// asks for the lock, as the one of the paths of NextBots does, stopped the server for good.
+#[test]
+fn a_finalizer_never_runs_inside_a_rust_function() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static INSIDE: AtomicU32 = AtomicU32::new(0);
+    static WRONG: AtomicU32 = AtomicU32::new(0);
+    static RUN: AtomicU32 = AtomicU32::new(0);
+    let lua = unsafe { mlua::Lua::unsafe_new() };
+    let g = lua.globals();
+    g.set("finalized", lua.create_function(|_, ()| {
+        RUN.fetch_add(1, Relaxed);
+        WRONG.fetch_add(INSIDE.load(Relaxed), Relaxed);
+        Ok(())
+    }).unwrap()).unwrap();
+    g.set("rust_allocates", lua.create_function(|lua, n: u32| {
+        INSIDE.store(1, Relaxed);
+        for i in 0..n {
+            lua.create_table()?.set(1, lua.create_string(format!("some text of the server {i}"))?)?;
+        }
+        // A binary module may ask for a step of the collector: it must come to an end.
+        lua.gc_step()?;
+        INSIDE.store(0, Relaxed);
+        Ok(())
+    }).unwrap()).unwrap();
+    lua.load(
+        r#"
+        local function garbage(n) for i = 1, n do getmetatable(newproxy(true)).__gc = function() finalized() end end end
+        for round = 1, 30 do garbage(300) rust_allocates(20000) end
+        "#,
+    )
+    .exec()
+    .unwrap();
+    assert_eq!(WRONG.load(Relaxed), 0, "finalizers that ran inside a Rust function");
+    assert!(RUN.load(Relaxed) > 5000, "and they do run: {}", RUN.load(Relaxed));
+    let before = RUN.load(Relaxed);
+    lua.load("collectgarbage() collectgarbage()").exec().unwrap();
+    assert_eq!(RUN.load(Relaxed), 9000, "all of them after a full collection, {before} before");
+}
+
+/// Our scripts keep what they know of an entity in tables with weak keys, and that often holds the entity itself. In
+/// LuaJIT, such an entry stayed for good, with everything about the player or the prop: here, it goes with its key.
+#[test]
+fn a_weak_entry_that_refers_to_its_own_key_is_collected() {
+    let lua = unsafe { mlua::Lua::unsafe_new() };
+    lua.load(
+        r#"
+        local function weak() return setmetatable({}, { __mode = "k" }) end
+        local function size(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+        local function clean() collectgarbage() collectgarbage() collectgarbage() end
+        local A, B, C = weak(), weak(), weak()
+        local kept = {}
+        for i = 1, 300 do
+            local e, f = newproxy(true), {}
+            A[e] = { ply = e, i = i }          -- to itself
+            B[e], C[f] = { f }, { e }          -- to each other, through two tables
+            if i % 100 == 0 then kept[#kept + 1] = e end
+        end
+        clean()
+        assert(size(A) == 3 and size(B) == 3 and size(C) == 3, size(A) .. " " .. size(B) .. " " .. size(C))
+        for i, e in ipairs(kept) do assert(A[e].i == i * 100 and C[B[e][1]][1] == e) end
+
+        -- A key that only the value of another key holds: a chain, in both orders of creation.
+        local chain, first, last = weak(), {}, {}
+        local k = first for i = 1, 2000 do local n = {} chain[k] = n k = n end
+        local j = last for i = 1, 2000 do local n = {} chain[n] = j j = n end
+        clean()
+        assert(size(chain) == 2000 + 2000, size(chain))
+        first, j, k = nil clean()
+        assert(size(chain) == 0, size(chain))
+
+        -- A finalizer still finds what belongs to its object.
+        local D, seen = weak(), 0
+        for i = 1, 50 do local p = newproxy(true) D[p] = { id = i, me = p } getmetatable(p).__gc = function(o) seen = seen + D[o].id end end
+        clean()
+        assert(seen == 1275 and size(D) == 0, seen .. " " .. size(D))
+
+        -- While the program runs, no value is lost: a step of the collector at every store.
+        local E, alive = weak(), {}
+        for i = 1, 20000 do
+            local key = {}
+            E[key] = { i }
+            alive[i % 50 + 1] = key
+            for _, a in ipairs(alive) do assert(type(E[a][1]) == "number") end
+        end
+        assert(size(E) < 20000)
+        "#,
+    )
+    .exec()
+    .unwrap();
 }

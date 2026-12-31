@@ -8,7 +8,7 @@ const RECOVERY_SPEED: f32 = 50.0 * 0.0254;
 const RECOVERY_STEPS: u8 = 2;
 const PENETRATION_CLEAR_DELAY: f32 = 1.0;
 /// A body larger than this touches too much of the map to look for a way out.
-const MAX_SIZE: f32 = 8192.0 * 0.0254;
+const MAX_SIZE: f32 = 2048.0 * 0.0254;
 
 struct EmbeddedBody {
     normal: Vector,
@@ -130,11 +130,11 @@ impl PhysWorld {
         let mut surfaces: Vec<(f32, Vector)> = Vec::new();
         let mut solid: Vec<Vector> = Vec::new();
         for (pose, collider) in &parts {
-            surfaces.extend(self.world.intersect_shape(*pose, collider.shape(), filter).flat_map(|(_, surface)| overlap_normals(*pose, collider.shape(), surface)));
             let bounds = collider.shape().compute_aabb(pose);
             if bounds.extents().max_element() > MAX_SIZE {
                 return None;
             }
+            surfaces.extend(self.world.intersect_shape(*pose, collider.shape(), filter).flat_map(|(_, surface)| overlap_normals(*pose, collider.shape(), surface)));
             for i in self.recovery_hulls_near(&bounds) {
                 let hull = &self.recovery_hulls[i as usize].1;
                 if let Ok(Some(hit)) = contact(pose, collider.shape(), &Pose::IDENTITY, hull.as_ref(), 0.0) {
@@ -166,10 +166,15 @@ impl PhysWorld {
                     }
                 }
             }
-            return candidates.into_iter()
-                .map(|dir| (self.solid_exit_distance(&parts, dir), dir))
-                .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.z.total_cmp(&a.1.z)))
-                .map(|(_, dir)| dir);
+            // The shortest way out, and among equal ones the most upward. A way is given up as soon as it is longer.
+            let mut best: Option<(f32, Vector)> = None;
+            for dir in candidates {
+                let Some(exit) = self.solid_exit_distance(&parts, dir, best.map_or(f32::MAX, |b| b.0)) else { continue };
+                if best.is_none_or(|b| exit < b.0 || dir.z > b.1.z) {
+                    best = Some((exit, dir));
+                }
+            }
+            return best.map(|(_, dir)| dir);
         }
         surfaces.into_iter()
             .fold(Vec::<(f32, Vector)>::new(), |mut acc, (depth, normal)| {
@@ -184,7 +189,8 @@ impl PhysWorld {
             .and_then(|sum| (sum.length_squared() > 1e-12).then(|| sum.normalize()))
     }
 
-    fn solid_exit_distance(&self, parts: &[(Pose, &Collider)], dir: Vector) -> f32 {
+    /// How far the body must go in this direction to leave the solids of the map, `None` when it is more than `most`.
+    fn solid_exit_distance(&self, parts: &[(Pose, &Collider)], dir: Vector, most: f32) -> Option<f32> {
         let mut travel = 0.0f32;
         for _ in 0..6 {
             let mut need = travel;
@@ -208,14 +214,17 @@ impl PhysWorld {
                         }
                     };
                     need = need.max(travel + exit + 1e-4);
+                    if need > most {
+                        return None;
+                    }
                 }
             }
             if need <= travel + 1e-5 {
-                return travel;
+                return Some(travel);
             }
             travel = need;
         }
-        travel
+        Some(travel)
     }
 }
 

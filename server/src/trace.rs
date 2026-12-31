@@ -1289,10 +1289,9 @@ fn solid_phys_key(g: &Game, idx: usize, serial: u32) -> u64 {
             mix(*b);
         }
     }
-    if let Some(p) = g.ent_pos.get(&idx) {
-        for v in p[1] {
-            key = (key ^ v.to_bits() as u64).wrapping_mul(0x0100_0000_01b3);
-        }
+    // Without an entry, the angles are 0, like those of the entry that a position makes.
+    for v in g.ent_pos.get(&idx).map_or([0.0; 3], |p| p[1]) {
+        key = (key ^ v.to_bits() as u64).wrapping_mul(0x0100_0000_01b3);
     }
     key
 }

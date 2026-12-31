@@ -39,7 +39,7 @@ local function cparse(s, a)
 end
 
 local function lkv(e) local s = STATE[e] return s and s.lkv or {} end
-local function kn(kv, k, d) local v = tonumber(kv[k]) if v == nil then return d end return v end
+local function kn(kv, k, d) local v = tonumber(kv and kv[k]) if v == nil then return d end return v end
 local function kb(kv, k, d) local v = kv[k] if v == nil then return d end return (tonumber(v) or 0) ~= 0 end
 local function ks(kv, k, d) local v = kv[k] if v == nil or v == "" then return d end return v end
 local function sf(s) return s.sf or 0 end

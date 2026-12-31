@@ -2139,6 +2139,12 @@ impl PhysWorld {
                 &hooks,
                 &(),
             );
+            // Rapier puts a body whose numbers overflowed back where it was, at rest, and disables it: let it live on.
+            for h in self.world.physics_pipeline.quarantine().bodies() {
+                if let Some(b) = self.world.bodies.get_mut(*h) {
+                    b.set_enabled(true);
+                }
+            }
             self.substep_dt = sub;
             self.check_breaks((i + 1) % refinements == 0, excess_source_dt);
             self.player_pushes(sub, sub / dt);

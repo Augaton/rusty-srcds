@@ -348,6 +348,8 @@ impl Hdr {
             return None;
         }
         let mut h = Hdr { name: r.cstr(12), flags: r.i32(152), ..Default::default() };
+        // A list ends with the file: in a damaged model, 65536 sequences that are not there took 500 MB.
+        let room = |at: usize, size: usize| data.len().saturating_sub(at) / size;
         let numbones = cnt(r.i32(156), 1024);
         let boneindex = r.i32(160).max(0) as usize;
         for i in 0..numbones {
@@ -389,7 +391,7 @@ impl Hdr {
         }
         let numanim = cnt(r.i32(180), 65536);
         let animindex = r.i32(184).max(0) as usize;
-        for i in 0..numanim {
+        for i in 0..numanim.min(room(animindex, 100)) {
             let a = animindex + i * 100;
             h.anims.push(AnimDesc {
                 off: a,
@@ -415,7 +417,7 @@ impl Hdr {
         }
         let numseq = cnt(r.i32(188), 65536);
         let seqindex = r.i32(192).max(0) as usize;
-        for i in 0..numseq {
+        for i in 0..numseq.min(room(seqindex, 212)) {
             let s = seqindex + i * 212;
             let groupsize = [r.i32(s + 68).clamp(1, 64), r.i32(s + 72).clamp(1, 64)];
             let ng = (groupsize[0] * groupsize[1]).clamp(1, 4096) as usize;
@@ -502,7 +504,7 @@ impl Hdr {
         h.animblock_name = r.relstr(0, r.i32(348));
         let numab = cnt(r.i32(352), 65536);
         let abindex = r.i32(356).max(0) as usize;
-        for i in 0..numab {
+        for i in 0..numab.min(room(abindex, 8)) {
             h.animblocks.push((r.i32(abindex + i * 8), r.i32(abindex + i * 8 + 4)));
         }
         h.data = data;
@@ -1431,7 +1433,7 @@ struct LockRule {
 
 impl<'a> BoneSetup<'a> {
     pub fn new(st: &'a Studio, mask: i32, pose: &'a [f32]) -> Self {
-        BoneSetup { st, mask, pose, layers_left: std::cell::Cell::new(1024), rules: Default::default() }
+        BoneSetup { st, mask, pose, layers_left: std::cell::Cell::new(256), rules: Default::default() }
     }
 
     #[inline]

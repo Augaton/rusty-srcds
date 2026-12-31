@@ -625,7 +625,11 @@ impl ImpulseJointSet {
                     }
                 };
                 joint.solver_body_ids = [solver_id(rb1), solver_id(rb2)];
-                out.push(i);
+                // A body disabled since the joint was made is in no island: with two such sides
+                // there is nothing to solve, and the solver takes at least one side for granted.
+                if joint.solver_body_ids != [u32::MAX; 2] {
+                    out.push(i);
+                }
             }
         }
     }

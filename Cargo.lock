@@ -164,6 +164,7 @@ version = "1.3.12"
 dependencies = [
  "anyhow",
  "bitbuf",
+ "crc32fast",
  "netchan",
  "proto",
  "rand",

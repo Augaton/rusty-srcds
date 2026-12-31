@@ -81,7 +81,7 @@ MC.grenade_ar2 = { brushphys = false, damage = hurt(), init = function(e, s)
 	e:SetSaveValue("m_takedamage", 2)
 	e:SetSaveValue("m_flDamage", by_owner(e, "smg1_grenade", 100, 50))
 	CONT[e] = true
-end, cont = function(e, s, now) I.grenade_flies(s, e, s.fly.vel, now) end }
+end, cont = function(e, s, now) if s.fly then I.grenade_flies(s, e, s.fly.vel, now) end end }
 
 -- It only goes off after its input SetTimer, or when a blast or a fire reaches it. Its attacker is itself, whoever owns it.
 MC.npc_grenade_frag = { brushphys = false, damage = hurt(64 + 8), -- DMG_BLAST, DMG_BURN
@@ -208,6 +208,7 @@ MC.rpg_missile = { brushphys = false,
 	end,
 	cont = function(e, s, now)
 		local r = s.fly
+		if not r then return end -- an addon gave it a physics object
 		if s.falls then
 			if now > s.falls then s.bursts(e) return end
 			if now < s.turns_at then return end

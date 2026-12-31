@@ -1,7 +1,9 @@
 use bitbuf::{BitReader, BitWriter};
 use proto::checksum::short_checksum;
 use proto::lzss;
-use std::collections::VecDeque;
+use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
 pub const FRAG_BITS: u32 = 12;
@@ -70,10 +72,29 @@ pub struct FileInfo {
     pub name: String,
 }
 
-struct OutTransfer {
+/// The bytes of a transfer, as they are sent.
+struct Payload {
     data: Vec<u8>,
     compressed: bool,
     uncompressed_size: u32,
+}
+
+impl Payload {
+    fn new(raw: Cow<[u8]>, compress_min: usize) -> Self {
+        let uncompressed_size = raw.len() as u32;
+        match (raw.len() >= compress_min).then(|| lzss::compress(&raw)).flatten() {
+            Some(mut data) => {
+                // The compressor reserves more than the size of the source, and a file waits here until it is sent.
+                data.shrink_to_fit();
+                Self { data, compressed: true, uncompressed_size }
+            }
+            None => Self { data: raw.into_owned(), compressed: false, uncompressed_size },
+        }
+    }
+}
+
+struct OutTransfer {
+    payload: Arc<Payload>,
     file: Option<FileInfo>,
     num_fragments: u32,
     next_fragment: u32,
@@ -86,35 +107,62 @@ struct OutTransfer {
 pub struct PreparedFile(OutTransfer);
 
 impl PreparedFile {
-    /// `frag_size` is the one of the channel that will send it.
-    pub fn new(name: &str, data: Vec<u8>, id: u32, compress_min: usize, frag_size: usize) -> Self {
-        Self(OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), compress_min, frag_size))
-    }
-
     pub fn size(&self) -> usize {
-        self.0.data.len()
+        self.0.payload.data.len()
+    }
+}
+
+/// The files being sent. Players who download the same file at the same time share one copy, compressed once: a map
+/// would otherwise cost each of them its whole size.
+#[derive(Default)]
+pub struct FileShare(Mutex<HashMap<(String, usize), Arc<Mutex<SharedFile>>>>);
+
+#[derive(Default)]
+struct SharedFile {
+    /// Of the source, which may change on disk while an older copy is still being sent.
+    hash: u64,
+    payload: Weak<Payload>,
+}
+
+impl FileShare {
+    /// `frag_size` is the one of the channel that will send it. `read` runs for one player at a time for a given file,
+    /// so that a map asked by twenty players is not in memory twenty times.
+    pub fn prepare<'a>(&self, name: &str, id: u32, compress_min: usize, frag_size: usize, read: impl FnOnce() -> Option<Cow<'a, [u8]>>) -> Option<PreparedFile> {
+        let shared = {
+            let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            files.retain(|_, f| Arc::strong_count(f) > 1 || f.lock().unwrap_or_else(PoisonError::into_inner).payload.strong_count() > 0);
+            files.entry((name.to_string(), compress_min)).or_default().clone()
+        };
+        let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let raw = read()?;
+        let hash = {
+            use std::hash::Hasher;
+            let mut h = std::hash::DefaultHasher::new();
+            h.write(&raw);
+            h.finish()
+        };
+        let payload = match shared.payload.upgrade() {
+            Some(p) if shared.hash == hash => p,
+            _ => {
+                let p = Arc::new(Payload::new(raw, compress_min));
+                *shared = SharedFile { hash, payload: Arc::downgrade(&p) };
+                p
+            }
+        };
+        Some(PreparedFile(OutTransfer::new(payload, Some(FileInfo { transfer_id: id, name: name.to_string() }), frag_size)))
     }
 }
 
 impl OutTransfer {
-    fn new(raw: Vec<u8>, file: Option<FileInfo>, compress_min: usize, frag: usize) -> Self {
-        let uncompressed_size = raw.len() as u32;
-        let (data, compressed) = if raw.len() >= compress_min {
-            match lzss::compress(&raw) {
-                Some(c) => (c, true),
-                None => (raw, false),
-            }
-        } else {
-            (raw, false)
-        };
-        let num_fragments = data.len().div_ceil(frag).max(1) as u32;
-        Self { data, compressed, uncompressed_size, file, num_fragments, next_fragment: 0, acked: 0, header_acked: false, frag }
+    fn new(payload: Arc<Payload>, file: Option<FileInfo>, frag: usize) -> Self {
+        let num_fragments = payload.data.len().div_ceil(frag).max(1) as u32;
+        Self { payload, file, num_fragments, next_fragment: 0, acked: 0, header_acked: false, frag }
     }
 
     fn chunk(&self, start: u32, num: u32) -> &[u8] {
         let s = start as usize * self.frag;
-        let e = ((start + num) as usize * self.frag).min(self.data.len());
-        &self.data[s.min(e)..e]
+        let e = ((start + num) as usize * self.frag).min(self.payload.data.len());
+        &self.payload.data[s.min(e)..e]
     }
 }
 
@@ -311,7 +359,7 @@ impl NetChannel {
 
     /// Bytes of messages that wait to be sent or acknowledged. Files have a queue of their own and do not count.
     pub fn pending_message_bytes(&self) -> usize {
-        self.reliable.bytes_written() + self.waiting[STREAM_NORMAL].iter().map(|t| t.data.len()).sum::<usize>()
+        self.reliable.bytes_written() + self.waiting[STREAM_NORMAL].iter().map(|t| t.payload.data.len()).sum::<usize>()
     }
 
     pub fn queue_reliable_bits(&mut self, msg: &BitWriter) {
@@ -320,7 +368,7 @@ impl NetChannel {
 
     /// The same for files. They have no limit of their own: whoever queues them must look at this.
     pub fn pending_file_bytes(&self) -> usize {
-        self.waiting[STREAM_FILE].iter().map(|t| t.data.len()).sum()
+        self.waiting[STREAM_FILE].iter().map(|t| t.payload.data.len()).sum()
     }
 
     pub fn queue_prepared_file(&mut self, file: PreparedFile) {
@@ -330,7 +378,7 @@ impl NetChannel {
     pub fn queue_file(&mut self, name: &str, data: Vec<u8>) -> u32 {
         let id = self.next_file_id;
         self.next_file_id = self.next_file_id.wrapping_add(1);
-        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min, self.frag_size);
+        let t = OutTransfer::new(Arc::new(Payload::new(data.into(), self.compress_min)), Some(FileInfo { transfer_id: id, name: name.to_string() }), self.frag_size);
         self.waiting[STREAM_FILE].push_back(t);
         id
     }
@@ -348,7 +396,7 @@ impl NetChannel {
                 w.write_ubits(0, NETMSG_TYPE_BITS);
             }
             let raw = w.into_bytes();
-            self.waiting[STREAM_NORMAL].push_back(OutTransfer::new(raw, None, self.compress_min, self.frag_size));
+            self.waiting[STREAM_NORMAL].push_back(OutTransfer::new(Arc::new(Payload::new(raw.into(), self.compress_min)), None, self.frag_size));
             self.reliable = BitWriter::with_capacity(4096);
         }
     }
@@ -403,12 +451,12 @@ impl NetChannel {
             let single = t.file.is_none() && start == 0 && num == t.num_fragments;
             w.write_bit(!single);
             if single {
-                w.write_bit(t.compressed);
-                if t.compressed {
-                    w.write_ubits(t.uncompressed_size, SIZE_BITS);
+                w.write_bit(t.payload.compressed);
+                if t.payload.compressed {
+                    w.write_ubits(t.payload.uncompressed_size, SIZE_BITS);
                 }
-                w.write_varint32(t.data.len() as u32);
-                w.write_bytes(&t.data);
+                w.write_varint32(t.payload.data.len() as u32);
+                w.write_bytes(&t.payload.data);
             } else {
                 w.write_ubits(start, START_FRAGMENT_BITS);
                 w.write_ubits(num, NUM_FRAGMENT_BITS);
@@ -421,11 +469,11 @@ impl NetChannel {
                         }
                         None => w.write_bit(false),
                     }
-                    w.write_bit(t.compressed);
-                    if t.compressed {
-                        w.write_ubits(t.uncompressed_size, SIZE_BITS);
+                    w.write_bit(t.payload.compressed);
+                    if t.payload.compressed {
+                        w.write_ubits(t.payload.uncompressed_size, SIZE_BITS);
                     }
-                    w.write_ubits(t.data.len() as u32, SIZE_BITS);
+                    w.write_ubits(t.payload.data.len() as u32, SIZE_BITS);
                 }
                 w.write_bytes(t.chunk(start, num));
             }

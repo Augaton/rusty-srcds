@@ -155,3 +155,45 @@ fn an_announced_size_costs_nothing_and_has_a_limit() {
     let (_, got) = pump(&mut c, &mut d, 0, 100);
     assert!(got.is_empty());
 }
+
+#[test]
+fn players_who_download_the_same_file_share_it() {
+    let share = FileShare::default();
+    let map: Vec<u8> = (0..300_000u32).map(|i| (i / 7) as u8).collect();
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    let ask = |id: u32, data: &[u8]| {
+        let read = || {
+            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Cow::Owned(data.to_vec()))
+        };
+        share.prepare("maps/a.bsp", id, 1024, FRAG_SIZE, read).unwrap()
+    };
+    let files: Vec<PreparedFile> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..8u32).map(|id| s.spawn({ let (ask, map) = (&ask, &map); move || ask(id, map) })).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    assert_eq!(reads.into_inner(), 8, "the file is compared with the disk for each player");
+    assert!(files.iter().all(|f| Arc::ptr_eq(&f.0.payload, &files[0].0.payload)), "one copy for everyone");
+    assert!(files[0].size() < map.len());
+    let mut ids: Vec<u32> = files.iter().map(|f| f.0.file.as_ref().unwrap().transfer_id).collect();
+    ids.sort();
+    assert_eq!(ids, (0..8).collect::<Vec<_>>(), "each with its own transfer");
+
+    // The file changes on disk while the players still receive the old one.
+    let newer = vec![5u8; 200_000];
+    let other = share.prepare("maps/a.bsp", 9, 1024, FRAG_SIZE, || Some(newer.as_slice().into())).unwrap();
+    assert!(!Arc::ptr_eq(&other.0.payload, &files[0].0.payload));
+    let (mut a, mut b) = (NetChannel::new(1), NetChannel::new(1));
+    a.queue_prepared_file(other);
+    a.queue_prepared_file(files.into_iter().next().unwrap());
+    let (_, rb) = pump(&mut a, &mut b, 10, 600);
+    let got: Vec<&Vec<u8>> = rb.iter().filter_map(|r| if let Received::File { data, .. } = r { Some(data) } else { None }).collect();
+    assert_eq!(got.len(), 2);
+    assert!(got[0] == &newer && got[1] == &map);
+
+    // Nothing stays once everyone has it, and a file that is gone is refused.
+    assert!(share.prepare("maps/b.bsp", 10, 1024, FRAG_SIZE, || None).is_none());
+    drop(a);
+    assert!(share.prepare("maps/c.bsp", 11, 1024, FRAG_SIZE, || None).is_none());
+    assert_eq!(share.0.lock().unwrap().len(), 1, "only the last name asked");
+}

@@ -926,11 +926,14 @@ local function mg_primary(W)
 	nv(W, "m_nShotsFired", S.shots)
 	ply:MuzzleFlash()
 	local n, rate = 0, W.C.rate(W)
-	while S.np <= W.t do
+	-- An addon can put the next shot at 0: only what the magazine holds is caught up.
+	local left = uc1(W) and W.clip1 or count(W, W.a1)
+	while S.np <= W.t and n < left do
 		wsound(W, "single_shot")
 		S.np = S.np + rate
 		n = n + 1
 	end
+	if S.np <= W.t then S.np = W.t + rate end
 	if uc1(W) then
 		if n > W.clip1 then n = W.clip1 end
 		W.clip1 = W.clip1 - n
