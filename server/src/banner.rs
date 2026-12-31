@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static COLOR: AtomicBool = AtomicBool::new(true);
@@ -37,14 +37,11 @@ fn onoff(b: bool) -> String {
 }
 
 pub fn line(msg: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{} {}", paint("1;36", "[Rusty]"), msg);
-    let _ = out.flush();
+    crate::console::raw(format!("{} {}\n", paint("1;36", "[Rusty]"), msg));
 }
 
 pub fn print(s: &crate::settings::Settings) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out);
+    let mut out = String::from("\n");
     for (i, l) in LOGO.iter().enumerate() {
         let shade = ["1;36", "1;36", "36", "36", "1;34", "34"][i];
         let tail = if i == 3 { format!("   {}", paint("1;37", "S R C D S")) } else { String::new() };
@@ -65,5 +62,5 @@ pub fn print(s: &crate::settings::Settings) {
     let _ = writeln!(out, "  {}", paint("90", &format!("Config: {}", s.path.display())));
     let _ = writeln!(out, "  {rule}");
     let _ = writeln!(out);
-    let _ = out.flush();
+    crate::console::raw(out);
 }

@@ -1,5 +1,6 @@
 use parking_lot::Mutex;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static CAPTURE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -149,28 +150,46 @@ pub fn start_writer() {
     });
 }
 
-pub fn flush_output() {
-    if let Some(tx) = OUT.get() {
-        let (atx, arx) = crossbeam_channel::bounded(1);
-        if tx.send(OutMsg::Flush(atx)).is_ok() {
-            let _ = arx.recv_timeout(std::time::Duration::from_secs(2));
-        }
+/// Waits until everything is written. False when nobody reads the output, a paused terminal for example: the server
+/// must still be able to stop, so what is left is given up.
+pub fn flush_output() -> bool {
+    static STUCK: AtomicBool = AtomicBool::new(false);
+    let Some(tx) = OUT.get() else { return true };
+    if STUCK.load(Ordering::Relaxed) {
+        return false;
     }
+    let (atx, arx) = crossbeam_channel::bounded(1);
+    let done = tx.send(OutMsg::Flush(atx)).is_err() || arx.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+    STUCK.store(!done, Ordering::Relaxed);
+    done
+}
+
+/// Writes a line to the error output, but goes on without it when nobody reads.
+pub fn report(line: String) {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let _ = std::thread::Builder::new().name("report".into()).spawn(move || {
+        eprintln!("{line}");
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+}
+
+/// Text for the output as it is, colours included.
+pub fn raw(text: String) {
+    let text = match OUT.get() {
+        Some(tx) => match tx.send(OutMsg::Text(text)) {
+            Err(crossbeam_channel::SendError(OutMsg::Text(t))) => t,
+            _ => return,
+        },
+        None => text,
+    };
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
 }
 
 pub fn write(s: &str) {
-    {
-        let shown = if crate::banner::color() { ansi(s) } else { strip_colors(s) };
-        let queued = match OUT.get() {
-            Some(tx) => tx.send(OutMsg::Text(shown.clone().into_owned())).is_ok(),
-            None => false,
-        };
-        if !queued {
-            let mut o = std::io::stdout().lock();
-            let _ = o.write_all(shown.as_bytes());
-            let _ = o.flush();
-        }
-    }
+    raw(if crate::banner::color() { ansi(s) } else { strip_colors(s) }.into());
     if let Some(c) = CAPTURE.lock().as_mut() {
         if c.len() < 1 << 20 {
             c.push_str(&strip_colors(s));

@@ -179,7 +179,7 @@ fn monitor() {
 /// The code that runs is not Lua, or Lua that catches the error of `on_hook` and goes on: nothing can stop it but
 /// the end of the process. The crash report of the main thread names what it was doing.
 fn end_frozen(secs: u64) -> ! {
-    eprintln!("[Rusty] the server has not finished a tick for {secs} seconds and nothing could stop what it is doing: ending it");
+    crate::console::report(format!("[Rusty] the server has not finished a tick for {secs} seconds and nothing could stop what it is doing: ending it"));
     #[cfg(target_os = "linux")]
     {
         unsafe { libc::pthread_kill(MAIN_THREAD.load(Ordering::Relaxed) as libc::pthread_t, libc::SIGABRT) };
@@ -197,7 +197,7 @@ pub fn forgive_panics(on: bool) {
 pub fn blame_last_panic() {
     if let Some(c) = SUSPECT.lock().unwrap_or_else(|e| e.into_inner()).take() {
         record(&c);
-        eprintln!("[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in rusty.ini, list in data/rusty_quarantine.txt)", c.source, c.first);
+        crate::console::report(format!("[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in rusty.ini, list in data/rusty_quarantine.txt)", c.source, c.first));
     }
 }
 

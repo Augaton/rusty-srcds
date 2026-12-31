@@ -111,8 +111,9 @@ function FileMeta:WriteDouble(v)
 	put(self, le(lo, 4) .. le(hi, 4))
 end
 function FileMeta:Flush()
-	if self._w and #self._out > 0 then
-		writeRaw(self._w, table.concat(self._out), self._m:find("a", 1, true) ~= nil or self._flushed == true)
+	local append = self._flushed or self._m:find("a", 1, true) ~= nil
+	-- The first time, "w" replaces the file, even with nothing. What could not be written waits for the next time.
+	if self._w and (#self._out > 0 or not append) and writeRaw(self._w, table.concat(self._out), append) then
 		self._out = {}
 		self._flushed = true
 	end

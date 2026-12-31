@@ -53,9 +53,9 @@ pub fn close_requested() -> bool {
 }
 
 pub fn exit_now(code: i32) -> ! {
-    crate::console::flush_output();
-    let _ = std::io::Write::flush(&mut std::io::stdout());
-    let _ = std::io::Write::flush(&mut std::io::stderr());
+    if crate::console::flush_output() {
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
     #[cfg(windows)]
     unsafe {
         unsafe extern "C" {
@@ -129,7 +129,7 @@ pub fn run_if_enabled(enabled: bool) {
         }
         // Players wait for a server that ran: only one that dies at its start may pause.
         delay = if started.elapsed() < QUICK_CRASH { (delay * 2).clamp(5, MAX_DELAY) } else { 1 };
-        eprintln!("[Rusty] Server stopped unexpectedly ({}), restarting in {delay} s", describe(&status));
+        crate::console::report(format!("[Rusty] Server stopped unexpectedly ({}), restarting in {delay} s", describe(&status)));
         for _ in 0..delay * 5 {
             #[cfg(unix)]
             if unix::stopping() {

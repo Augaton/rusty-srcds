@@ -94,6 +94,7 @@ pub struct BanStore {
     order: Vec<Key>,
     pub seen: HashMap<u64, Seen>,
     dirty: bool,
+    save_failed: bool,
     /// The file exists but could not be read: saving would replace every ban with an empty list.
     unreadable: bool,
     /// Bans the server made by itself, forgotten when it stops, as srcds does.
@@ -140,6 +141,7 @@ impl BanStore {
             }
             Vec::new()
         });
+        let mut damaged = false;
         {
             for line in String::from_utf8_lossy(&raw).lines() {
                 let f: Vec<&str> = line.split('\t').collect();
@@ -172,9 +174,19 @@ impl BanStore {
                         let name = f.get(6).map(|n| unesc(n)).unwrap_or_default();
                         s.seen.insert(sid, Seen { owner: f[2].parse().unwrap_or(0), last: f[3].parse().unwrap_or(0), ips, tokens, name });
                     }
-                    _ => {}
+                    _ => damaged |= !line.trim().is_empty(),
                 }
             }
+        }
+        if damaged {
+            // The next save drops what cannot be read here.
+            let name = |n: u32| PathBuf::from(format!("{}.broken{n}", path.display()));
+            let copy = name((1..1000).find(|n| !name(*n).exists()).unwrap_or(1000));
+            let kept = match std::fs::copy(path, &copy) {
+                Ok(_) => format!("A copy is in {}", copy.display()),
+                Err(e) => format!("It cannot be copied: {e}"),
+            };
+            tracing::error!("the ban list {} is damaged, {} bans could be read. {kept}", path.display(), s.groups.len());
         }
         s.keys.retain(|_, g| s.groups.contains_key(g));
         let keys = &s.keys;
@@ -209,7 +221,12 @@ impl BanStore {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Err(e) = vfs::write_atomic(&self.path, out) {
-            tracing::error!("cannot save the ban list {}: {e}", self.path.display());
+            if !std::mem::replace(&mut self.save_failed, true) {
+                tracing::error!("cannot save the ban list {}: {e}. The server tries again every second", self.path.display());
+            }
+            self.dirty = true;
+        } else {
+            self.save_failed = false;
         }
     }
 
@@ -520,6 +537,32 @@ mod tests {
         b.ban_ip(gateway, 0.0, "Console");
         b.keep_in_memory(gateway);
         b.ban_ip(gateway, 0.0, "Console");
+        b.save_if_dirty();
+        assert_eq!(BanStore::load(&path).ip_list().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_list_is_kept_aside_and_a_failed_save_is_done_again() {
+        let dir = std::env::temp_dir().join(format!("rusty-bans-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bans.db");
+        let player: IpAddr = "203.0.113.9".parse().unwrap();
+        let mut b = BanStore::load(&path);
+        b.ban_ip(player, 0.0, "Console");
+        b.save_if_dirty();
+        let mut text = std::fs::read(&path).unwrap();
+        assert!(!dir.join("bans.db.broken1").exists());
+        text.extend_from_slice(b"\x00\xff noise\n");
+        std::fs::write(&path, &text).unwrap();
+        let mut b = BanStore::load(&path);
+        assert_eq!((b.ip_list().len(), std::fs::read(dir.join("bans.db.broken1")).unwrap()), (1, text));
+        // A folder in the place of the list: nothing can be saved until it is gone.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        b.ban_ip("203.0.113.10".parse().unwrap(), 0.0, "Console");
+        b.save_if_dirty();
+        std::fs::remove_dir(&path).unwrap();
         b.save_if_dirty();
         assert_eq!(BanStore::load(&path).ip_list().len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();

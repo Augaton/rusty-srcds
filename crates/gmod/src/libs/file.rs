@@ -186,7 +186,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 return Ok(false);
             }
             data_invalidate(&p);
-            let r = std::fs::write(&p, content.as_bytes()).is_ok();
+            let r = vfs::write_atomic(&p, content.as_bytes()).is_ok();
             data_invalidate(&p);
             Ok(r)
         })?,
@@ -474,7 +474,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     append_base = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
                     Some(std::sync::Arc::new(Vec::new()))
                 } else {
-                    if std::fs::File::create(&p).is_err() {
+                    // The old text stays until the new one is there: the first Flush or Close replaces it.
+                    if std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&p).is_err() {
                         return Ok(Value::Nil);
                     }
                     Some(std::sync::Arc::new(Vec::new()))
@@ -494,15 +495,25 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             // The path comes back from a field of the Lua file object, which any script can change.
             let inside = pb.strip_prefix(&ctx(lua).shared.lock().data_dir).is_ok_and(|r| r.components().all(|c| matches!(c, std::path::Component::Normal(_))));
             if !inside || !allowed_write_ext(&path) {
-                return Ok(());
+                return Ok(true);
             }
             data_invalidate(&pb);
-            let fh = if append { std::fs::OpenOptions::new().create(true).append(true).open(&path) } else { std::fs::File::create(&path) };
-            if let Ok(mut fh) = fh {
-                let _ = fh.write_all(&data.as_bytes());
-            }
+            let r = if append {
+                std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut fh| fh.write_all(&data.as_bytes()))
+            } else {
+                vfs::write_atomic(&pb, data.as_bytes())
+            };
             data_invalidate(&pb);
-            Ok(())
+            if let Err(e) = &r {
+                // The `file` library of the game does not tell addons that a write failed. Once a minute is enough.
+                static TOLD: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+                let mut told = TOLD.lock();
+                if told.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+                    *told = Some(std::time::Instant::now());
+                    tracing::error!("an addon cannot write {}: {e}", pb.display());
+                }
+            }
+            Ok(r.is_ok())
         })?,
     )?;
     lua.globals().set("file", f)?;

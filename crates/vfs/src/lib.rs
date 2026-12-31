@@ -47,12 +47,19 @@ pub enum VfsError {
 
 /// Replaces a file in one step, so that a crash or a full disk while saving leaves the previous version.
 pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    // A link stays a link.
+    let target = if path.is_symlink() { path.canonicalize().ok() } else { None };
+    let path = target.as_deref().unwrap_or(path);
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     if let Err(e) = std::fs::write(&tmp, &data) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+        // The file may be writable in a folder that is not.
+        return if e.kind() == std::io::ErrorKind::PermissionDenied { std::fs::write(path, &data) } else { Err(e) };
+    }
+    if let Ok(m) = path.metadata() {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
     }
     if std::fs::rename(&tmp, path).is_err() {
         // The target cannot be replaced, for example when a container mounts that single file.
@@ -739,6 +746,21 @@ mod tests {
         write_atomic(&file, "new").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+            let link = dir.join("link.cfg");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            write_atomic(&link, "through the link").unwrap();
+            assert!(link.is_symlink());
+            assert_eq!((std::fs::read(&file).unwrap().as_slice(), mode(&file)), (&b"through the link"[..], 0o664));
+            // /dev/full takes no byte: the old text must stay.
+            std::os::unix::fs::symlink("/dev/full", dir.join("banned_user.cfg.tmp")).unwrap();
+            assert!(write_atomic(&file, "lost").is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), b"through the link");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

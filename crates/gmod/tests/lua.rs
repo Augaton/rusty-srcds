@@ -193,6 +193,27 @@ fn files_stay_in_the_data_folder() {
     }
 }
 
+/// `file.Write` of the game opens the file, writes and closes. A full disk must not cost the text that was there.
+#[test]
+#[cfg(unix)]
+fn a_file_that_cannot_be_written_keeps_its_text() {
+    let _alone = alone();
+    let e = env("full_disk", cvar::Registry::new());
+    let save = e.root.join("garrysmod/data/save.txt");
+    let text = || std::fs::read_to_string(&save).unwrap();
+    std::fs::write(&save, "old").unwrap();
+    // /dev/full answers like a full disk. The attempt removes the link, so the next one works.
+    std::os::unix::fs::symlink("/dev/full", e.root.join("garrysmod/data/save.txt.tmp")).unwrap();
+    e.run::<()>(r#"F = file.Open("save.txt", "wb", "DATA") F:Write("new ") F:Flush()"#);
+    assert_eq!(text(), "old");
+    e.run::<()>(r#"F:Write("text") F:Flush() F:Write(", more") F:Close()"#);
+    assert_eq!(text(), "new text, more");
+    e.run::<()>(r#"local f = file.Open("save.txt", "ab", "DATA") f:Write("!") f:Close()"#);
+    assert_eq!(text(), "new text, more!");
+    e.run::<()>(r#"file.Open("save.txt", "w", "DATA"):Close()"#);
+    assert_eq!(text(), "");
+}
+
 #[test]
 fn rename_treats_an_existing_target_as_stock_does() {
     let _alone = alone();
@@ -357,6 +378,38 @@ fn timers_count_their_runs_and_survive_errors() {
     }
     assert_eq!(e.rt.shared.lock().errors, 6);
     assert!(e.run::<bool>(r#"return timer.Exists("forever") and not timer.Exists("twice") and not timer.Exists("gone") and not timer.Exists("adjusted")"#));
+}
+
+/// Measured on stock: a timer made by its own function or under its own name waits for the next tick, any other new
+/// timer without delay runs in the same one. Addons count on it to spread their work.
+#[test]
+fn a_timer_that_makes_itself_again_waits_for_the_next_tick() {
+    let _alone = alone();
+    let e = env("timers_again", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        N, TICK, LOG = {}, 0, {}
+        local function log(k) N[k] = (N[k] or 0) + 1 LOG[k] = (LOG[k] or "") .. TICK end
+        for i = 1, 3 do local function f() log("chain") timer.Simple(0, f) end timer.Simple(0, f) end
+        local function slow() log("text delay") timer.Simple("0", slow) end timer.Simple("0", slow)
+        local function negative() log("negative") timer.Simple(-1, negative) end timer.Simple(-1, negative)
+        local function named() log("named") timer.Create("named", 0, 1, named) end timer.Create("named", 0, 1, named)
+        local function deep(n) log("deep") if n < 30 then timer.Simple(0, function() deep(n + 1) end) end end timer.Simple(0, function() deep(1) end)
+        local f, g function f() log("turn") if N.turn < 10 then timer.Simple(0, g) end end function g() log("turn") if N.turn < 10 then timer.Simple(0, f) end end timer.Simple(0, f)
+        local function twice() log("twice") if N.twice < 7 then timer.Simple(0, twice) timer.Simple(0, twice) end end timer.Simple(0, twice)
+        "#,
+    );
+    for t in 1..=4 {
+        e.run::<()>("TICK = TICK + 1");
+        e.rt.think_at(t as f64, 1.0, t);
+        e.rt.run_timers(t as f64);
+    }
+    let log: std::collections::BTreeMap<String, String> = e.run("return LOG");
+    let (deep, turn) = ("1".repeat(30), "1".repeat(10));
+    for (k, want) in [("chain", "111222333444"), ("text delay", "1234"), ("negative", "1234"), ("named", "1234"), ("deep", deep.as_str()), ("turn", turn.as_str())] {
+        assert_eq!(log[k], want, "{k}");
+    }
+    assert!(log["twice"].starts_with("1223333"), "{}", log["twice"]);
 }
 
 /// As on stock: a removed entity is equal to NULL and to any other removed one, but a removed weapon is not.

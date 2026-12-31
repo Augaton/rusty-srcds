@@ -125,6 +125,8 @@ fn main() -> Result<()> {
     banner::set_color(lemni.console_colors);
     console::set_clock(lemni.console_clock);
     lineedit::set_mode(lemni.console_prompt);
+    // From here on, a terminal that nobody reads does not hold the server back.
+    console::start_writer();
     if lemni.console_banner {
         banner::print(lemni);
     }
@@ -133,7 +135,6 @@ fn main() -> Result<()> {
     if std::env::var_os("LEMNI_GCPAUSE").is_none() {
         std::env::set_var("LEMNI_GCPAUSE", lemni.lua_gc_pause.to_string());
     }
-    console::start_writer();
     tracing_subscriber::fmt()
         .with_writer(|| console::QueueWriter)
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {

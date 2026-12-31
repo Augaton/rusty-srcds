@@ -11,7 +11,19 @@ struct FfiTimers {
 
 static FT: RwLock<Option<FfiTimers>> = RwLock::new(None);
 
+/// The function of the `timer.Simple` that runs, or that ran last. As on stock, when it makes a `timer.Simple` with
+/// itself, that one waits for the next tick: this is how addons spread their work over the ticks.
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn runs_now(f: *const std::ffi::c_void) -> bool {
+    RUNNING.load(std::sync::atomic::Ordering::Relaxed) == f as usize
+}
+
 extern "C" fn ffi_simple(delay: f64) -> f64 {
+    add_simple(delay, false)
+}
+
+fn add_simple(delay: f64, again: bool) -> f64 {
     let g = FT.read();
     let Some(s) = g.as_ref() else { return -1.0 };
     let now = f64::from_bits(crate::CLOCK[0].load(std::sync::atomic::Ordering::Relaxed));
@@ -20,7 +32,7 @@ extern "C" fn ffi_simple(delay: f64) -> f64 {
         *o += 1;
         *o
     };
-    s.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: None, order });
+    s.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: None, order, again });
     order as f64
 }
 
@@ -59,7 +71,7 @@ unsafe extern "C-unwind" fn simple_c(l: *mut mlua::ffi::lua_State) -> std::os::r
     use mlua::ffi;
     let n = ffi::lua_gettop(l);
     if n >= 2 && ffi::lua_type(l, 1) == ffi::LUA_TNUMBER && ffi::lua_type(l, 2) == ffi::LUA_TFUNCTION {
-        let o = ffi_simple(ffi::lua_tonumber(l, 1));
+        let o = add_simple(ffi::lua_tonumber(l, 1), runs_now(ffi::lua_topointer(l, 2)));
         if o >= 0.0 {
             ffi::lua_getfield_(l, ffi::LUA_REGISTRYINDEX, c"lemni_tfns".as_ptr());
             ffi::lua_pushnumber(l, o);
@@ -91,7 +103,7 @@ extern "C" fn ffi_create(id: *const u8, len: usize, delay: f64, reps: f64) -> f6
         *o
     };
     let delay = delay.max(0.0);
-    let old = s.timers.lock().insert(Timer { id: Some(name.into()), delay, reps: reps.max(0.0) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
+    let old = s.timers.lock().insert(Timer { id: Some(name.into()), delay, reps: reps.max(0.0) as u32, done: 0, next: now + delay, paused_left: None, func: None, order, again: false });
     drop(old);
     order as f64
 }
@@ -197,6 +209,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 paused_left: None,
                 func: Some(key),
                 order,
+                again: false,
             });
             if let Some(old) = old {
                 drop_fn(lua, old.func, old.order, &mut None);
@@ -211,8 +224,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let c = ctx(lua);
             let now = c.shared.lock().curtime;
             let order = c.next_timer_order();
+            let again = runs_now(func.to_pointer());
             let key = lua.create_registry_value(func)?;
-            c.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: Some(key), order });
+            c.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: Some(key), order, again });
             Ok(())
         })?,
     )?;
@@ -531,6 +545,7 @@ fn run_fast(lua: &Lua, c: &crate::Ctx, now: f64, due: &[(u64, Option<Arc<str>>)]
                 forget(lua, c, *order);
                 continue;
             }
+            RUNNING.store(ffi::lua_topointer(l, -1) as usize, std::sync::atomic::Ordering::Relaxed);
             ffi::lua_pushvalue(l, -1);
             if ffi::lua_pcall(l, 0, 0, handler) != ffi::LUA_OK {
                 ffi::lua_setfield(l, ffi::LUA_REGISTRYINDEX, ERR.as_ptr());
@@ -583,6 +598,7 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<Arc<str>
                     forget(lua, c, *order);
                     continue;
                 };
+                RUNNING.store(f.to_pointer() as usize, std::sync::atomic::Ordering::Relaxed);
                 let res = f.call::<MultiValue>(());
                 (last, Some(f), res.err())
             }
@@ -636,7 +652,7 @@ mod tests {
                 order += 1;
                 let delay = rand(20) as f64 * 0.01;
                 let id = (rand(3) > 0).then(|| format!("t{}", rand(4000)).into());
-                s.insert(Timer { id, delay, reps: rand(4) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
+                s.insert(Timer { id, delay, reps: rand(4) as u32, done: 0, next: now + delay, paused_left: None, func: None, order, again: false });
             }
             if let Some(t) = s.get_order_mut(rand(order + 1)) {
                 t.paused_left = if t.paused_left.is_some() { None } else { Some(0.1) };

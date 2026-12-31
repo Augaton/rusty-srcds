@@ -87,8 +87,8 @@ fn download_sig(base: &str) -> Result<Vec<u8>, String> {
     fetch(&format!("{base}/{}.sig", platform_zip()), Duration::from_secs(30), 1024).map_err(|e| format!("signature download failed: {e}"))
 }
 
-fn download_verified(base: &str, version: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let zip = download_zip(base)?;
+fn download_verified(base: &str, version: &str, limit: Duration) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let zip = download_zip(base, limit)?;
     let sig = download_sig(base)?;
     verify_release(version, &zip, &sig)?;
     Ok((zip, sig))
@@ -216,9 +216,9 @@ pub fn cleanup_old(dir: &Path) {
     }
 }
 
-fn download_zip(base: &str) -> Result<Vec<u8>, String> {
+fn download_zip(base: &str, limit: Duration) -> Result<Vec<u8>, String> {
     let name = platform_zip();
-    let mut resp = agent(Duration::from_secs(900)).get(&format!("{base}/{name}")).call().map_err(|e| e.to_string())?;
+    let mut resp = agent(limit).get(&format!("{base}/{name}")).call().map_err(|e| e.to_string())?;
     let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
     let mut reader = resp.body_mut().as_reader().take(512 << 20);
     let mut out: Vec<u8> = Vec::with_capacity(total.min(512 << 20) as usize);
@@ -256,6 +256,7 @@ fn exe_path() -> &'static Path {
 
 /// Replaces this process by a new one. `updated_to` names the update just installed.
 pub fn relaunch(updated_to: Option<&str>) -> ! {
+    crate::console::flush_output();
     let exe = exe_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cmd = std::process::Command::new(exe);
@@ -324,7 +325,8 @@ pub fn startup_check(s: &crate::settings::Settings) {
         return;
     }
     crate::banner::line(&format!("New version {remote} available, downloading {}...", platform_zip()));
-    match download_verified(&s.update_url, &remote).and_then(|(z, _)| install_zip(&z, &dir)) {
+    // Players wait for this start. What is too slow for it comes later, while the server runs.
+    match download_verified(&s.update_url, &remote, Duration::from_secs(60)).and_then(|(z, _)| install_zip(&z, &dir)) {
         Ok(n) => {
             crate::banner::line(&format!("Installed {n} files, restarting into {remote}"));
             relaunch(Some(&remote));
@@ -348,7 +350,7 @@ pub fn spawn_background(s: &crate::settings::Settings) {
         if !is_newer(&remote) || std::env::var("LEMNI_UPDATED_TO").ok().as_deref() == Some(remote.as_str()) {
             continue;
         }
-        match download_verified(&base, &remote) {
+        match download_verified(&base, &remote, Duration::from_secs(900)) {
             Ok((zip, sig)) if zip_entries(&zip).is_ok() => {
                 let path = install_dir().join(format!("lemni_update_{remote}.zip"));
                 if std::fs::write(&path, &zip).is_ok() && std::fs::write(sig_path(&path), &sig).is_ok() {
@@ -398,7 +400,8 @@ pub fn pending_staged_at_startup(s: &crate::settings::Settings) {
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if let Some(v) = name.strip_prefix("lemni_update_").and_then(|r| r.strip_suffix(".zip")) {
-            if is_newer(v) && best.as_ref().is_none_or(|(b, _)| parse_version(v) > parse_version(b)) {
+            // One that just failed and cannot be deleted would restart the server for ever.
+            if is_newer(v) && std::env::var("LEMNI_UPDATED_TO").ok().as_deref() != Some(v) && best.as_ref().is_none_or(|(b, _)| parse_version(v) > parse_version(b)) {
                 best = Some((v.to_string(), e.path()));
             } else {
                 let _ = std::fs::remove_file(e.path());

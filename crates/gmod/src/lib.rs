@@ -88,6 +88,8 @@ pub struct Timer {
     pub paused_left: Option<f64>,
     pub func: Option<RegistryKey>,
     pub order: u64,
+    /// Made by its own run: it waits for the next tick, even without delay.
+    pub again: bool,
 }
 
 #[derive(Default)]
@@ -114,6 +116,8 @@ pub struct TimerStore {
     ids: HashMap<Arc<str>, u64>,
     /// When each timer runs next: the named timers, then the simple ones, which run first.
     heaps: [std::collections::BinaryHeap<std::cmp::Reverse<(u64, u64)>>; 2],
+    /// The name of the timer that runs, or that ran last.
+    running: Option<Arc<str>>,
 }
 
 fn time_key(t: f64) -> u64 {
@@ -135,8 +139,9 @@ impl TimerStore {
         }
     }
 
-    pub fn insert(&mut self, t: Timer) -> Option<Timer> {
+    pub fn insert(&mut self, mut t: Timer) -> Option<Timer> {
         self.compact();
+        t.again |= t.id.is_some() && t.id == self.running;
         let old = t.id.as_ref().and_then(|id| self.ids.get(id).copied()).and_then(|o| self.map.remove(&o));
         if let Some(id) = &t.id {
             self.ids.insert(id.clone(), t.order);
@@ -193,6 +198,7 @@ impl TimerStore {
         let t = self.map.get_mut(&order)?;
         let mut run = None;
         if t.paused_left.is_none() && t.next <= now {
+            self.running = t.id.clone();
             t.done += 1;
             let last = t.reps != 0 && t.done >= t.reps;
             run = Some(last);
@@ -249,7 +255,7 @@ impl TimerStore {
             if t.paused_left.is_some() || time_key(t.next) != k {
                 continue;
             }
-            if floor.is_some_and(|f| o <= f) {
+            if floor.is_some_and(|f| o <= f || t.again) {
                 heap.push(e);
                 continue;
             }
