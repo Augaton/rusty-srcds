@@ -20,7 +20,6 @@ pub struct Ent {
     pub prop_tick: Vec<u32>,
     pub created: u32,
     pub last_change: u32,
-    pub version: u32,
     pub history: VecDeque<(u32, Vec<u16>)>,
     pub dontsend: bool,
 }
@@ -28,7 +27,6 @@ pub struct Ent {
 impl Ent {
     fn record(&mut self, tick: u32, prop: usize) {
         self.last_change = tick;
-        self.version = self.version.wrapping_add(1);
         match self.history.back_mut() {
             Some((t, list)) if *t == tick => {
                 if !list.contains(&(prop as u16)) {
@@ -238,6 +236,11 @@ pub struct World {
     nonedict_hint: usize,
     /// Serial number + 1 of each entity, 0 where there is none.
     pub live: Box<[u32]>,
+    /// Tick of the last change of each entity, at least 1, and 0 for those that are not there or not sent. It is apart from
+    /// the entities because going over all of these is much faster than reading them one by one.
+    pub sent_at: Box<[u32]>,
+    /// One more each time something about an entity changes, its arrival and its removal included.
+    pub changes: Box<[u32]>,
     serials: Arc<[u32]>,
     pub edict_high: usize,
     pub trace_gen: u64,
@@ -429,7 +432,7 @@ impl World {
             })
             .collect();
         let mirror_code: Vec<Box<[u8]>> = reg.classes.iter().map(|c| vec![0u8; c.flat.len()].into_boxed_slice()).collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_split: 128, moves: Default::default(), trace_changes: Default::default(), watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), sent_at: vec![0u32; MAX_ENTS].into_boxed_slice(), changes: vec![0u32; MAX_ENTS].into_boxed_slice(), serials: Default::default(), edict_high: 0, trace_gen: 0, np_split: 128, moves: Default::default(), trace_changes: Default::default(), watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
     }
 
     pub fn mirror_register(&mut self, name: &str) -> Option<usize> {
@@ -475,6 +478,16 @@ impl World {
                 mirror_write(&mut self.mirror, &mut self.mvalid, idx, (c - 1) as usize, v);
             }
         }
+    }
+
+    /// Makes those who remember something about an entity look at it again.
+    pub fn touch(&mut self, idx: usize) {
+        self.changes[idx] = self.changes[idx].wrapping_add(1);
+    }
+
+    fn stamp(&mut self, idx: usize) {
+        self.touch(idx);
+        self.sent_at[idx] = self.ents[idx].as_ref().filter(|e| !e.dontsend).map_or(0, |e| e.last_change.max(1));
     }
 
     fn trace_changed(&mut self, idx: usize) {
@@ -633,6 +646,7 @@ impl World {
         if let Some(e) = self.ents[idx].as_mut() {
             if e.dontsend != v {
                 e.dontsend = v;
+                self.stamp(idx);
                 self.trace_changed(idx);
             }
         }
@@ -664,7 +678,8 @@ impl World {
             self.order.push(idx as u32);
         }
         self.spatial_gen += 1;
-        self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, version: 0, history: VecDeque::new(), dontsend: false });
+        self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, history: VecDeque::new(), dontsend: false });
+        self.stamp(idx);
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_changed(idx);
         self.hot_fill(idx);
@@ -728,7 +743,6 @@ impl World {
             prop_tick: vec![self.tick; template.prop_tick.len()],
             created: self.tick,
             last_change: self.tick,
-            version: template.version.wrapping_add(1),
             history: VecDeque::new(),
             dontsend: template.dontsend,
         };
@@ -743,6 +757,7 @@ impl World {
         }
         self.spatial_gen += 1;
         self.ents[idx] = Some(e);
+        self.stamp(idx);
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_changed(idx);
         if idx < MAX_EDICTS {
@@ -792,6 +807,7 @@ impl World {
             }
         }
         self.ents[idx] = None;
+        self.stamp(idx);
         if idx >= MAX_EDICTS && idx < self.nonedict_hint {
             self.nonedict_hint = idx;
         }
@@ -856,6 +872,10 @@ impl World {
                 e.values[prop] = v;
                 e.prop_tick[prop] = tick;
                 e.record(tick, prop);
+                if !e.dontsend {
+                    self.sent_at[idx] = tick.max(1);
+                }
+                self.changes[idx] = self.changes[idx].wrapping_add(1);
                 watched = parent_changed || self.watch.get(e.class).is_some_and(|w| w.contains(&prop));
                 remodeled = prop == self.model_prop[e.class];
                 if parent_changed && idx < MAX_EDICTS {
@@ -1040,16 +1060,14 @@ impl World {
             self.serials = Arc::from(&self.live[..n]);
         }
         let mut c = FrameCache { tick: self.tick, serials: self.serials.clone(), ..Default::default() };
-        if sinces.is_empty() {
-            return c;
-        }
+        let Some(&oldest) = sinces.iter().min() else { return c };
         let this = &*self;
         c.changed = sinces.iter().map(|&since| (since, this.changed_set(since))).collect();
         let per = |idx: usize, sink: &mut dyn FnMut((usize, u32, bool), Enc)| {
-            let Some(e) = this.ents[idx].as_ref().filter(|e| !e.dontsend) else { return };
-            if !sinces.iter().any(|&s| e.last_change > s) {
+            if this.sent_at[idx] <= oldest {
                 return;
             }
+            let Some(e) = this.ents[idx].as_ref() else { return };
             let has_owner = this.owner_of(idx).is_some();
             let mut memo: Vec<(Vec<u16>, Enc, Option<Enc>)> = Vec::new();
             for &since in sinces {
@@ -1072,7 +1090,7 @@ impl World {
                 }
             }
         };
-        let changed = (0..n).filter(|&i| this.ents[i].as_ref().is_some_and(|e| !e.dontsend && sinces.iter().any(|&s| e.last_change > s))).count();
+        let changed = this.sent_at[..n].iter().filter(|&&at| at > oldest).count();
         if changed * sinces.len() >= PAR_CACHE_MIN {
             let items: Vec<((usize, u32, bool), Enc)> = (0..n)
                 .into_par_iter()
@@ -1099,15 +1117,9 @@ impl World {
         c
     }
 
-    /// Entities that changed after the tick `since`.
+    /// Entities that are sent and changed after the tick `since`.
     fn changed_set(&self, since: u32) -> EntSet {
-        let mut set = EntSet::new(self.net_limit());
-        for (idx, e) in self.ents[..self.net_limit()].iter().enumerate() {
-            if e.as_ref().is_some_and(|e| e.last_change > since) {
-                set.insert(idx);
-            }
-        }
-        set
+        EntSet(self.sent_at[..self.net_limit()].chunks(64).map(|c| c.iter().enumerate().fold(0, |w, (i, &at)| w | ((at > since) as u64) << i)).collect())
     }
 
     pub fn set_baselines(&mut self, stamp: u64, entries: &[(u32, Vec<u8>)]) {

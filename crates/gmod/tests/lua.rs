@@ -56,6 +56,66 @@ fn run_console_command_is_one_command() {
     assert_eq!(cvar::tokenize(&q[0]), ["say", "a ; quit ; b", "cquit"]);
 }
 
+/// `hook.Call` takes any number of arguments and the server calls it through `xpcall`. The compiler used to give up on a
+/// function with "..." that returns to `pcall`, and with it on everything around the call.
+#[test]
+fn functions_with_any_number_of_arguments_return_through_pcall_when_compiled() {
+    // Straight from LuaJIT: the server hides what its compiler does, as stock does.
+    let lua = unsafe { mlua::Lua::unsafe_new() };
+    let (plain, compiled, loops): (String, String, i32) = lua.load(
+        r##"
+        local util = require("jit.util")
+        local function nothing(...) end
+        local function some(v, ...) if v % 3 == 0 then return end if v % 3 == 1 then return v, ... end return (...) end
+        local function fails(v, ...) if v % 7 == 0 then error("seven", 0) end return nil, v, ... end
+        local function inside(...) local ok, a, b = pcall(some, ...) return b, ok, a end
+        local function last(...) return some(...) end
+        local function handler(err) return "caught " .. tostring(err) end
+        local function code(v)
+            if v == nil then return 1 elseif v == true then return 2 elseif v == false then return 3 end
+            return type(v) == "string" and #v + 10 or v
+        end
+        local function add(sum, ...)
+            local a, b, c, d, e = ...
+            sum = sum * 31 + select("#", ...)
+            sum = (sum * 7 + code(a)) * 7 + code(b)
+            sum = ((sum * 7 + code(c)) * 7 + code(d)) * 7 + code(e)
+            return sum % 1000003
+        end
+        local function run()
+            local out = {}
+            for n, f in ipairs({ nothing, some, fails, inside, last }) do
+                local loop = loadstring([[local f, add, handler = ...
+                    local sum = 0
+                    for i = 1, 3000 do
+                        local x = i * 2
+                        sum = add(sum, pcall(f, i, x, "s"))
+                        local ok, a, b = xpcall(f, handler, i, x)
+                        sum = add(sum, ok, a, b, x)
+                        if pcall(f, i) then sum = sum + 1 end
+                    end
+                    return sum]])
+                local ok, sum = pcall(loop, f, add, handler)
+                out[n] = ok and sum or "error"
+            end
+            return table.concat(out, " ")
+        end
+        jit.off() jit.flush()
+        local plain = run()
+        jit.on() jit.flush()
+        local compiled = run()
+        local loops = 0
+        for i = 1, 200 do
+            local t = util.traceinfo(i)
+            if t and t.linktype == "loop" then loops = loops + 1 end
+        end
+        return plain, compiled, loops
+        "##,
+    ).eval().unwrap();
+    assert_eq!(plain, compiled);
+    assert!(loops >= 5, "only {loops} loops were compiled");
+}
+
 #[test]
 fn console_commands_follow_the_lua_state() {
     let _alone = alone();
@@ -677,6 +737,70 @@ fn npcs_see_from_the_eyes_of_their_model() {
     let at = eye(90);
     assert!(near(at, (99.0, 5.0, 64.0)), "{at:?}");
     assert!(e.run::<bool>("return EYES('npc_zombie') == nil and EYES('npc_combine_s') == nil"), "fixed heights");
+}
+
+/// With `lemni_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
+/// to it: an enemy wakes it up at once.
+#[test]
+fn npcs_far_from_players_rest_until_something_happens() {
+    let _alone = alone();
+    let e = npc_env("npc_rest");
+    let think: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent_think").unwrap();
+    e.rt.lua.globals().set("__lemni_ent_think", think).unwrap();
+    e.run::<()>(
+        r#"
+        local now, human = 100, Vector(0, 0, 0)
+        player.GetHumans = function() return { A } end
+        I.E.layers_think = function() end
+        -- How many times an NPC thinks in two seconds.
+        function THINKS(far, more, on)
+            local st = PUT(NPC, "npc_combine_s", far, 0, more)
+            st.npc, st.next_think, POS[A] = true, 0, human
+            -- The console variables are read again when this gets to 66.
+            I.E.hib_d2, I.E.hib_iv, I.E.sweep_n = on ~= false and 1500 * 1500 or nil, 1, -200
+            local n, last = 0, nil
+            for _ = 1, 132 do
+                now = now + 0.015
+                st.enemy, st.moving, st.onground = more and more.enemy or NULL, more and more.moving, true
+                __lemni_ent_think(now)
+                if st.last_think ~= last then n, last = n + 1, st.last_think end
+            end
+            return n
+        end
+        -- Ticks before an NPC that has just started to rest thinks again, once something happened to it.
+        function WAKES(what)
+            THINKS(5000)
+            local st = N.NPCS[NPC:EntIndex()]
+            local function ticks()
+                local last = st.last_think
+                for i = 1, 100 do
+                    now = now + 0.015
+                    __lemni_ent_think(now)
+                    if st.last_think ~= last then return i end
+                end
+            end
+            ticks()
+            what(st)
+            return ticks()
+        end
+        "#,
+    );
+    let thinks = |code: &str| e.run::<i32>(&format!("return THINKS({code})"));
+    let (near, off, far) = (thinks("500"), thinks("5000, nil, false"), thinks("5000"));
+    assert!((15..=21).contains(&near) && (15..=21).contains(&off), "{near} near, {off} without the setting");
+    assert!((2..=3).contains(&far), "{far} far away");
+    assert!(thinks("5000, { enemy = B }") >= 15, "it has an enemy");
+    assert!(thinks("5000, { moving = true }") >= 15, "it goes somewhere");
+    for what in ["st.enemy = B", "NPC:SetSchedule(1)", "local d = DamageInfo() d:SetDamage(1) NPC:TakeDamageInfo(d)"] {
+        let wakes = e.run::<i32>(&format!("return WAKES(function(st) {what} end)"));
+        assert!(wakes <= 7, "{wakes} ticks to wake up after {what}");
+    }
+    assert!(e.run::<i32>("return WAKES(function() end)") > 60, "nothing happened");
+    e.run::<()>("I.E.hib_policy[NPC] = 1 -- lemni.SetHibernation(NPC, 1)");
+    assert!(thinks("5000") >= 15, "never hibernates");
+    e.run::<()>("I.E.hib_policy[NPC] = 2");
+    let always = thinks("500, nil, false");
+    assert!((2..=3).contains(&always), "{always} when it always hibernates");
 }
 
 /// An NPC gains and loses its full speed + 50 per second: at the start, before a corner, at the end of the route and behind

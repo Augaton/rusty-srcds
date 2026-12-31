@@ -490,8 +490,8 @@ struct All {
     paths: HashMap<u32, PathF>,
     /// The solids, by entity number.
     sols: Vec<Sol>,
-    /// What each entity was when its solid was read: serial number, version and `dontsend`.
-    seen: Vec<Option<(u32, u32, bool)>>,
+    /// `World::changes` of each entity when its solid was read.
+    seen: Vec<u32>,
     sol_tick: u64,
     sol_valid: bool,
     open_doors: HashMap<u32, bool>,
@@ -622,9 +622,9 @@ fn build_sols(g: &Game, a: &mut All) {
     let nplayers = g.players.len();
     let known = a.sols.len();
     let mut gone: Vec<u32> = Vec::new();
-    a.seen.resize(a.seen.len().max(g.world.high_water), None);
+    a.seen.resize(a.seen.len().max(g.world.high_water), 0);
     for idx in 1..a.seen.len() {
-        let now = g.world.ents[idx].as_ref().map(|e| (e.serial, e.version, e.dontsend));
+        let now = g.world.changes[idx];
         if idx > nplayers && a.seen[idx] == now {
             continue;
         }

@@ -10,9 +10,30 @@ pub const TRANSMIT_PVS: u8 = 2;
 pub const TRANSMIT_OWNER: u8 = 3;
 const MAX_CLUSTERS: usize = 32;
 
+/// What `transmit_info` remembers of each entity, with its `World::changes` of that time.
 #[derive(Clone, Default)]
 pub struct ClusterCache {
-    pub entries: Vec<Option<(u32, u32, Vec<i32>)>>,
+    entries: Vec<Option<(u32, Vec<i32>)>>,
+    facts: Vec<(u32, TxFact)>,
+}
+
+/// How an entity is sent, as far as it alone can tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TxFact {
+    mode: u8,
+    /// Not sent unless another entity is attached to it.
+    needs_child: bool,
+    owner: u16,
+    /// The entity it is attached to, `u16::MAX` without one.
+    parent: u16,
+    /// It is sent like the entity it is attached to.
+    follows: bool,
+}
+
+impl Default for TxFact {
+    fn default() -> Self {
+        Self { mode: TRANSMIT_NEVER, needs_child: false, owner: 0, parent: u16::MAX, follows: false }
+    }
 }
 
 #[derive(Default)]
@@ -213,6 +234,50 @@ impl Game {
         out
     }
 
+    fn tx_fact(&self, idx: usize) -> TxFact {
+        let mut fact = TxFact::default();
+        let Some(e) = self.world.ents[idx].as_ref().filter(|e| !e.dontsend) else { return fact };
+        let class = &tx_classes(self)[e.class];
+        let geti = |p: usize| match e.values.get(p) {
+            Some(Value::Int(v)) => *v,
+            _ => 0,
+        };
+        let np = self.players.len();
+        let player = |h: i32| handle_idx(h).filter(|o| (1..=np).contains(o)).map(|o| o as u16);
+        // A class without this variable counts as attached to the map, which is always sent.
+        fact.parent = handle_idx(geti(class.parent)).map_or(u16::MAX, |p| p as u16);
+        if (1..=np).contains(&idx) {
+            return TxFact { mode: TRANSMIT_PVS, ..fact };
+        }
+        let hidden = geti(class.effects) & EF_NODRAW != 0;
+        let mut mode = TRANSMIT_PVS;
+        if let Some(&m) = self.transmit_override.get(&idx) {
+            mode = m;
+        } else if class.always || matches!(self.classnames.get(&idx).map(|s| s.as_str()), Some("env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable")) {
+            mode = TRANSMIT_ALWAYS;
+        } else if class.base {
+            if geti(class.model) == 0 {
+                return fact;
+            }
+            fact.needs_child = hidden;
+        }
+        if class.viewmodel {
+            return match player(geti(class.owner)) {
+                Some(owner) if !hidden => TxFact { mode: TRANSMIT_OWNER, owner, ..fact },
+                _ => fact,
+            };
+        }
+        if class.owner != usize::MAX {
+            if let Some(owner) = player(geti(class.owner)) {
+                fact.owner = owner;
+                if hidden {
+                    return TxFact { mode: TRANSMIT_OWNER, ..fact };
+                }
+            }
+        }
+        TxFact { mode, follows: true, ..fact }
+    }
+
     pub fn transmit_info(&mut self) -> Transmit {
         let hw = self.world.net_limit();
         let np = self.players.len();
@@ -221,91 +286,37 @@ impl Game {
         let mut root: Vec<u16> = (0..hw as u16).collect();
         let mut parent = vec![u16::MAX; hw];
         let mut has_child = vec![false; hw];
-        let classes = tx_classes(self);
+        let mut facts = std::mem::take(&mut self.cluster_cache.facts);
+        facts.resize(hw.max(facts.len()), Default::default());
         for idx in 0..hw {
-            let Some(e) = self.world.ents[idx].as_ref() else { continue };
-            if e.dontsend {
-                continue;
+            let changes = self.world.changes[idx];
+            if facts[idx].0 != changes {
+                facts[idx] = (changes, self.tx_fact(idx));
             }
-            if let Some(Value::Int(h)) = e.values.get(classes[e.class].parent) {
-                if let Some(pi) = handle_idx(*h) {
-                    if pi < hw && pi != idx {
-                        has_child[pi] = true;
-                    }
-                }
+            debug_assert_eq!(facts[idx].1, self.tx_fact(idx), "entity {idx} changed without a call to World::touch");
+            let p = facts[idx].1.parent as usize;
+            if p < hw && p != idx {
+                has_child[p] = true;
             }
         }
-        for idx in 0..hw {
-            let Some(e) = self.world.ents[idx].as_ref() else {
-                mode[idx] = TRANSMIT_NEVER;
-                continue;
-            };
-            if e.dontsend {
+        let mut attached = Vec::new();
+        for (idx, (_, f)) in facts[..hw].iter().enumerate() {
+            if f.needs_child && !has_child[idx] {
                 mode[idx] = TRANSMIT_NEVER;
                 continue;
             }
-            if idx >= 1 && idx <= np {
-                continue;
-            }
-            let class = &classes[e.class];
-            let geti = |p: usize| match e.values.get(p) {
-                Some(Value::Int(v)) => *v,
-                _ => 0,
-            };
-            if let Some(&m) = self.transmit_override.get(&idx) {
-                mode[idx] = m;
-            } else if class.always || matches!(self.classnames.get(&idx).map(|s| s.as_str()), Some("env_soundscape" | "env_soundscape_proxy" | "env_soundscape_triggerable")) {
-                mode[idx] = TRANSMIT_ALWAYS;
-            } else if class.base {
-                if geti(class.effects) & EF_NODRAW != 0 && !has_child[idx] {
-                    mode[idx] = TRANSMIT_NEVER;
-                    continue;
-                }
-                if geti(class.model) == 0 {
-                    mode[idx] = TRANSMIT_NEVER;
-                    continue;
-                }
-            }
-            if class.viewmodel {
-                if geti(class.effects) & EF_NODRAW != 0 {
-                    mode[idx] = TRANSMIT_NEVER;
-                    continue;
-                }
-                mode[idx] = TRANSMIT_OWNER;
-                owner[idx] = match handle_idx(geti(class.owner)) {
-                    Some(o) if o >= 1 && o <= np => o as u16,
-                    _ => {
-                        mode[idx] = TRANSMIT_NEVER;
-                        0
-                    }
-                };
-                continue;
-            }
-            if class.owner != usize::MAX {
-                if let Some(o) = handle_idx(geti(class.owner)) {
-                    if o >= 1 && o <= np {
-                        owner[idx] = o as u16;
-                        if geti(class.effects) & EF_NODRAW != 0 {
-                            mode[idx] = TRANSMIT_OWNER;
-                            continue;
-                        }
-                    }
-                }
-            }
-            if let Some(p) = handle_idx(geti(class.parent)) {
-                if p < hw && p != idx {
-                    parent[idx] = p as u16;
-                }
+            mode[idx] = f.mode;
+            owner[idx] = f.owner;
+            if f.follows && (f.parent as usize) < hw && f.parent as usize != idx {
+                parent[idx] = f.parent;
+                attached.push(idx);
             }
         }
+        self.cluster_cache.facts = facts;
         for _ in 0..4 {
             let mut changed = false;
-            for idx in 0..hw {
-                let p = parent[idx];
-                if p == u16::MAX {
-                    continue;
-                }
-                let p = p as usize;
+            for &idx in &attached {
+                let p = parent[idx] as usize;
                 if root[idx] != root[p] {
                     root[idx] = root[p];
                     changed = true;
@@ -334,13 +345,11 @@ impl Game {
                 if mode[idx] != TRANSMIT_PVS || root[idx] as usize != idx {
                     continue;
                 }
-                let Some(e) = self.world.ents[idx].as_ref() else { continue };
-                let fresh = matches!(&cache.entries[idx], Some((lc, s, _)) if *lc == e.last_change && *s == e.serial);
-                if !fresh {
-                    let c = self.entity_clusters(idx, cm, np);
-                    cache.entries[idx] = Some((e.last_change, e.serial, c));
+                let changes = self.world.changes[idx];
+                if !matches!(&cache.entries[idx], Some((c, _)) if *c == changes) {
+                    cache.entries[idx] = Some((changes, self.entity_clusters(idx, cm, np)));
                 }
-                if let Some((_, _, c)) = &cache.entries[idx] {
+                if let Some((_, c)) = &cache.entries[idx] {
                     let from = cluster_ids.len() as u32;
                     cluster_ids.extend_from_slice(c);
                     cluster_at[idx] = (from, cluster_ids.len() as u32);
@@ -419,11 +428,7 @@ impl Game {
             }
         }
         let mut present = EntSet::new(hw);
-        for (idx, e) in self.world.ents[..hw].iter().enumerate() {
-            if e.as_ref().is_some_and(|e| !e.dontsend) {
-                present.insert(idx);
-            }
-        }
+        self.world.sent_at[..hw].iter().enumerate().filter(|(_, &at)| at != 0).for_each(|(idx, _)| present.insert(idx));
         let mut tx = Transmit { mode, owner, root, cluster_at, cluster_ids, present, index: ViewIndex::default(), vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_box, esp_np, esp_hidden };
         tx.index = tx.view_index();
         tx
@@ -696,5 +701,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_is_remembered_follows_every_change() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 4);
+        let classes = ["CPhysicsProp", "CPredictedViewModel", "CBaseEntity", "CWeaponPistol", "CTeam", "CGMOD_Player"].map(|c| g.world.class_index(c).unwrap());
+        let mut seed = 5u32;
+        let mut random = move |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize % n
+        };
+        g.world.spawn_at(0, g.world.class_index("CWorld").unwrap(), None);
+        let (mut kinds, mut attached) = ([0; 4], 0);
+        for step in 0..1500 {
+            g.world.tick += 1;
+            for _ in 0..random(8) {
+                let idx = 1 + random(119);
+                let class = classes[if (1..=4).contains(&idx) { 5 } else { random(5) }];
+                match random(9) {
+                    0 if g.world.ents[idx].is_some() => {
+                        g.world.remove(idx);
+                        g.transmit_override.remove(&idx);
+                    }
+                    1 | 2 if g.world.ents[idx].is_none() => { g.world.spawn_at(idx, class, None); }
+                    3 => g.world.set_dontsend(idx, random(2) == 0),
+                    4 => { g.world.set(idx, "m_fEffects", Value::Int([0, EF_NODRAW][random(2)])); }
+                    5 => { g.world.set(idx, "m_nModelIndex", Value::Int(random(3) as i32)); }
+                    6 => { g.world.set(idx, "m_hOwner", Value::Int([random(6) as i32, 0x7f_ffff][random(2)])); }
+                    7 => { g.world.set(idx, "moveparent", Value::Int([random(130) as i32, 0x7f_ffff][random(2)])); }
+                    8 if g.world.ents[idx].is_some() => {
+                        g.transmit_override.insert(idx, random(3) as u8);
+                        g.world.touch(idx);
+                    }
+                    _ => {}
+                }
+            }
+            let kept = g.transmit_info();
+            g.cluster_cache = Default::default();
+            let fresh = g.transmit_info();
+            assert_eq!((&kept.mode, &kept.owner, &kept.root, &kept.present), (&fresh.mode, &fresh.owner, &fresh.root, &fresh.present), "step {step}");
+            for idx in 0..kept.mode.len() {
+                let there = g.world.ents[idx].as_ref().is_some_and(|e| !e.dontsend);
+                assert_eq!(kept.present.contains(idx), there, "step {step}, entity {idx}");
+                assert!(there || kept.mode[idx] == TRANSMIT_NEVER, "step {step}, entity {idx}");
+                kinds[kept.mode[idx] as usize] += there as usize;
+                attached += (kept.root[idx] as usize != idx) as usize;
+            }
+        }
+        assert!(kinds.iter().all(|&n| n > 1000) && attached > 1000, "{kinds:?} {attached}");
     }
 }

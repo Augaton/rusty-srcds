@@ -49,7 +49,7 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register("lemni_workshop_auto_download", "1", 0, "Players automatically download the mounted host_workshop_collection addons that contain models, materials, sounds or maps (applied at the next map load).");
     r.register("anti_esp_bypass", "superadmin", 0, "Usergroups that always see every player even with anti_esp on (comma separated, inherited groups count).");
     r.register("anti_bhop", "0", 0, "Bunny hopping does not build speed: when a player jumps from the ground, horizontal speed is capped to their current maximum speed (predicted on the client too).");
-    r.register("lemni_entity_hibernation", "0", 0, "Scripted entities farther than lemni_entity_hibernation_distance from every player run their Lua Think only every lemni_entity_hibernation_interval seconds (entities keep their state, physics is not affected).");
+    r.register("lemni_entity_hibernation", "0", 0, "Scripted entities farther than lemni_entity_hibernation_distance from every player run their Lua Think only every lemni_entity_hibernation_interval seconds, and so do NPCs with nothing to do (entities keep their state, physics is not affected).");
     r.register("lemni_entity_hibernation_distance", "4000", 0, "Distance in units from the nearest player beyond which lemni_entity_hibernation slows entity Think.");
     r.register("lemni_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
     r.register_command("tps", 0, "Show the server tick rate over the last 1, 10 and 60 seconds and how long ticks take.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));

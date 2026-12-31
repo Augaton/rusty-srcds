@@ -90,7 +90,6 @@ pub struct Server {
     pub netprof_t0: std::time::Instant,
     cmd_cv: Option<(u64, CmdCv)>,
     cmd_fns: Option<(u64, mlua::Function, mlua::Function, usize)>,
-    near_buf: Vec<movement::Solid>,
     pub pas_cache: std::cell::RefCell<Vec<([f32; 3], i32)>>,
     pub pas_cm: std::cell::Cell<usize>,
     pub cvar_changes: Arc<parking_lot::Mutex<Vec<String>>>,
@@ -295,7 +294,6 @@ impl Server {
             netprof_t0: std::time::Instant::now(),
             cmd_cv: None,
             cmd_fns: None,
-            near_buf: Vec::new(),
             pas_cache: Default::default(),
             pas_cm: Default::default(),
             cvar_changes,
@@ -1546,7 +1544,6 @@ Server Number: {}
         let is_fake = self.clients.get(slot).is_none_or(|c| c.is_none());
         let mut changed = false;
         let mut falls: Vec<f32> = Vec::new();
-        let mut near: Vec<movement::Solid> = std::mem::take(&mut self.near_buf);
         let mut impulses: Vec<u8> = Vec::new();
         {
             let tick = self.net_tick as i32;
@@ -1766,8 +1763,8 @@ Server Number: {}
                     } else {
                         p.mv.touched = -1;
                         let tmv = Instant::now();
-                        movement::Mover::near_solids(&solids, &p.mv, &settings, ft * p.mv.lagged, &mut near);
-                        let local = movement::Mover::new(&cm, settings).with_solids(&near, slot as u32 + 1).with_extra(&disp_fn);
+                        let near = movement::Mover::near_solids(&solids, &p.mv, &settings, ft * p.mv.lagged);
+                        let local = movement::Mover::new(&cm, settings).with_solids(&solids, slot as u32 + 1).with_near(&near).with_extra(&disp_fn);
                         local.run_with(&mut p.mv, &c, &speeds, ft, maxspeed);
                         self.pdetail[11] += tmv.elapsed().as_secs_f64();
                         if p.mv.touched >= 0 && p.mv.touched != p.mv.ground_entity {
@@ -1836,8 +1833,6 @@ Server Number: {}
         }
         let sel = g.players.get_mut(slot).and_then(|p| p.as_mut()).and_then(|p| p.pending_select.take());
         drop(g);
-        near.clear();
-        self.near_buf = near;
         for imp in impulses {
             if let Some(rt) = &self.lua {
                 let _ = rt.call_global("__lemni_impulse", (idx, imp as i32));

@@ -933,6 +933,7 @@ void lj_record_ret(jit_State *J, BCReg rbase, ptrdiff_t gotresults)
     lj_record_stop(J, LJ_TRLINK_RETURN, 0);
     return;
   }
+pcall_ret:
   while (frame_ispcall(frame)) {  /* Immediately resolve pcall() returns. */
     BCReg cbase = (BCReg)frame_delta(frame);
     if (--J->framedepth <= 0)
@@ -969,6 +970,9 @@ void lj_record_ret(jit_State *J, BCReg rbase, ptrdiff_t gotresults)
     J->baseslot -= (BCReg)cbase;
     J->base -= cbase;
     frame = frame_prevd(frame);
+    /* A vararg function called by pcall(), like hook.Call: resolve that return, too. */
+    if (!lemni_ljoff(3) && frame_ispcall(frame))
+      goto pcall_ret;
   }
   if (frame_islua(frame)) {  /* Return to Lua frame. */
     BCIns callins = *(frame_pc(frame)-1);

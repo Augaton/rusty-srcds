@@ -141,8 +141,8 @@ pub struct Game {
     pub anti_esp: bool,
     pub esp_cache: crate::esp::EspCache,
     pub solid_cache: Option<(u32, Arc<movement::Solids>)>,
-    pub solid_ent_cache: std::sync::Mutex<Vec<Option<crate::trace::SolidEntry>>>,
-    pub touch_box_cache: Vec<Option<(u32, u32, Option<([f32; 3], [f32; 3])>)>>,
+    pub solid_memo: std::sync::Mutex<crate::trace::SolidMemo>,
+    pub touch_box_cache: Vec<Option<(u32, Option<([f32; 3], [f32; 3])>)>>,
     pub(crate) touch_roles: (u64, Vec<crate::mapsim::KnownTouchRole>),
     /// The first values of an entity of each class, with the state of the baselines they were read from.
     pub(crate) templates: HashMap<usize, (u64, Arc<Vec<Value>>)>,
@@ -236,7 +236,7 @@ impl Game {
             touch_roles: Default::default(),
             templates: Default::default(),
             touch_slots,
-            solid_ent_cache: Default::default(),
+            solid_memo: Default::default(),
             map_entities: std::collections::HashSet::new(),
             sounds: soundscript::SoundScripts::new(),
             sentences: crate::sentence::Sentences::default(),
@@ -658,6 +658,7 @@ impl GameEngine {
                 return crate::vehicle::veh_set(&mut g, idx, k, v);
             }
             "transmit" => {
+                g.world.touch(idx);
                 match v {
                     EVal::Int(m) if (0..=2).contains(&m) => {
                         g.transmit_override.insert(idx, m as u8);
@@ -1976,17 +1977,11 @@ impl Game {
         self.brush_solidity.remove(&idx);
         self.brush_faces.remove(&idx);
         self.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&idx);
-        if let Some(e) = self.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner()).get_mut(idx) {
-            *e = None;
-        }
         if let Some(e) = self.touch_box_cache.get_mut(idx) {
             *e = None;
         }
         if let Some(e) = self.touch_roles.1.get_mut(idx) {
             *e = Default::default();
-        }
-        if let Some(e) = self.cluster_cache.entries.get_mut(idx) {
-            *e = None;
         }
         self.anim.bone_cache.lock().remove(&idx);
     }
@@ -2034,7 +2029,7 @@ impl Game {
             }
         }
         st.stale = self.drop_stale_entity_state();
-        self.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner()).shrink_to_fit();
+        *self.solid_memo.get_mut().unwrap_or_else(|e| e.into_inner()) = Default::default();
         self.solid_cache = None;
         {
             let mut mc = self.anim.models.lock();
@@ -2497,9 +2492,7 @@ impl Game {
         }
         if !ok && self.world.ents.get(idx).map(|e| e.is_some()).unwrap_or(false) {
             self.ent_pos.entry(idx).or_insert([[0.0; 3]; 2])[1] = a;
-            if let Some(Some(e)) = self.solid_ent_cache.get_mut().unwrap().get_mut(idx) {
-                e.recheck = true;
-            }
+            self.world.touch(idx);
             self.world.spatial_gen += 1;
             return true;
         }

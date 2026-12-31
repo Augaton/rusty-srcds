@@ -1102,20 +1102,71 @@ pub fn movement_solids_cached(g: &mut Game) -> std::sync::Arc<movement::Solids> 
             return v.clone();
         }
     }
-    let v = std::sync::Arc::new(movement::Solids::from(movement_solids(g, 0)));
+    let v = std::sync::Arc::new(movement_solids(g));
     g.solid_cache = Some((g.world.tick, v.clone()));
     v
 }
 
-/// What an entity last gave to `movement_solids`, and the state it was computed from.
-#[derive(Clone)]
-pub struct SolidEntry {
-    serial: u32,
-    version: u32,
+/// What `movement_solids` knows of an entity other than a player.
+#[derive(Clone, Default)]
+struct KnownSolid {
+    /// From the state of its body and its angles.
     phys_key: u64,
     solid: Option<movement::Solid>,
-    /// Its body or its angles may have changed: compare `phys_key` again.
-    pub recheck: bool,
+    /// Its place in the grid of those that do not move, if it has one.
+    place: Option<usize>,
+}
+
+/// What `movement_solids` keeps from one call to the next, to only look at the entities that changed.
+#[derive(Default)]
+pub struct SolidMemo {
+    /// `World::changes` of each entity when it was last looked at.
+    seen: Vec<u32>,
+    known: Vec<KnownSolid>,
+    still: std::sync::Arc<movement::Grid>,
+    gone: std::sync::Arc<Vec<bool>>,
+    /// Entities whose solid is not the one in the grid.
+    moving: std::collections::BTreeSet<usize>,
+}
+
+impl SolidMemo {
+    fn set(&mut self, idx: usize, solid: Option<movement::Solid>) {
+        let same = |a: &movement::Solid, b: &movement::Solid| {
+            let shapes = match (&a.shape, &b.shape) {
+                (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y),
+                (x, y) => x.is_none() && y.is_none(),
+            };
+            shapes && (a.mins, a.maxs, a.brush, a.phys) == (b.mins, b.maxs, b.brush, b.phys)
+        };
+        let known = &mut self.known[idx];
+        if match (&known.solid, &solid) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        } {
+            return;
+        }
+        if let Some(place) = known.place.take() {
+            std::sync::Arc::make_mut(&mut self.gone)[place] = true;
+        }
+        if solid.is_some() {
+            self.moving.insert(idx);
+        } else {
+            self.moving.remove(&idx);
+        }
+        known.solid = solid;
+    }
+
+    /// Puts everything in a new grid.
+    fn settle(&mut self) {
+        let mut list = Vec::new();
+        for known in &mut self.known {
+            known.place = known.solid.is_some().then_some(list.len());
+            list.extend(known.solid.clone());
+        }
+        self.gone = std::sync::Arc::new(vec![false; list.len()]);
+        self.still = std::sync::Arc::new(list.into());
+        self.moving.clear();
+    }
 }
 
 struct SolidIdx {
@@ -1173,64 +1224,53 @@ fn vv(e: &world::Ent, p: usize) -> [f32; 3] {
     }
 }
 
-pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
-    let mut out = Vec::new();
+pub fn movement_solids(g: &Game) -> movement::Solids {
     let nplayers = g.players.len();
     let sidx = solid_index(g);
-    let avoid_team: Option<i32> = None;
-    let _ = avoid_team;
-    let mut cache = g.solid_ent_cache.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() < g.world.high_water {
-        cache.resize(g.world.high_water, None);
+    let mut players = Vec::new();
+    for idx in 1..g.world.high_water.min(nplayers + 1) {
+        let Some(e) = g.world.ents[idx].as_ref().filter(|e| !e.dontsend) else { continue };
+        let si = &sidx[e.class];
+        if g.players[idx - 1].is_none() || vi(e, si.life) != 0 || !solid_player(vi(e, si.solid_type), vi(e, si.solid_flags)) || crate::pvphys::ignores_players(vi(e, si.group)) {
+            continue;
+        }
+        if crate::vehicle::parent_of(&g.world, idx).is_some() {
+            continue;
+        }
+        let o = vv(e, si.origin);
+        let h = if vi(e, si.flags) & 2 != 0 { 36.0 } else { 72.0 };
+        players.push(movement::Solid { mins: [o[0] - 16.0, o[1] - 16.0, o[2]], maxs: [o[0] + 16.0, o[1] + 16.0, o[2] + h], brush: None, id: idx as u32, shape: None, phys: false });
     }
+    let mut memo = g.solid_memo.lock().unwrap_or_else(|e| e.into_inner());
+    let memo = &mut *memo;
+    let hw = g.world.high_water.max(memo.seen.len());
+    memo.seen.resize(hw, 0);
+    memo.known.resize(hw, Default::default());
+    let mut changed: Vec<usize> = (nplayers + 1..hw).filter(|&i| memo.seen[i] != g.world.changes[i]).collect();
     if let Some(ph) = g.phys.as_ref() {
+        // Its body or its angles may have changed.
         ph.world.drain_touched(|idx| {
-            if let Some(Some(e)) = cache.get_mut(idx) {
-                e.recheck = true;
+            if idx > nplayers && idx < hw && memo.seen[idx] == g.world.changes[idx] && g.world.ents[idx].as_ref().is_some_and(|e| memo.known[idx].phys_key != solid_phys_key(g, idx, e.serial)) {
+                changed.push(idx);
             }
         });
     }
-    let nocache = crate::game::nocache_k("solid");
-    for idx in 1..g.world.high_water {
-        if idx == viewer {
-            continue;
-        }
-        let Some(e) = g.world.ents[idx].as_ref() else { continue };
-        if e.dontsend {
-            continue;
-        }
-        let is_player = idx <= nplayers;
-        let si = &sidx[e.class];
-        if is_player {
-            if g.players[idx - 1].is_none() || vi(e, si.life) != 0 || !solid_player(vi(e, si.solid_type), vi(e, si.solid_flags)) || crate::pvphys::ignores_players(vi(e, si.group)) {
-                continue;
-            }
-            if crate::vehicle::parent_of(&g.world, idx).is_some() {
-                continue;
-            }
-            let o = vv(e, si.origin);
-            let h = if vi(e, si.flags) & 2 != 0 { 36.0 } else { 72.0 };
-            out.push(movement::Solid { mins: [o[0] - 16.0, o[1] - 16.0, o[2]], maxs: [o[0] + 16.0, o[1] + 16.0, o[2] + h], brush: None, id: idx as u32, shape: None, phys: false });
-            continue;
-        }
-        let mut key = None;
-        if let Some(c) = cache[idx].as_mut().filter(|c| c.serial == e.serial && c.version == e.version && !nocache) {
-            debug_assert!(c.recheck || c.phys_key == solid_phys_key(g, idx, e.serial), "entity {idx} changed without being touched");
-            if c.recheck {
-                key = Some(solid_phys_key(g, idx, e.serial));
-            }
-            if key.is_none_or(|k| k == c.phys_key) {
-                c.recheck = false;
-                out.extend(c.solid.clone());
-                continue;
-            }
-        }
-        let phys_key = key.unwrap_or_else(|| solid_phys_key(g, idx, e.serial));
-        let solid = solid_for(g, idx, e, si);
-        out.extend(solid.clone());
-        cache[idx] = Some(SolidEntry { serial: e.serial, version: e.version, phys_key, solid, recheck: false });
+    if crate::game::nocache_k("solid") {
+        changed = (nplayers + 1..hw).collect();
     }
-    out
+    for &idx in &changed {
+        memo.seen[idx] = g.world.changes[idx];
+        let e = g.world.ents[idx].as_ref().filter(|e| !e.dontsend);
+        memo.known[idx].phys_key = e.map_or(0, |e| solid_phys_key(g, idx, e.serial));
+        memo.set(idx, e.and_then(|e| solid_for(g, idx, e, &sidx[e.class])));
+    }
+    debug_assert!((nplayers + 1..hw).all(|i| g.world.ents[i].as_ref().is_none_or(|e| e.dontsend || memo.known[i].phys_key == solid_phys_key(g, i, e.serial))), "an entity changed without being touched");
+    // Those that came to rest go back to the grid, once there are enough of them.
+    if memo.moving.len() > 64 + changed.len() * 2 {
+        memo.settle();
+    }
+    players.extend(memo.moving.iter().filter_map(|&i| memo.known[i].solid.clone()));
+    movement::Solids::new(memo.still.clone(), memo.gone.clone(), players)
 }
 
 fn solid_phys_key(g: &Game, idx: usize, serial: u32) -> u64 {
@@ -1607,6 +1647,58 @@ mod tests {
         assert_eq!((along(-100.0, 1100.0), along(700.0, 1100.0)), (100, -1));
     }
 
+    #[test]
+    fn the_solids_that_are_remembered_follow_every_change() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 2);
+        g.players[0] = Some(crate::game::PlayerSlot::new(Default::default()));
+        let (player, prop) = (g.world.class_index("CGMOD_Player").unwrap(), g.world.class_index("CPhysicsProp").unwrap());
+        let mut seed = 3u32;
+        let mut random = move |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % n
+        };
+        let place = |g: &mut Game, idx: usize, x: f32| {
+            for (name, v) in [("m_vecOrigin", [x, 0.0, 0.0]), ("m_vecMins", [-16.0; 3]), ("m_vecMaxs", [16.0; 3])] {
+                g.world.set(idx, name, Value::Vector(v));
+            }
+            g.world.set(idx, "m_nSolidType", Value::Int(2));
+        };
+        g.world.spawn_at(1, player, None);
+        place(&mut g, 1, 0.0);
+        for idx in 10..400 {
+            g.world.spawn_at(idx, prop, None);
+            place(&mut g, idx, random(4000) as f32);
+        }
+        let mut settled = 0;
+        for round in 0..400 {
+            // Few changes, then many at once, then none.
+            for _ in 0..[random(4), 200, 0, 0][(round / 10) % 4] {
+                let idx = 10 + random(400) as usize;
+                match random(10) {
+                    0 => g.world.remove(idx),
+                    1 if g.world.ents[idx].is_none() => { g.world.spawn_at(idx, prop, None); }
+                    2 => g.world.set_dontsend(idx, random(2) == 0),
+                    3 => { g.world.set(idx, "m_usSolidFlags", Value::Int([0, FSOLID_NOT_SOLID][random(2) as usize])); }
+                    4 => { g.world.set(idx, "m_CollisionGroup", Value::Int([0, 1][random(2) as usize])); }
+                    5 => { g.world.set(idx, "m_angRotation", Value::Vector([0.0, random(360) as f32, 0.0])); }
+                    _ if g.world.ents[idx].is_some() => place(&mut g, idx, random(4000) as f32),
+                    _ => {}
+                }
+            }
+            place(&mut g, 1, round as f32);
+            let list = |s: movement::Solids| s.all().iter().map(|s| (s.id, s.mins, s.maxs, s.phys)).collect::<Vec<_>>();
+            let kept = list(movement_solids(&g));
+            settled += (g.solid_memo.lock().unwrap().moving.is_empty()) as usize;
+            // The same question with nothing remembered must give the same answer.
+            let memo = std::mem::take(&mut *g.solid_memo.lock().unwrap());
+            assert_eq!(kept, list(movement_solids(&g)), "round {round}");
+            *g.solid_memo.lock().unwrap() = memo;
+            assert!(kept.len() > 50 && kept[0].0 == 1, "round {round}: {} solids", kept.len());
+        }
+        assert!(settled > 0, "nothing ever came to rest");
+    }
+
     /// Each case is what stock does: how a player moves does not matter, only whether it is solid.
     #[test]
     fn a_player_in_noclip_is_met_like_any_other() {
@@ -1643,7 +1735,7 @@ mod tests {
                 let r = trace(&g, &TraceQuery { start: [0.0, -100.0, 40.0], end: [0.0, 100.0, 40.0], mins: [-half; 3], maxs: [half; 3], mask: 0x200_400B, ignore_world: true, ..Default::default() });
                 assert_eq!(r.entity == 1, met, "a trace {half} wide, {state:?}");
             }
-            assert_eq!(movement_solids(&g, 0).len(), met as usize, "somebody who walks, {state:?}");
+            assert_eq!(movement_solids(&g).all().len(), met as usize, "somebody who walks, {state:?}");
         }
     }
 

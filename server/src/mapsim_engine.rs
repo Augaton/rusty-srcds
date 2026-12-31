@@ -175,9 +175,7 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
             let EVal::Str(s) = v else { return Some(false) };
             g.classnames.insert(idx, s.clone());
             // What is remembered about the entity may depend on its class.
-            if let Some(e) = g.world.ents[idx].as_mut() {
-                e.version = e.version.wrapping_add(1);
-            }
+            g.world.touch(idx);
             Some(true)
         }
         "mapent" => {

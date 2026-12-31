@@ -46,14 +46,14 @@ fn geti(g: &Game, idx: usize, k: &str) -> i32 {
 }
 
 impl Game {
-    fn player_hull_stuck(&self, cm: &bsp::CollisionModel, solids: &[movement::Solid], slot: usize, origin: [f32; 3], ducked: bool) -> bool {
+    fn player_hull_stuck(&self, cm: &bsp::CollisionModel, solids: &movement::Solids, slot: usize, origin: [f32; 3], ducked: bool) -> bool {
         let d = self.dispcol.clone();
         let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| d.as_ref().and_then(|d| d.sweep_player(s, e, mn, mx));
         let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn).with_hulls(self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.hulls).unwrap_or(movement::DEFAULT_HULLS));
         m.stuck_at(origin, ducked)
     }
 
-    fn player_trace_up(&self, cm: &bsp::CollisionModel, solids: &[movement::Solid], slot: usize, start: [f32; 3], end: [f32; 3], ducked: bool) -> [f32; 3] {
+    fn player_trace_up(&self, cm: &bsp::CollisionModel, solids: &movement::Solids, slot: usize, start: [f32; 3], end: [f32; 3], ducked: bool) -> [f32; 3] {
         let d = self.dispcol.clone();
         let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| d.as_ref().and_then(|d| d.sweep_player(s, e, mn, mx));
         let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn).with_hulls(self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.hulls).unwrap_or(movement::DEFAULT_HULLS));
@@ -240,7 +240,7 @@ impl Game {
             let mut origin = abs;
             let mut vel = mv.velocity;
             if frozen {
-                let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self, 0));
+                let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self));
                 if !self.player_hull_stuck(&cm, s, slot, abs, ducked) {
                     self.phys.as_mut().unwrap().world.player_teleport(body, abs);
                 }
@@ -265,7 +265,7 @@ impl Game {
                 finish(self);
                 continue;
             }
-            let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self, 0));
+            let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self));
             if reconcile {
                 if touched || phys_ground {
                     if delta_v >= max_v && !phys_ground {

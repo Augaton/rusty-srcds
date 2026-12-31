@@ -20,10 +20,11 @@ pub(crate) const TOUCH_PROPERTIES: [&str; 8] = [
 ];
 
 /// What an entity brings to the touch test. Working it out reads eight properties, and most entities do not
-/// change between two ticks, so it is kept as long as `entity` (serial, version, dontsend) stays the same.
+/// change between two ticks, so it is kept until the entity changes.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct KnownTouchRole {
-    entity: (u32, u32, bool),
+    /// `World::changes` of the entity at that time.
+    changes: u32,
     role: TouchRole,
 }
 
@@ -376,9 +377,9 @@ impl Game {
         }
         roles.resize(hw.max(roles.len()), KnownTouchRole::default());
         for idx in 1..hw {
-            let Some(e) = self.world.ents[idx].as_ref() else { continue };
             let known = roles[idx];
-            if known.entity == (e.serial, e.version, e.dontsend) {
+            let changes = self.world.changes[idx];
+            if known.changes == changes {
                 match known.role {
                     TouchRole::Unknown => {}
                     TouchRole::Nothing => continue,
@@ -388,6 +389,10 @@ impl Game {
                     }
                 }
             }
+            let Some(e) = self.world.ents[idx].as_ref() else {
+                roles[idx] = KnownTouchRole { changes, role: TouchRole::Nothing };
+                continue;
+            };
             let sl = &self.touch_slots[e.class];
             let gi = |k: usize| match e.values.get(sl[k]) {
                 Some(Value::Int(v)) => *v,
@@ -415,7 +420,7 @@ impl Game {
                 cand.push((idx, gv(5), 128.0));
                 continue;
             }
-            roles[idx] = KnownTouchRole { entity: (e.serial, e.version, e.dontsend), role: TouchRole::Nothing };
+            roles[idx] = KnownTouchRole { changes, role: TouchRole::Nothing };
             let solid = gi(3);
             if solid == 0 {
                 continue;
@@ -474,12 +479,12 @@ impl Game {
                 if !triggers.iter().any(|(t, mn, mx, _, _)| *t != idx && (0..3).all(|k| o[k] + r >= mn[k] && o[k] - r <= mx[k])) {
                     continue;
                 }
-                let (ser, lc) = self.world.ents[idx].as_ref().map(|e| (e.serial, e.version)).unwrap_or((0, 0));
+                let changes = self.world.changes[idx];
                 let parented = idx > np && self.world.ents[idx].as_ref().is_some_and(|e| {
                     let def = &self.world.reg.classes[e.class];
                     def.index.get("moveparent").and_then(|&pi| e.values.get(pi)).is_some_and(|v| matches!(v, Value::Int(h) if handle_idx(*h).is_some()))
                 });
-                let cached = if parented || crate::game::nocache_k("touch") { None } else { self.touch_box_cache.get(idx).copied().flatten().filter(|c| c.0 == ser && c.1 == lc).map(|c| c.2) };
+                let cached = if parented || crate::game::nocache_k("touch") { None } else { self.touch_box_cache.get(idx).copied().flatten().filter(|c| c.0 == changes).map(|c| c.1) };
                 let tb = match cached {
                     Some(b) => b,
                     None => {
@@ -487,7 +492,7 @@ impl Game {
                         if self.touch_box_cache.len() <= idx {
                             self.touch_box_cache.resize(idx + 1, None);
                         }
-                        self.touch_box_cache[idx] = Some((ser, lc, b));
+                        self.touch_box_cache[idx] = Some((changes, b));
                         b
                     }
                 };

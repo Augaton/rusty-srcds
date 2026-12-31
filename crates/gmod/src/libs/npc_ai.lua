@@ -1721,7 +1721,7 @@ function AI.set_sched(st, name, now)
 	local d = AI.get_sched(st, name)
 	if st.cur and st.cur.task_running then AI.end_task(st) end
 	st.cur = { def = d, name = d.name, ti = 1, started = false, t0 = now }
-	st.fail_sched = nil
+	st.fail_sched, st.rest_until = nil, nil
 	st.task_failed = nil
 	st.tol = nil
 	st.firing = false

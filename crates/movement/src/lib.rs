@@ -48,15 +48,15 @@ pub struct Solid {
     pub phys: bool,
 }
 
-/// Side of a grid cell of `Solids`, in units.
+/// Side of a cell of `Grid`, in units.
 const CELL: f32 = 256.0;
 const GRID_MAX: usize = 128;
 /// Solids over more cells than this are looked at for every query instead.
 const WIDE: usize = 16;
 
-/// The solids of a tick with a grid over them, so that each player command only looks at the ones around it.
+/// Solids with a grid over them, so that each player command only looks at the ones around it.
 #[derive(Default)]
-pub struct Solids {
+pub struct Grid {
     list: Vec<Solid>,
     origin: [f32; 2],
     size: [usize; 2],
@@ -66,16 +66,9 @@ pub struct Solids {
     wide: Vec<u32>,
 }
 
-impl std::ops::Deref for Solids {
-    type Target = [Solid];
-    fn deref(&self) -> &[Solid] {
-        &self.list
-    }
-}
-
-impl From<Vec<Solid>> for Solids {
+impl From<Vec<Solid>> for Grid {
     fn from(list: Vec<Solid>) -> Self {
-        let mut s = Solids { list, ..Default::default() };
+        let mut s = Grid { list, ..Default::default() };
         if s.list.len() < 32 {
             return s;
         }
@@ -90,7 +83,7 @@ impl From<Vec<Solid>> for Solids {
             return s;
         }
         s.origin = lo;
-        s.size = [0, 1].map(|k| (((hi[k] - lo[k]) / CELL) as usize + 1).min(GRID_MAX));
+        s.size = [0, 1].map(|k| ((hi[k] - lo[k]) / CELL).min((GRID_MAX - 1) as f32) as usize + 1);
         let spans: Vec<Option<[usize; 4]>> = s
             .list
             .iter()
@@ -123,7 +116,11 @@ impl From<Vec<Solid>> for Solids {
     }
 }
 
-impl Solids {
+impl Grid {
+    pub fn list(&self) -> &[Solid] {
+        &self.list
+    }
+
     /// Cells under a box: first x, first y, last x, last y. What is outside the grid counts as its border cells,
     /// for solids and for queries alike, so nothing is missed.
     fn span(&self, mins: [f32; 3], maxs: [f32; 3]) -> [usize; 4] {
@@ -131,25 +128,67 @@ impl Solids {
         [c(mins[0], 0), c(mins[1], 1), c(maxs[0], 0), c(maxs[1], 1)]
     }
 
-    /// Copies the solids that touch the box to `out`, in the order of the list.
-    fn collect(&self, lo: [f32; 3], hi: [f32; 3], out: &mut Vec<Solid>) {
-        let touches = |sd: &Solid| (0..3).all(|k| sd.maxs[k] >= lo[k] && sd.mins[k] <= hi[k]);
+    /// Adds to `out` the places in the list of the solids that touch the box, in no order and with repeats.
+    fn collect(&self, lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>) {
+        let touches = |n: &u32| {
+            let sd = &self.list[*n as usize];
+            (0..3).all(|k| sd.maxs[k] >= lo[k] && sd.mins[k] <= hi[k])
+        };
         if self.start.is_empty() || lo.iter().chain(&hi).any(|v| v.is_nan()) {
-            out.extend(self.list.iter().filter(|sd| touches(sd)).cloned());
+            out.extend((0..self.list.len() as u32).filter(touches));
             return;
         }
         let c = self.span(lo, hi);
-        let mut found: Vec<u32> = self.wide.iter().copied().filter(|&n| touches(&self.list[n as usize])).collect();
+        out.extend(self.wide.iter().copied().filter(touches));
         for y in c[1]..=c[3] {
             let row = y * self.size[0];
             let cells = self.start[row + c[0]] as usize..self.start[row + c[2] + 1] as usize;
-            found.extend(self.cells[cells].iter().copied().filter(|&n| touches(&self.list[n as usize])));
+            out.extend(self.cells[cells].iter().copied().filter(touches));
         }
-        found.sort_unstable();
-        found.dedup();
-        out.extend(found.iter().map(|&n| self.list[n as usize].clone()));
     }
 }
+
+/// The solids of a tick. Most of them did not move since the last one.
+#[derive(Default)]
+pub struct Solids {
+    /// Shared from one tick to the next.
+    still: std::sync::Arc<Grid>,
+    /// By place in the list of `still`: moved or removed since that grid was made.
+    gone: std::sync::Arc<Vec<bool>>,
+    moving: Grid,
+}
+
+impl From<Vec<Solid>> for Solids {
+    fn from(list: Vec<Solid>) -> Self {
+        Solids { moving: list.into(), ..Default::default() }
+    }
+}
+
+impl Solids {
+    pub fn new(still: std::sync::Arc<Grid>, gone: std::sync::Arc<Vec<bool>>, moving: Vec<Solid>) -> Self {
+        Solids { still, gone, moving: moving.into() }
+    }
+
+    /// The solids that touch the box, in the order of their numbers.
+    pub fn touching(&self, lo: [f32; 3], hi: [f32; 3]) -> Vec<&Solid> {
+        let (mut still, mut moving) = (Vec::new(), Vec::new());
+        self.still.collect(lo, hi, &mut still);
+        self.moving.collect(lo, hi, &mut moving);
+        let still = still.iter().map(|&n| n as usize).filter(|&n| !self.gone[n]).map(|n| &self.still.list[n]);
+        let mut found: Vec<&Solid> = still.chain(moving.iter().map(|&n| &self.moving.list[n as usize])).collect();
+        found.sort_unstable_by_key(|sd| sd.id);
+        found.dedup_by_key(|sd| sd.id);
+        found
+    }
+
+    /// All of them, in the order of their numbers.
+    pub fn all(&self) -> Vec<&Solid> {
+        self.touching([f32::NEG_INFINITY; 3], [f32::INFINITY; 3])
+    }
+}
+
+/// The lowest and the highest corner of the box that `Mover::near_solids` looked in.
+pub type NearBox = ([f32; 3], [f32; 3]);
 
 const MAX_CLIP_PLANES: usize = 5;
 const NON_JUMP_VELOCITY: f32 = 140.0;
@@ -387,7 +426,9 @@ pub struct Mover<'a> {
     pub mins: [f32; 3],
     pub maxs: [f32; 3],
     pub mask: i32,
-    pub solids: &'a [Solid],
+    solids: Option<&'a Solids>,
+    /// The solids that touch a box, found once for all the traces that stay in it.
+    near: Option<(NearBox, &'a [&'a Solid])>,
     pub skip: u32,
     pub extra: Option<&'a ExtraTrace>,
     pub hulls: [[f32; 3]; 4],
@@ -447,7 +488,7 @@ struct Ctx<'c> {
 
 impl<'a> Mover<'a> {
     pub fn new(cm: &'a CollisionModel, s: Settings) -> Self {
-        Self { cm, s, mins: [-16.0, -16.0, 0.0], maxs: HULL_STAND, mask: bsp::MASK_PLAYERSOLID, solids: &[], skip: u32::MAX, extra: None, hulls: DEFAULT_HULLS }
+        Self { cm, s, mins: [-16.0, -16.0, 0.0], maxs: HULL_STAND, mask: bsp::MASK_PLAYERSOLID, solids: None, near: None, skip: u32::MAX, extra: None, hulls: DEFAULT_HULLS }
     }
 
     pub fn with_hulls(mut self, hulls: [[f32; 3]; 4]) -> Self {
@@ -489,24 +530,24 @@ impl<'a> Mover<'a> {
         m.trace(start, end)
     }
 
-    pub fn near_solids(solids: &Solids, st: &MoveState, s: &Settings, frametime: f32, out: &mut Vec<Solid>) {
-        out.clear();
-        let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        let speed = len(st.velocity).max(s.maxvelocity * 1.7321) + len(st.base_velocity);
-        let r = speed * frametime.max(0.0) * 2.0 + s.stepsize * 2.0 + 64.0;
+    /// The solids around a player, for `with_near`. The box is only a guess of how far one command goes: the traces
+    /// that leave it look for theirs.
+    pub fn near_solids<'s>(solids: &'s Solids, st: &MoveState, s: &Settings, frametime: f32) -> (NearBox, Vec<&'s Solid>) {
+        let r = (len(st.velocity) + len(st.base_velocity)) * frametime.max(0.0) * 2.0 + s.stepsize * 2.0 + 32.0;
         let h = st.hulls;
         let ext = h[0][0].abs().max(h[0][1].abs()).max(h[1][0].abs()).max(h[1][1].abs()).max(16.0);
         let lo = [st.origin[0] - ext - r, st.origin[1] - ext - r, st.origin[2] + h[0][2].min(0.0) - r];
         let hi = [st.origin[0] + ext + r, st.origin[1] + ext + r, st.origin[2] + h[1][2].max(HULL_STAND[2]) + r];
-        solids.collect(lo, hi, out);
+        ((lo, hi), solids.touching(lo, hi))
     }
 
-    pub fn with_solids(mut self, solids: &'a [Solid], skip: u32) -> Self {
-        self.solids = solids;
-        self.skip = skip;
-        self
+    pub fn with_near(self, near: &'a (NearBox, Vec<&'a Solid>)) -> Self {
+        Self { near: Some((near.0, &near.1)), ..self }
     }
 
+    pub fn with_solids(self, solids: &'a Solids, skip: u32) -> Self {
+        Self { solids: Some(solids), skip, ..self }
+    }
 
     fn trace(&self, start: [f32; 3], end: [f32; 3]) -> bsp::TraceResult {
         self.trace_mask(start, end, self.mask)
@@ -516,11 +557,11 @@ impl<'a> Mover<'a> {
         self.trace_mask_ent(start, end, mask).0
     }
 
-    fn trace_ent(&self, start: [f32; 3], end: [f32; 3]) -> (bsp::TraceResult, Option<usize>) {
+    fn trace_ent(&self, start: [f32; 3], end: [f32; 3]) -> (bsp::TraceResult, Option<&'a Solid>) {
         self.trace_mask_ent(start, end, self.mask)
     }
 
-    fn trace_mask_ent(&self, start: [f32; 3], end: [f32; 3], mask: i32) -> (bsp::TraceResult, Option<usize>) {
+    fn trace_mask_ent(&self, start: [f32; 3], end: [f32; 3], mask: i32) -> (bsp::TraceResult, Option<&'a Solid>) {
         let mut r = self.cm.trace(start, end, self.mins, self.maxs, mask);
         if let Some(x) = self.extra {
             if !r.allsolid && mask & bsp::CONTENTS_SOLID != 0 {
@@ -542,13 +583,19 @@ impl<'a> Mover<'a> {
                 }
             }
         }
-        if self.solids.is_empty() || r.allsolid {
-            return (r, None);
-        }
+        let Some(all) = self.solids.filter(|_| !r.allsolid) else { return (r, None) };
         let lo = [start[0].min(end[0]) + self.mins[0], start[1].min(end[1]) + self.mins[1], start[2].min(end[2]) + self.mins[2]];
         let hi = [start[0].max(end[0]) + self.maxs[0], start[1].max(end[1]) + self.maxs[1], start[2].max(end[2]) + self.maxs[2]];
-        let mut best_ent: Option<usize> = None;
-        for (si, sd) in self.solids.iter().enumerate() {
+        let found;
+        let solids = match self.near {
+            Some(((nlo, nhi), near)) if (0..3).all(|k| lo[k] >= nlo[k] && hi[k] <= nhi[k]) => near,
+            _ => {
+                found = all.touching(lo, hi);
+                &found
+            }
+        };
+        let mut best_ent: Option<&'a Solid> = None;
+        for &sd in solids {
             if sd.id == self.skip || (0..3).any(|k| sd.maxs[k] < lo[k] || sd.mins[k] > hi[k]) {
                 continue;
             }
@@ -577,7 +624,7 @@ impl<'a> Mover<'a> {
                     if all {
                         r.allsolid = true;
                         r.fraction = 0.0;
-                        best_ent = Some(si);
+                        best_ent = Some(sd);
                     }
                     continue;
                 }
@@ -585,7 +632,7 @@ impl<'a> Mover<'a> {
                     r.fraction = f;
                     r.normal = n;
                     r.contents = bsp::CONTENTS_SOLID;
-                    best_ent = Some(si);
+                    best_ent = Some(sd);
                 }
             }
         }
@@ -596,9 +643,9 @@ impl<'a> Mover<'a> {
     }
 
     fn ground_entity_at(&self, origin: [f32; 3]) -> i32 {
-        let (t, si) = self.trace_ent(origin, [origin[0], origin[1], origin[2] - 2.0]);
+        let (t, sd) = self.trace_ent(origin, [origin[0], origin[1], origin[2] - 2.0]);
         if t.fraction < 1.0 && !t.allsolid {
-            if let Some(sd) = si.and_then(|i| self.solids.get(i)) {
+            if let Some(sd) = sd {
                 if sd.brush.is_none() {
                     return sd.id as i32;
                 }
@@ -607,8 +654,8 @@ impl<'a> Mover<'a> {
         0
     }
 
-    fn note_touch(&self, c: &mut Ctx, si: Option<usize>) {
-        if let Some(sd) = si.and_then(|i| self.solids.get(i)) {
+    fn note_touch(&self, c: &mut Ctx, sd: Option<&Solid>) {
+        if let Some(sd) = sd {
             if sd.phys {
                 c.st.touched = sd.id as i32;
             }
@@ -1475,6 +1522,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_solid_lost_at_the_end_of_the_numbers_does_not_break_the_grid() {
+        let at = |id: u32, x: f32| Solid { mins: [x, 0.0, 0.0], maxs: [x + 32.0, 32.0, 72.0], brush: None, id, shape: None, phys: false };
+        for far in [1e10, 1e30, -1e30, f32::MAX / 4.0] {
+            let mut list: Vec<Solid> = (0..40).map(|i| at(i, i as f32 * 100.0)).collect();
+            list.push(at(40, far));
+            let found: Vec<u32> = Solids::from(list).touching([190.0, 0.0, 0.0], [260.0, 10.0, 10.0]).iter().map(|s| s.id).collect();
+            assert_eq!(found, [2]);
+        }
+    }
+
+    #[test]
     fn grid_finds_the_same_solids_as_a_full_scan() {
         // A small linear generator: no dependency, and the same cases every time.
         let mut seed = 7u64;
@@ -1493,17 +1551,87 @@ mod tests {
         }
         for n in [0, 5, 31, 32, 900] {
             let part = list[..n].to_vec();
-            let grid = Solids::from(part.clone());
+            // One in three moves, and one in four of the others was elsewhere when the grid was made.
+            let (moving, mut still): (Vec<Solid>, Vec<Solid>) = part.iter().cloned().partition(|s| s.id % 3 == 0);
+            let gone: Vec<bool> = still.iter().map(|s| s.id % 4 == 0).collect();
+            let back: Vec<Solid> = still.iter().filter(|s| s.id % 4 == 0).cloned().collect();
+            still.iter_mut().filter(|s| s.id % 4 == 0).for_each(|s| (s.mins, s.maxs) = ([-9000.0; 3], [-8000.0; 3]));
+            let mut moving = [moving, back].concat();
+            moving.sort_by_key(|s| s.id);
+            let two = Solids::new(std::sync::Arc::new(still.into()), gone.into(), moving);
+            let one = Solids::from(part.clone());
             for q in 0..300 {
                 let at = [rnd(20000.0) - 10000.0, rnd(20000.0) - 10000.0, rnd(2000.0)];
                 let r = if q % 10 == 0 { 60000.0 } else { 300.0 };
                 let (lo, hi) = (at.map(|v| v - r), at.map(|v| v + r));
-                let mut found = Vec::new();
-                grid.collect(lo, hi, &mut found);
                 let want: Vec<u32> = part.iter().filter(|s| (0..3).all(|k| s.maxs[k] >= lo[k] && s.mins[k] <= hi[k])).map(|s| s.id).collect();
-                assert_eq!(found.iter().map(|s| s.id).collect::<Vec<_>>(), want);
+                for solids in [&one, &two] {
+                    assert_eq!(solids.touching(lo, hi).iter().map(|s| s.id).collect::<Vec<_>>(), want);
+                }
+            }
+            assert_eq!((one.all().len(), two.all().len()), (n, n));
+        }
+    }
+
+    #[test]
+    fn a_move_is_the_same_with_only_the_solids_around() {
+        // An empty map: one plane, one node, and one leaf without brushes.
+        let mut map = vec![0u8; 1036];
+        map[..4].copy_from_slice(b"VBSP");
+        map[4] = 20;
+        let (mut plane, mut node) = (vec![0u8; 20], vec![0u8; 32]);
+        plane[8..12].copy_from_slice(&1f32.to_le_bytes());
+        node[4..12].fill(0xff);
+        for (lump, data) in [(1, plane), (5, node), (10, vec![0u8; 56]), (14, vec![0u8; 48])] {
+            let head: Vec<u8> = [map.len() as i32, data.len() as i32].iter().flat_map(|v| v.to_le_bytes()).collect();
+            map[8 + lump * 16..16 + lump * 16].copy_from_slice(&head);
+            map.extend(data);
+        }
+        let cm = CollisionModel::from_bsp(&bsp::Bsp::from_bytes(map).unwrap()).unwrap();
+        let floor = |s: [f32; 3], e: [f32; 3], mins: [f32; 3], _: [f32; 3]| {
+            let (a, b) = (s[2] + mins[2], e[2] + mins[2]);
+            (a < 0.0 || b < 0.0).then(|| (((a - 0.03) / (a - b)).clamp(0.0, 1.0), [0.0, 0.0, 1.0], a < 0.0))
+        };
+        let mut seed = 11u64;
+        let mut rnd = |n: f32| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 40) as f32 / (1u64 << 24) as f32 * n
+        };
+        let mut list = Vec::new();
+        for id in 100..400u32 {
+            let mins = [rnd(2400.0) - 1200.0, rnd(2400.0) - 1200.0, if id % 4 == 0 { 40.0 } else { 0.0 }];
+            list.push(Solid { mins, maxs: [mins[0] + 8.0 + rnd(60.0), mins[1] + 8.0 + rnd(60.0), mins[2] + 4.0 + rnd(60.0)], brush: None, id, shape: None, phys: id % 2 == 0 });
+        }
+        let all = Solids::from(list);
+        let (s, speeds) = (Settings::default(), PlayerSpeeds::default());
+        let plain = Mover::new(&cm, s).with_extra(&floor).with_solids(&all, 1);
+        let mut touched = 0;
+        for player in 0..40 {
+            let mut st = MoveState { origin: [rnd(2000.0) - 1000.0, rnd(2000.0) - 1000.0, 130.0], ..Default::default() };
+            for tick in 0..200 {
+                if st.origin.iter().any(|v| v.abs() > 1100.0) {
+                    st = MoveState { origin: [rnd(2000.0) - 1000.0, rnd(2000.0) - 1000.0, 130.0], ..Default::default() };
+                } else if tick % 50 == 40 {
+                    let v = if tick < 100 { 600.0 } else { 6000.0 };
+                    st.velocity = [rnd(v) - v / 2.0, rnd(v) - v / 2.0, rnd(v / 4.0)];
+                }
+                let buttons = [0, 0, IN_JUMP, IN_DUCK][rnd(4.0) as usize % 4];
+                let cmd = UserCmd { forwardmove: 10000.0, sidemove: rnd(20000.0) - 10000.0, buttons, viewangles: [0.0, player as f32 * 9.0 + tick as f32, 0.0], ..Default::default() };
+                let mut want = st;
+                want.touched = -1;
+                let start = want;
+                plain.run(&mut want, &cmd, &speeds, 0.015);
+                // The second box is too small on purpose: every trace leaves it.
+                for near in [Mover::near_solids(&all, &start, &s, 0.015), ((start.origin, start.origin), Vec::new())] {
+                    let mut got = start;
+                    Mover::new(&cm, s).with_extra(&floor).with_solids(&all, 1).with_near(&near).run(&mut got, &cmd, &speeds, 0.015);
+                    assert_eq!(format!("{got:?}"), format!("{want:?}"), "player {player}, tick {tick}");
+                }
+                touched += (want.touched > 0 || want.ground_entity > 0) as u32;
+                st = want;
             }
         }
+        assert!(touched > 200, "the players met {touched} solids");
     }
 
     fn cm() -> Option<CollisionModel> {
@@ -1560,7 +1688,7 @@ mod tests {
     #[test]
     fn blocked_by_solid_and_ducks() {
         let Some(cm) = cm() else { return };
-        let solids = [Solid { mins: [-400.0, -100.0, -12288.0], maxs: [-380.0, 100.0, -12200.0], brush: None, id: 5, shape: None, phys: false }];
+        let solids = Solids::from(vec![Solid { mins: [-400.0, -100.0, -12288.0], maxs: [-380.0, 100.0, -12200.0], brush: None, id: 5, shape: None, phys: false }]);
         let m = Mover::new(&cm, Settings::default()).with_solids(&solids, 1);
         let mut st = MoveState { origin: [-512.0, 0.0, -12287.0], ..Default::default() };
         let sp = PlayerSpeeds::default();

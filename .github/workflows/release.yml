@@ -47,10 +47,12 @@ jobs:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: rustup update stable && rustup default stable
+      - run: rustup update stable && rustup default stable && rustup component add llvm-tools
       - if: matrix.name == 'linux'
         run: pip install --user --break-system-packages ziglang==0.17.1 cargo-zigbuild==0.25.1
-      - run: python dist/package.py "$RUNNER_TEMP/out" --skip=${{ matrix.skip }}
+      - name: Record what a busy server executes
+        run: python dist/pgo.py "$RUNNER_TEMP/server.profdata" "$RUNNER_TEMP/server"
+      - run: LEMNI_PGO_PROFILE="$RUNNER_TEMP/server.profdata" python dist/package.py "$RUNNER_TEMP/out" --skip=${{ matrix.skip }}
       - name: Start the packaged server
         run: python dist/live_check.py "$RUNNER_TEMP/out/${{ matrix.name }}.zip" "$RUNNER_TEMP/server"
       - uses: actions/upload-artifact@v4

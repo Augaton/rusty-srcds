@@ -50,7 +50,9 @@ cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
 
 `python dist/package.py release` собирает обе системы и создаёт `windows.zip`, `linux.zip` и `version.txt` (сборку для Linux, описанную выше, он делает сам). Укажите в `LEMNI_SIGNING_KEY` путь к файлу ключа, чтобы подписать пакеты (`windows.zip.sig`, `linux.zip.sig`). Инструмент подписи находится в `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Серверы устанавливают только пакеты, подписанные ключом, открытая часть которого указана как `RELEASE_PUBLIC_KEY` в `server/src/updater.rs`.
 
-Версии публикует GitHub Actions ([release.yml](../../.github/workflows/release.yml)). Измените версию в `Cargo.toml`, напишите `patch-notes/X.Y.Z.md` и отправьте тег `vX.Y.Z`: обе системы собираются, тестируются, подписываются секретом `RELEASE_SIGNING_KEY` и публикуются. Серверы с `auto_update = true` устанавливают новую версию оттуда.
+Компилятор создаёт сервер, который тратит примерно на 8 % меньше процессорного времени, если знает, что выполняет загруженный сервер. `python dist/pgo.py server.profdata <папка>` записывает это: он собирает сервер, который считает выполняемый код, скачивает содержимое игры в папку и 90 секунд проигрывает сцену с 40 игроками. Затем соберите сервер командой `LEMNI_PGO_PROFILE=server.profdata python dist/package.py release`. Профиль подходит только к тем исходникам, с которыми он записан. Нужен `rustup component add llvm-tools`, и каждая система записывает свой профиль.
+
+Версии публикует GitHub Actions ([release.yml](../../.github/workflows/release.yml)). Измените версию в `Cargo.toml`, напишите `patch-notes/X.Y.Z.md` и отправьте тег `vX.Y.Z`: обе системы записывают профиль, затем собираются, тестируются, подписываются секретом `RELEASE_SIGNING_KEY` и публикуются. Серверы с `auto_update = true` устанавливают новую версию оттуда.
 
 Некоторым тестам и примерам нужны файлы игры Garry's Mod. Они берут их из относительной папки `garrysmod` или из переменной окружения `GMOD_DIR`, где это поддерживается.
 

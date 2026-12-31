@@ -3482,7 +3482,7 @@ end
 local function sched_start(st, id, now)
 	local s = { id = id, t0 = now }
 	st.sched = s
-	st.had_sched = true
+	st.had_sched, st.rest_until = true, nil
 	call_ent(st.e, "StartEngineSchedule", id)
 	if id == 1 or id == 9 or id == 5 or id == 8 or id == 15 or id == 12 or id == 14 or id == 20 then
 		s.until_t = now + 1 + random() * 2
@@ -3832,6 +3832,20 @@ local function auto_advance(st, dt)
 end
 
 local CVARS_MADE = false
+-- Nothing to do before something happens to it: no enemy, no way to go, no gesture under way.
+function E.npc_at_rest(st)
+	return st.onground and not (st.moving or st.pvel or st.firing or st.attack or st.vphys or st.fly or st.dropfloor or st.scene_until or IsValid(st.enemy))
+end
+-- lemni_entity_hibernation and lemni.SetHibernation: whether an NPC at rest can wait for the next interval.
+function E.npc_far(st, humans, d2)
+	local policy = E.hib_policy[st.e] or E.hib_class[st.class]
+	if policy or not d2 then return policy == 2 end
+	local o = st.e:GetPos()
+	for i = 1, #humans do
+		if o:DistToSqr(humans[i]) <= d2 then return false end
+	end
+	return true
+end
 local function npc_frame(now)
 	if not CVARS_MADE then
 		CVARS_MADE = true
@@ -3849,6 +3863,11 @@ local function npc_frame(now)
 	-- NPCs that spawn together would all think in the same tick, ten times per second. Like stock
 	-- (ai_rebalance_thinks), each tick takes its share and the others wait for the next one.
 	local turns = max(4, math.ceil(npcs * dt / 0.1) + 1)
+	local d2, humans = E.hib_d2, nil
+	if d2 or next(E.hib_policy) or next(E.hib_class) then
+		humans = {}
+		for _, p in ipairs(player.GetHumans()) do humans[#humans + 1] = p:GetPos() end
+	end
 	for _, i in ipairs(keys) do
 		local st = ANIM[i]
 		local e = st and st.e
@@ -3858,7 +3877,11 @@ local function npc_frame(now)
 			ANIM[i] = nil
 			NPCS[i] = nil
 		elseif st.npc then
-			if not st.dead then
+			if humans and now < (st.rest_until or 0) and not st.dead and E.npc_at_rest(st) then
+				st.rest_from = st.rest_from or now - dt
+			elseif not st.dead then
+				local step = dt
+				if st.rest_from then step, st.rest_from = now - st.rest_from, nil end
 				if now >= st.next_think and turns > 0 then
 					turns = turns - 1
 					st.next_think = now + 0.1
@@ -3869,12 +3892,13 @@ local function npc_frame(now)
 						local ok, err = pcall(think, st, now)
 						if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 					end
+					if humans and valid(e) and E.npc_at_rest(st) and E.npc_far(st, humans, d2) then st.rest_until = now + (E.hib_iv or 1) end
 				end
 				if not disabled then
-					local ok, err = pcall(npc_tick, st, now, dt)
+					local ok, err = pcall(npc_tick, st, now, min(step, 0.1))
 					if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 				end
-				anim_tick(st, dt)
+				anim_tick(st, step)
 			end
 		elseif auto_advance(st, dt) then
 			if st.autoadv then anim_tick(st, dt) else st.autoadv = true end
@@ -3939,6 +3963,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if st and st.e == self and valid(self) then
 		if st.npc then
 			if st.dead then return false end
+			st.rest_until = nil
 			if st.scripted then
 				local hp = self:Health()
 				local r = call_ent(self, "OnTakeDamage", dmg)
@@ -3973,6 +3998,7 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	if st and st.e and valid(st.e) and not st.dead then
 		local li = string.lower(tostring(input or ""))
 		local e = st.e
+		st.rest_until = nil
 		if li == "sethealth" then
 			local h = tonumber(param)
 			if h then E.setint(idx, "health", floor(h)) if h <= 0 then local d = __lemni_newdmg() d:SetDamage(1) npc_die(st, d) end end

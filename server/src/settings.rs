@@ -206,7 +206,8 @@ auto_purge_minutes = 0
 entity_streaming = false
 entity_streaming_distance = 6000
 ; Scripted entities farther than entity_hibernation_distance from every player run their
-; Lua Think only every entity_hibernation_interval seconds (lemni_entity_hibernation).
+; Lua Think only every entity_hibernation_interval seconds, and so do NPCs with nothing to do
+; (lemni_entity_hibernation).
 entity_hibernation = false
 entity_hibernation_distance = 4000
 entity_hibernation_interval = 1
