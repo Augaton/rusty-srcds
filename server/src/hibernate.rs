@@ -80,7 +80,7 @@ impl Server {
                 gmod::set_net_listeners(false);
                 self.eng.ticks.clear();
                 self.eng.busy = 0.0;
-                if self.cvars.bool("lemni_trim_memory") {
+                if self.cvars.bool("rusty_trim_memory") {
                     crate::server::trim_memory();
                 }
             } else {

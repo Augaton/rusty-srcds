@@ -133,6 +133,33 @@ fn console_commands_follow_the_lua_state() {
     assert_eq!(first.rt.take_console_queue().len(), 0);
 }
 
+/// Addons made before 1.3.12 use the `lemni` library, and the variables that began with "lemni_".
+#[test]
+fn addons_with_the_old_names_go_on() {
+    let _alone = alone();
+    let cvars = cvar::Registry::new();
+    for (name, value) in [("rusty_perf", "0"), ("rusty_acoustics", "1")] {
+        cvars.register(name, value, 0, "");
+    }
+    let e = env("old_names", cvars.clone());
+    let (same, read, listed, unknown): (bool, String, String, bool) = e.run(
+        r#"
+        CHANGED = {}
+        cvars = { OnConVarChanged = function(name, _, new) CHANGED[#CHANGED + 1] = name .. "=" .. new end }
+        local all = lemni.Settings()
+        return lemni == rusty, lemni.GetSetting("lemni_acoustics") .. rusty.GetSetting("rusty_acoustics"), all.lemni_acoustics .. all.rusty_acoustics, lemni.GetSetting("lemni_nothing") == nil and lemni.GetSetting() == nil
+        "#,
+    );
+    assert!(same && unknown);
+    assert_eq!((read.as_str(), listed.as_str()), ("11", "11"));
+    e.run::<()>(r#"lemni.SetSetting("lemni_perf", 1)"#);
+    for line in e.rt.take_console_queue() {
+        cvars.execute(&line, &cvar::CommandContext::default());
+    }
+    assert_eq!(cvars.int("rusty_perf"), 1);
+    assert_eq!(e.run::<f64>(r#"return GetConVarNumber("lemni_perf")"#), 1.0);
+}
+
 #[test]
 fn files_stay_in_the_data_folder() {
     let _alone = alone();
@@ -365,7 +392,7 @@ fn modules_set_the_hibernation_of_an_entity() {
     let set: mlua::Function = ienv.get("__lemni_set_hibernation").unwrap();
     for mode in [2, 1, 0] {
         assert!(set.call::<bool>((5, mode)).unwrap());
-        assert_eq!(e.run::<i64>("return lemni.GetHibernation(A)"), mode);
+        assert_eq!(e.run::<i64>("return rusty.GetHibernation(A)"), mode);
     }
 }
 
@@ -739,7 +766,7 @@ fn npcs_see_from_the_eyes_of_their_model() {
     assert!(e.run::<bool>("return EYES('npc_zombie') == nil and EYES('npc_combine_s') == nil"), "fixed heights");
 }
 
-/// With `lemni_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
+/// With `rusty_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
 /// to it: an enemy wakes it up at once.
 #[test]
 fn npcs_far_from_players_rest_until_something_happens() {
@@ -796,7 +823,7 @@ fn npcs_far_from_players_rest_until_something_happens() {
         assert!(wakes <= 7, "{wakes} ticks to wake up after {what}");
     }
     assert!(e.run::<i32>("return WAKES(function() end)") > 60, "nothing happened");
-    e.run::<()>("I.E.hib_policy[NPC] = 1 -- lemni.SetHibernation(NPC, 1)");
+    e.run::<()>("I.E.hib_policy[NPC] = 1 -- rusty.SetHibernation(NPC, 1)");
     assert!(thinks("5000") >= 15, "never hibernates");
     e.run::<()>("I.E.hib_policy[NPC] = 2");
     let always = thinks("500, nil, false");
@@ -2900,7 +2927,7 @@ fn fast_zombies_chase_below_their_shortest_leap() {
     assert_eq!(e.run::<String>("return CONDS(60)"), "COND_CAN_MELEE_ATTACK1", "it strikes");
 }
 
-/// The fields of an NPC based on lemni_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
+/// The fields of an NPC based on rusty_npc become a definition for the brain of the HL2 NPCs, and its events reach it.
 #[test]
 fn npc_base_reads_its_fields() {
     let _alone = alone();
@@ -2913,11 +2940,11 @@ fn npc_base_reads_its_fields() {
     g.set("DEF", engine.get::<mlua::Function>("npc_def").unwrap()).unwrap();
     g.set("NPC", wrap.call::<mlua::Value>((5, 1, "npc_test")).unwrap()).unwrap();
     g.set("OTHER", wrap.call::<mlua::Value>((6, 1, "npc_other")).unwrap()).unwrap();
-    let base = include_str!("../../../data/lua/entities/lemni_npc.lua");
+    let base = include_str!("../../../data/lua/entities/rusty_npc.lua");
     g.set("BASE", e.rt.lua.load(base).into_function().unwrap()).unwrap();
     e.run::<()>(
         r#"
-        scripted_ents = { IsBasedOn = function(class, base) return class == "npc_test" and base == "lemni_npc" end, GetStored = function() end }
+        scripted_ents = { IsBasedOn = function(class, base) return class == "npc_test" and base == "rusty_npc" end, GetStored = function() end }
         -- What scripted_ents does: the fields of the base, then those of the NPC.
         ENT, SERVER, AddCSLuaFile = {}, true, function() end
         BASE()

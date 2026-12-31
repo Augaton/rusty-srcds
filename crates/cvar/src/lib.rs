@@ -133,8 +133,20 @@ impl Default for Registry {
     }
 }
 
+const OLD_PREFIX: &str = "lemni_";
+
+fn has_old_prefix(name: &str) -> bool {
+    name.get(..OLD_PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(OLD_PREFIX))
+}
+
+/// The variables and commands of the server began with "lemni_" before 1.3.12, and with "rusty_" since. Both mean the same, for
+/// the cfg files, the addons and the key binds that have the old name.
+pub fn current_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if has_old_prefix(name) { format!("rusty_{}", &name[OLD_PREFIX.len()..]).into() } else { name.into() }
+}
+
 fn key(name: &str) -> String {
-    name.to_ascii_lowercase()
+    current_name(name).to_ascii_lowercase()
 }
 
 pub enum Executed {
@@ -242,7 +254,7 @@ impl Registry {
 
     pub fn with<R>(&self, name: &str, f: impl FnOnce(&ConVar) -> R) -> Option<R> {
         let g = self.inner.read();
-        if name.bytes().any(|c| c.is_ascii_uppercase()) {
+        if name.bytes().any(|c| c.is_ascii_uppercase()) || has_old_prefix(name) {
             g.vars.get(&key(name)).map(f)
         } else {
             g.vars.get(name).map(f)
@@ -554,6 +566,23 @@ mod tests {
         r.execute("sv_gravity 5000; unknown_thing 1", &CommandContext::default());
         assert_eq!(r.int("sv_gravity"), 1000);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_names_from_before_the_renaming_still_work() {
+        let r = Registry::new();
+        r.register("rusty_perf", "0", 0, "");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        r.add_callback("lemni_perf", "", Arc::new(move |name, _, _| { assert_eq!(name, "rusty_perf"); h.fetch_add(1, Ordering::SeqCst); }));
+        r.execute("lemni_perf 1; Lemni_Perf 2", &CommandContext::default());
+        assert_eq!((r.int("rusty_perf"), r.int("lemni_perf"), r.int("LEMNI_perf"), hits.load(Ordering::SeqCst)), (2, 2, 2, 2));
+        assert!(!r.register("lemni_perf", "5", 0, ""), "it is the same variable");
+        assert_eq!(r.find_prefix("lemni_"), ["rusty_perf"]);
+        // An addon keeps the name that it chose.
+        r.register("lemni_of_an_addon", "7", 0, "");
+        assert_eq!((r.int("lemni_of_an_addon"), r.get("lemni_of_an_addon").unwrap().name), (7, "lemni_of_an_addon".to_string()));
+        assert!(["lemni", "lemn", "", "\u{e9}\u{e9}\u{e9}\u{e9}"].iter().all(|n| current_name(n) == *n));
     }
 
     #[test]

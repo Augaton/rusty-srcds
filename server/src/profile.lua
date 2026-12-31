@@ -85,7 +85,7 @@ local function wrap_ent(e)
 end
 
 local function start()
-	if P.on then return "lemni_profile: already on (lemni_profile off to stop and print the report)." end
+	if P.on then return "rusty_profile: already on (rusty_profile off to stop and print the report)." end
 	P.on = true
 	P.t0 = SysTime()
 	P.stats = { hook = {}, timer = {}, entclass = {}, entity = {}, net = {} }
@@ -163,7 +163,7 @@ local function start()
 	P.hook_add("OnEntityCreated", "__lemni_profile", function(e)
 		timer.Simple(0, function() if P.on and IsValid(e) then wrap_ent(e) end end)
 	end)
-	return "lemni_profile: on (" .. n .. " hooks, " .. table.Count(P.nets) .. " net receivers, entity thinks and timers). Run lemni_profile off to stop and print the report."
+	return "rusty_profile: on (" .. n .. " hooks, " .. table.Count(P.nets) .. " net receivers, entity thinks and timers). Run rusty_profile off to stop and print the report."
 end
 
 local function ms(x) return string.format("%.3f", x * 1000) end
@@ -219,7 +219,7 @@ local function report()
 end
 
 local function stop()
-	if not P.on then return "lemni_profile: not running (lemni_profile on to start)." end
+	if not P.on then return "rusty_profile: not running (rusty_profile on to start)." end
 	local text = report()
 	P.on = false
 	hook.Add = P.hook_add
@@ -262,14 +262,14 @@ return function(arg)
 		return stop(), was
 	end
 	if arg == "report" then
-		if not P.on then return "lemni_profile: not running (lemni_profile on to start).", false end
+		if not P.on then return "rusty_profile: not running (rusty_profile on to start).", false end
 		return report(), true
 	end
 	if arg == "reset" then
-		if not P.on then return "lemni_profile: not running.", false end
+		if not P.on then return "rusty_profile: not running.", false end
 		for _, c in pairs(P.stats) do for _, s in pairs(c) do s.n, s.t, s.m = 0, 0, 0 end end
 		P.t0 = SysTime()
-		return "lemni_profile: counters reset.", false
+		return "rusty_profile: counters reset.", false
 	end
-	return "lemni_profile is " .. (P.on and "on" or "off") .. ". Usage: lemni_profile on | off | report | reset", false
+	return "rusty_profile is " .. (P.on and "on" or "off") .. ". Usage: rusty_profile on | off | report | reset", false
 end

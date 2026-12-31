@@ -10,7 +10,7 @@ The network benchmark connects 100 headless clients over UDP to each server. The
 | CPU p95 (worst of 3 runs) | 114.1% | 40.6% |
 | Threads | 39 | 21 |
 
-Network snapshots share unchanged data between clients, and clientside Lua is sent as a few compressed bundles for faster joins (`fast_join` in `lemni.ini`).
+Network snapshots share unchanged data between clients, and clientside Lua is sent as a few compressed bundles for faster joins (`fast_join` in `rusty.ini`).
 
 ## Bandwidth
 

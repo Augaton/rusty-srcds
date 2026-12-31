@@ -55,7 +55,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            path: PathBuf::from("lemni.ini"),
+            path: PathBuf::from("rusty.ini"),
             fast_join: true,
             workshop_auto_download: true,
             auto_restart: true,
@@ -127,7 +127,7 @@ auto_restart = true
 ; the file and line, instead of freezing the server. 0 = off.
 lua_loop_timeout = 10
 ; If a hook or timer crashes or freezes the server, it is removed after recovering so it
-; cannot take the server down again. The removed ones are listed in data/lemni_quarantine.txt,
+; cannot take the server down again. The removed ones are listed in data/rusty_quarantine.txt,
 ; delete a line there to allow that hook or timer again.
 crash_quarantine = true
 ; Peer to peer hosting through Steam (same as the -p2p launch option): players join with
@@ -182,8 +182,8 @@ acoustics = false
 ; Beyond it, only the walls in a straight line do.
 acoustics_range = 2000
 ; Voices get quieter with the distance and are not sent out of reach. Players choose how far
-; theirs goes with the console command lemni_voice (whisper, talk or shout), for example
-; bind v lemni_voice to go from one to the next.
+; theirs goes with the console command rusty_voice (whisper, talk or shout), for example
+; bind v rusty_voice to go from one to the next.
 voice_distance = false
 ; How far each of them goes, in units.
 voice_whisper = 100
@@ -193,21 +193,21 @@ voice_shout = 750
 voice_shout_seconds = 10
 
 [performance]
-; Print a frame time breakdown every 10 seconds (console variable lemni_perf).
+; Print a frame time breakdown every 10 seconds (console variable rusty_perf).
 perf_report = false
-; Give unused memory back to the system every 30 seconds (lemni_trim_memory).
+; Give unused memory back to the system every 30 seconds (rusty_trim_memory).
 trim_memory = true
-; Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (lemni_lua_gc_pause).
+; Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (rusty_lua_gc_pause).
 lua_gc_pause = 130
-; Free unused cached data every N minutes, like the lemni_purge command. 0 = off (lemni_auto_purge).
+; Free unused cached data every N minutes, like the rusty_purge command. 0 = off (rusty_auto_purge).
 auto_purge_minutes = 0
 ; Do not send entities that are farther than entity_streaming_distance from a player.
-; Players, their vehicles and map brushes are always sent (lemni_entity_streaming).
+; Players, their vehicles and map brushes are always sent (rusty_entity_streaming).
 entity_streaming = false
 entity_streaming_distance = 6000
 ; Scripted entities farther than entity_hibernation_distance from every player run their
 ; Lua Think only every entity_hibernation_interval seconds, and so do NPCs with nothing to do
-; (lemni_entity_hibernation).
+; (rusty_entity_hibernation).
 entity_hibernation = false
 entity_hibernation_distance = 4000
 entity_hibernation_interval = 1
@@ -236,7 +236,7 @@ lua_rename_locals = false
 ; Runtime backdoor guard: watches strings that arrive from net messages and HTTP
 ; bodies and reports when RunString, CompileString, RunStringEx or a console command
 ; is given one of them (remote code execution). 0 off, 1 log to the console and
-; data/lemni_backdoor_guard.txt, 2 log and block the call.
+; data/rusty_backdoor_guard.txt, 2 log and block the call.
 backdoor_guard = 1
 ; Per player limit of net messages a client may send each second (0 = off).
 ; Extra messages are dropped before any Lua receiver runs and the console names the player.
@@ -247,7 +247,7 @@ net_ratelimit_bytes = 0
 ; Example: net_ratelimit_overrides = DarkRP_spawnProp:5, ulx_cmd:10
 net_ratelimit_overrides =
 ; Addon permissions for HTTP and file writes: 0 off, 1 log what every addon does
-; (data/lemni_permissions_log.txt), 2 enforce the allowlist in cfg/lemni_permissions.txt.
+; (data/rusty_permissions_log.txt), 2 enforce the allowlist in cfg/rusty_permissions.txt.
 addon_permissions = 0
 ";
 
@@ -400,7 +400,7 @@ impl Settings {
     }
 
     pub fn load_or_create(dir: &Path) -> Self {
-        let path = dir.join("lemni.ini");
+        let path = own_file(dir, ".ini");
         match std::fs::read(&path) {
             // Saved in another encoding: use what can be read and leave the file as it is.
             Ok(raw) if std::str::from_utf8(&raw).is_err() => {
@@ -427,6 +427,29 @@ impl Settings {
                 let _ = std::fs::write(&path, TEMPLATE.replace('\n', if cfg!(windows) { "\r\n" } else { "\n" }));
                 Settings { path, ..Settings::default() }
             }
+        }
+    }
+}
+
+/// The path of a file or folder of the server in `dir`, named "rusty" and `rest`. Before 1.3.12 it was "lemni" and `rest`: it gets
+/// its new name here, and stays in use under the old one when it cannot be renamed.
+pub fn own_file(dir: &Path, rest: &str) -> PathBuf {
+    let (old, new) = (dir.join(format!("lemni{rest}")), dir.join(format!("rusty{rest}")));
+    if !old.exists() {
+        return new;
+    }
+    if new.exists() {
+        eprintln!("[Rusty] {} is not read any more, {} is used", old.display(), new.display());
+        return new;
+    }
+    match std::fs::rename(&old, &new) {
+        Ok(()) => {
+            eprintln!("[Rusty] {} is now {}", old.display(), new.display());
+            new
+        }
+        Err(e) => {
+            eprintln!("[Rusty] cannot rename {} to {}: {e}", old.display(), new.display());
+            old
         }
     }
 }
@@ -584,11 +607,12 @@ pub fn get() -> &'static Settings {
 
 pub fn root_dir() -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    if cwd.join("lemni.ini").exists() {
+    let configured = |d: &Path| d.join("rusty.ini").exists() || d.join("lemni.ini").exists();
+    if configured(&cwd) {
         return cwd;
     }
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    if let Some(d) = exe_dir.filter(|d| d.join("lemni.ini").exists()) {
+    if let Some(d) = exe_dir.filter(|d| configured(d)) {
         return d;
     }
     cwd
@@ -610,6 +634,25 @@ mod tests {
         assert_eq!(upgrade_old(TEMPLATE), TEMPLATE, "the cleaning of old options leaves the new ones");
         assert!(!s.lua_rename_locals);
         assert!(Settings::parse("[security]\nlua_rename_locals = true\n", PathBuf::from("x")).lua_rename_locals);
+    }
+
+    #[test]
+    fn the_files_from_before_the_renaming_are_found() {
+        let dir = std::env::temp_dir().join(format!("rusty-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lemni")).unwrap();
+        std::fs::write(dir.join("lemni").join("bans.db"), "bans").unwrap();
+        std::fs::write(dir.join("lemni.ini"), "[performance]\nlua_gc_pause = 321\n").unwrap();
+        let s = Settings::load_or_create(&dir);
+        assert_eq!((s.lua_gc_pause, s.path.clone()), (321, dir.join("rusty.ini")));
+        assert!(!dir.join("lemni.ini").exists());
+        assert_eq!(std::fs::read_to_string(own_file(&dir, "").join("bans.db")).unwrap(), "bans");
+        assert_eq!(own_file(&dir, "_new.txt"), dir.join("rusty_new.txt"));
+        // A file with the new name is never replaced.
+        std::fs::write(dir.join("lemni.ini"), "[performance]\nlua_gc_pause = 99\n").unwrap();
+        assert_eq!(Settings::load_or_create(&dir).lua_gc_pause, 321);
+        assert!(dir.join("lemni.ini").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

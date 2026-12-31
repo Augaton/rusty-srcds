@@ -30,7 +30,7 @@ curl https://sh.rustup.rs -sSf | sh
 cargo build --profile dist -p lemni
 ```
 
-3. Сервер находится в `target/dist/lemni`. Скопируйте его в папку сервера как `lemni_srcds` вместе с `dist/linux/srcds_run` и `dist/linux/srcds_run_x64` и сделайте их исполняемыми (`chmod +x lemni_srcds srcds_run srcds_run_x64`).
+3. Сервер находится в `target/dist/lemni`. Скопируйте его в папку сервера как `rusty_srcds` вместе с `dist/linux/srcds_run` и `dist/linux/srcds_run_x64` и сделайте их исполняемыми (`chmod +x rusty_srcds srcds_run srcds_run_x64`).
 
 ## Сборка версии для Linux из Windows
 
@@ -48,9 +48,9 @@ cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
 
 ## Пакеты релиза
 
-`python dist/package.py release` собирает обе системы и создаёт `windows.zip`, `linux.zip` и `version.txt` (сборку для Linux, описанную выше, он делает сам). Укажите в `LEMNI_SIGNING_KEY` путь к файлу ключа, чтобы подписать пакеты (`windows.zip.sig`, `linux.zip.sig`). Инструмент подписи находится в `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Серверы устанавливают только пакеты, подписанные ключом, открытая часть которого указана как `RELEASE_PUBLIC_KEY` в `server/src/updater.rs`.
+`python dist/package.py release` собирает обе системы и создаёт `windows.zip`, `linux.zip` и `version.txt` (сборку для Linux, описанную выше, он делает сам). Укажите в `RUSTY_SIGNING_KEY` путь к файлу ключа, чтобы подписать пакеты (`windows.zip.sig`, `linux.zip.sig`). Инструмент подписи находится в `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Серверы устанавливают только пакеты, подписанные ключом, открытая часть которого указана как `RELEASE_PUBLIC_KEY` в `server/src/updater.rs`.
 
-Компилятор создаёт сервер, который тратит примерно на 8 % меньше процессорного времени, если знает, что выполняет загруженный сервер. `python dist/pgo.py server.profdata <папка>` записывает это: он собирает сервер, который считает выполняемый код, скачивает содержимое игры в папку и 90 секунд проигрывает сцену с 40 игроками. Затем соберите сервер командой `LEMNI_PGO_PROFILE=server.profdata python dist/package.py release`. Профиль подходит только к тем исходникам, с которыми он записан. Нужен `rustup component add llvm-tools`, и каждая система записывает свой профиль.
+Компилятор создаёт сервер, который тратит примерно на 8 % меньше процессорного времени, если знает, что выполняет загруженный сервер. `python dist/pgo.py server.profdata <папка>` записывает это: он собирает сервер, который считает выполняемый код, скачивает содержимое игры в папку и 90 секунд проигрывает сцену с 40 игроками. Затем соберите сервер командой `RUSTY_PGO_PROFILE=server.profdata python dist/package.py release`. Профиль подходит только к тем исходникам, с которыми он записан. Нужен `rustup component add llvm-tools`, и каждая система записывает свой профиль.
 
 Версии публикует GitHub Actions ([release.yml](../../.github/workflows/release.yml)). Измените версию в `Cargo.toml`, напишите `patch-notes/X.Y.Z.md` и отправьте тег `vX.Y.Z`: обе системы записывают профиль, затем собираются, тестируются, подписываются секретом `RELEASE_SIGNING_KEY` и публикуются. Серверы с `auto_update = true` устанавливают новую версию оттуда.
 

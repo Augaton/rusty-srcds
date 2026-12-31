@@ -197,7 +197,7 @@ pub fn install_zip(zip: &[u8], dir: &Path) -> Result<usize, String> {
     let mut n = 0;
     for (name, data) in entries {
         let Some(rel) = safe_rel(&name) else { continue };
-        if rel.file_name().is_some_and(|f| f.eq_ignore_ascii_case("lemni.ini")) {
+        if rel.file_name().is_some_and(|f| f.eq_ignore_ascii_case("rusty.ini") || f.eq_ignore_ascii_case("lemni.ini")) {
             continue;
         }
         place(&dir.join(rel), &data)?;
@@ -300,7 +300,7 @@ pub fn relaunch(updated_to: Option<&str>) -> ! {
 pub fn startup_check(s: &crate::settings::Settings) {
     let dir = install_dir();
     cleanup_old(&dir);
-    if !s.auto_update || crate::env_flag("LEMNI_NO_UPDATE") {
+    if !s.auto_update || crate::env_flag("RUSTY_NO_UPDATE") {
         return;
     }
     if let Ok(v) = std::env::var("LEMNI_UPDATED_TO") {
@@ -334,7 +334,7 @@ pub fn startup_check(s: &crate::settings::Settings) {
 }
 
 pub fn spawn_background(s: &crate::settings::Settings) {
-    if !s.auto_update || s.update_check_minutes == 0 || crate::env_flag("LEMNI_NO_UPDATE") {
+    if !s.auto_update || s.update_check_minutes == 0 || crate::env_flag("RUSTY_NO_UPDATE") {
         return;
     }
     let base = s.update_url.clone();

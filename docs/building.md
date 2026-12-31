@@ -30,7 +30,7 @@ curl https://sh.rustup.rs -sSf | sh
 cargo build --profile dist -p lemni
 ```
 
-3. The server is `target/dist/lemni`. Copy it into your server folder as `lemni_srcds`, together with `dist/linux/srcds_run` and `dist/linux/srcds_run_x64`, and make them executable (`chmod +x lemni_srcds srcds_run srcds_run_x64`).
+3. The server is `target/dist/lemni`. Copy it into your server folder as `rusty_srcds`, together with `dist/linux/srcds_run` and `dist/linux/srcds_run_x64`, and make them executable (`chmod +x rusty_srcds srcds_run srcds_run_x64`).
 
 ## Linux build from Windows
 
@@ -48,9 +48,9 @@ cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
 
 ## Release packages
 
-`python dist/package.py release` builds both systems and writes `windows.zip`, `linux.zip` and `version.txt` (it does the Linux cross build above for you). Set `LEMNI_SIGNING_KEY` to a key file to sign the packages (`windows.zip.sig`, `linux.zip.sig`). The signing tool is in `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Servers only install packages signed with the key whose public half is `RELEASE_PUBLIC_KEY` in `server/src/updater.rs`.
+`python dist/package.py release` builds both systems and writes `windows.zip`, `linux.zip` and `version.txt` (it does the Linux cross build above for you). Set `RUSTY_SIGNING_KEY` to a key file to sign the packages (`windows.zip.sig`, `linux.zip.sig`). The signing tool is in `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Servers only install packages signed with the key whose public half is `RELEASE_PUBLIC_KEY` in `server/src/updater.rs`.
 
-The compiler makes a server that costs about 8% less processor time when it knows what a busy server executes. `python dist/pgo.py server.profdata <folder>` records it: it builds a server that counts what it runs, downloads the game content into the folder, and plays a scene with 40 players for 90 seconds. Then build with `LEMNI_PGO_PROFILE=server.profdata python dist/package.py release`. A profile is only good for the sources it was recorded with. It needs `rustup component add llvm-tools`, and each system records its own.
+The compiler makes a server that costs about 8% less processor time when it knows what a busy server executes. `python dist/pgo.py server.profdata <folder>` records it: it builds a server that counts what it runs, downloads the game content into the folder, and plays a scene with 40 players for 90 seconds. Then build with `RUSTY_PGO_PROFILE=server.profdata python dist/package.py release`. A profile is only good for the sources it was recorded with. It needs `rustup component add llvm-tools`, and each system records its own.
 
 Releases are made by GitHub Actions ([release.yml](../.github/workflows/release.yml)). Set the version in `Cargo.toml`, write `patch-notes/X.Y.Z.md`, then push the tag `vX.Y.Z`: both systems record a profile, then they are built, tested, signed with the `RELEASE_SIGNING_KEY` secret and published. Servers with `auto_update = true` install the new version from there.
 

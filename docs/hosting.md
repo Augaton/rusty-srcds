@@ -6,7 +6,7 @@
 
 On a stock server, a player joining a DarkRP server receives around 670 clientside Lua files one by one. Rusty SRCDS sends them as compressed packs instead.
 
-- **Pack mode** (used when `sv_allowdownload` is on and `sv_downloadurl` is empty): all clientside Lua is shipped as two compressed packs through the normal in-game download. The client keeps them in `garrysmod/data/lemni/<server id>/`, so rejoining downloads nothing when nothing changed. The client file list drops to about 6 files.
+- **Pack mode** (used when `sv_allowdownload` is on and `sv_downloadurl` is empty): all clientside Lua is shipped as two compressed packs through the normal in-game download. The client keeps them in `garrysmod/data/rusty/<server id>/`, so rejoining downloads nothing when nothing changed. The client file list drops to about 6 files.
 - **Bundle mode** (used automatically when `sv_downloadurl` is set or downloads are off): clientside Lua is grouped into a few compressed bundles sent through the Lua channel.
 
 The in-game download also serves `resource.AddFile` content when no FastDL is configured.
@@ -21,7 +21,7 @@ If the server keeps crashing right after starting (for example a broken addon or
 
 Set `auto_restart = false`, or add `-norestart` to the launch options, to disable it.
 
-When the server crashes, the console (and `lemni_crash.log`) shows the Lua file and line that was running, for example `addons/myaddon/lua/autorun/server/sv_props.lua:128`, so you know which addon to look at.
+When the server crashes, the console (and `rusty_crash.log`) shows the Lua file and line that was running, for example `addons/myaddon/lua/autorun/server/sv_props.lua:128`, so you know which addon to look at.
 
 Infinite loops cannot freeze the server: Lua code that runs `lua_loop_timeout` seconds (10 by default) without the server finishing a frame is stopped with a normal Lua error naming the file and line, and the server keeps running. This also works inside loops compiled by LuaJIT, in a `string.find` or `string.gsub` whose pattern takes too long, and in an SQL query that never ends.
 
@@ -29,11 +29,11 @@ If nothing can stop what freezes the server (a binary module, for example), the 
 
 An internal error of the server costs the tick it happens in, and the server goes on. After more than 10 in 10 seconds it restarts instead. A player whose messages cause several of them is dropped.
 
-With `crash_quarantine = true` (the default), the hook or timer that crashed or froze the server is removed after recovering (right away for a freeze, after the restart for a crash) and a console line names it. The removed ones are listed in `garrysmod/data/lemni_quarantine.txt`: delete a line to allow that hook or timer again, for example after updating the addon.
+With `crash_quarantine = true` (the default), the hook or timer that crashed or froze the server is removed after recovering (right away for a freeze, after the restart for a crash) and a console line names it. The removed ones are listed in `garrysmod/data/rusty_quarantine.txt`: delete a line to allow that hook or timer again, for example after updating the addon.
 
 ## Automatic updates
 
-With `auto_update = true`, the server checks the [latest release](https://github.com/Augaton/rusty-srcds/releases/latest) at startup and every `check_minutes`. A new version is downloaded in the background and installed the next time the server is empty (`restart_when_empty`) or on the next restart. Your `lemni.ini` is kept and new options are added to it.
+With `auto_update = true`, the server checks the [latest release](https://github.com/Augaton/rusty-srcds/releases/latest) at startup and every `check_minutes`. A new version is downloaded in the background and installed the next time the server is empty (`restart_when_empty`) or on the next restart. Your `rusty.ini` is kept and new options are added to it.
 
 Every release is signed. Before installing an update, the server checks its Ed25519 signature, which covers the version number and the SHA-256 hash of the package. An update that is not signed by Rusty SRCDS, or that was modified in any way, is refused.
 
@@ -41,7 +41,19 @@ Every release is signed. Before installing an update, the server checks its Ed25
 
 Install the first Rusty SRCDS version by hand: extract the zip over your server folder. The automatic update of Lemni SRCDS does not install it, because the releases are signed with a different key.
 
-Your `lemni.ini` is kept, and its update address is replaced if it still points to Lemni SRCDS. Files, console variables, the `lemni` Lua library and the native API keep their names, so your configuration, addons and binary modules work as before. The `lemni` console command still works, it is the same as `rusty`.
+Your settings are kept, and their update address is replaced if it still points to Lemni SRCDS. Everything with a name in `lemni` goes on as described below.
+
+### Names that began with `lemni`
+
+Since 1.3.12, the names of the server begin with `rusty`. There is nothing to change in your configuration, your addons or your binary modules:
+
+- `lemni.ini`, `cfg/lemni_permissions.txt`, `data/lemni` (the bans) and the other files of the server are renamed at the first start. If `rusty.ini` and `lemni.ini` are both there, only `rusty.ini` is read.
+- The old names of the console variables and commands still work, in the console, over rcon, in the cfg files, in Lua and in the key binds of the players: `lemni_perf` is `rusty_perf`. As before, the values of the ini file win over `cfg/server.cfg`.
+- For addons, the `lemni` library is the `rusty` library, `lemni_npc` is based on `rusty_npc`, and the `LemniVoiceMode` hook and the `lemni_voice` network variable go on.
+- Binary modules that export `lemni_open` still load. The new header is `sdk/rusty_api.h`.
+- On Linux the program is `rusty_srcds`. `lemni_srcds` is now a small script that starts it.
+
+A version older than 1.3.12 does not know the new names: before going back to one, rename `rusty.ini`, `data/rusty` and `cfg/rusty_permissions.txt` by hand.
 
 ## Running several servers on one machine
 
@@ -58,7 +70,7 @@ The first core listed runs the main game thread, the others run the network and 
 
 Like the stock dedicated server, Rusty SRCDS can accept players through Steam's peer to peer network. Players then connect to the server's Steam ID instead of its IP address, so the server works behind a router or a firewall without opening any port.
 
-Turn it on with the `-p2p` launch option, or with `p2p = true` in the `[general]` section of `lemni.ini`. Once the server is logged on to Steam, the console shows the command players need:
+Turn it on with the `-p2p` launch option, or with `p2p = true` in the `[general]` section of `rusty.ini`. Once the server is logged on to Steam, the console shows the command players need:
 
 ```
 ------------------------ Steam P2P ------------------------
@@ -77,7 +89,7 @@ Run the following command in a client's console to connect:
 
 On a dedicated server nobody is the listen server host, so `IsListenServerHost()` is always false and the host only options of the NPCs menu (Disable Thinking, Ignore Players, Keep Corpses, and so on) stay greyed out. This is the same on the stock server.
 
-With `superadmin_host = true` in the `[gameplay]` section of `lemni.ini`, every superadmin counts as the host: `IsListenServerHost()` returns true for them on the server and on their game, and those menu options work for them. The changes they make are applied to the server, except protected settings such as `rcon_password` and `sv_password`. Other players are not affected. It is off by default, which keeps the stock behaviour. The `lemni_superadmin_host` console variable changes it while the server runs.
+With `superadmin_host = true` in the `[gameplay]` section of `rusty.ini`, every superadmin counts as the host: `IsListenServerHost()` returns true for them on the server and on their game, and those menu options work for them. The changes they make are applied to the server, except protected settings such as `rcon_password` and `sv_password`. Other players are not affected. It is off by default, which keeps the stock behaviour. The `rusty_superadmin_host` console variable changes it while the server runs.
 
 ## Smooth vehicles
 

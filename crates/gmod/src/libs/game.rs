@@ -283,8 +283,12 @@ pub fn flush_cvar_changes(lua: &Lua) {
     let f: Option<Function> = lua.globals().get::<Table>("cvars").ok().and_then(|t| t.get("OnConVarChanged").ok());
     let Some(f) = f else { return };
     for (n, o, v) in items {
-        if let Err(e) = f.call::<()>((n, o, v)) {
-            ctx(lua).report_error(&e);
+        // cvars.AddChangeCallback may have been called with the name from before 1.3.12.
+        let old_name = n.strip_prefix("rusty_").map(|rest| format!("lemni_{rest}"));
+        for name in std::iter::once(n).chain(old_name) {
+            if let Err(e) = f.call::<()>((name, o.clone(), v.clone())) {
+                ctx(lua).report_error(&e);
+            }
         }
     }
 }

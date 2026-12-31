@@ -161,7 +161,7 @@ do
 		timer.Create = function(...)
 			local f = select(4, ...)
 			if blocked(f) then
-				MsgN("[Rusty] timer " .. tostring((...)) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
+				MsgN("[Rusty] timer " .. tostring((...)) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/rusty_quarantine.txt)")
 				return
 			end
 			return tc(...)
@@ -175,7 +175,7 @@ do
 	-- With a function, removes the hooks and timers that run that very function instead of the listed ones.
 	function __lemni_quarantine_scan(only)
 		if qn == 0 and not only then return end
-		local listed, why = blocked, only and ": it froze the server" or ": it crashed or froze the server before (data/lemni_quarantine.txt)"
+		local listed, why = blocked, only and ": it froze the server" or ": it crashed or froze the server before (data/rusty_quarantine.txt)"
 		local function blocked(f) if only then return f == only end return listed(f) end
 		local ht = hook and hook.GetTable and hook.GetTable()
 		if type(ht) == "table" then

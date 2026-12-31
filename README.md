@@ -35,7 +35,7 @@ You need a working Garry's Mod dedicated server, installed with SteamCMD (app 40
 1. Download `windows.zip` or `linux.zip` from the [latest release](https://github.com/Augaton/rusty-srcds/releases/latest).
 2. Extract it into the root folder of your server, the one that contains `garrysmod`.
    - Windows: `srcds_win64.exe` and `srcds.exe` replace the stock ones.
-   - Linux: `lemni_srcds`, `srcds_run` and `srcds_run_x64` replace the stock scripts.
+   - Linux: `rusty_srcds`, `srcds_run` and `srcds_run_x64` replace the stock scripts.
 3. Start the server the same way as before.
 
 On Linux, install the game files from the `x86-64` branch: `app_update 4020 -beta x86-64`. On the default 32-bit branch, Rusty SRCDS downloads the 64-bit Steam libraries it needs on the first start, but switching to `x86-64` is still recommended.
@@ -66,7 +66,7 @@ Linux:
 
 ## Configuration
 
-Everything that is specific to Rusty SRCDS is in one file, `lemni.ini`, created next to the program on the first start. The default values suit most servers. These are the ones to know:
+Everything that is specific to Rusty SRCDS is in one file, `rusty.ini`, created next to the program on the first start. The default values suit most servers. These are the ones to know:
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ These appear in some maps and do nothing yet:
 
 | Page | Contents |
 | --- | --- |
-| [Configuration and console commands](docs/configuration.md) | Every option of `lemni.ini`, its console variable, and the commands. |
+| [Configuration and console commands](docs/configuration.md) | Every option of `rusty.ini`, its console variable, and the commands. |
 | [Running a server](docs/hosting.md) | Joining, crashes, updates, several servers, P2P, vehicles, binary modules, Steam, web requests. |
 | [Security](docs/security.md) | Backdoors, net message limits, addon permissions, stolen Lua. |
 | [Voice chat](docs/voice.md) | Walls, distance, voice changes. |

@@ -1,10 +1,10 @@
--- The server side of lemni_npc, the NPC base for addons (data/lua/entities/lemni_npc.lua lists its fields).
+-- The server side of rusty_npc, the NPC base for addons (data/lua/entities/rusty_npc.lua lists its fields).
 -- The fields of an NPC become a definition like those of npc.lua, so it runs on the brain of the HL2 NPCs.
 
 local N, AI, I = __lemni_npc, __lemni_npc_ai, __lemni_int
 local E, TABLES, CLASSES, call_ent = I.E, I.TABLES, I.CLASSES, I.call_ent
 local V = __lemni_vec
-local BASE = "lemni_npc"
+local BASE = "rusty_npc"
 local MIN_GAP = 25 -- two bodies that touch by their corners are this far apart, measured as npc.lua does
 local DMG_SLASH, CHAN_WEAPON = 4, 1
 local max, floor, rad, sin = math.max, math.floor, math.rad, math.sin

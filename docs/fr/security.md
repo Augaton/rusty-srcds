@@ -28,19 +28,19 @@ Il cherche :
 - le flux de données dans chaque fichier : les valeurs de `net.Read*`, des callbacks `http.Fetch` / `http.Post` / `HTTP` (y compris les fonctions callback nommées), de `sql.Query` et de `file.Read` sont suivies à travers les variables, les alias (`local R = RunString`), les valeurs de retour des fonctions, `pcall` et `xpcall` jusqu'à `RunString`, `CompileString`, `RunStringEx` ou une commande console
 - `garrysmod/sv.db` et `garrysmod/cl.db`, où certaines backdoors stockent leur code
 
-La console affiche un résumé et le rapport complet est enregistré dans `garrysmod/data/lemni_backdoor_report.txt`. Les résultats sont classés en high (très probablement malveillant), medium (suspect, à relire) et low (information). Un résultat est une correspondance de motif, pas une preuve : ouvrez le fichier et lisez le code avant de supprimer quoi que ce soit. Les correspondances dans les commentaires Lua sont ignorées.
+La console affiche un résumé et le rapport complet est enregistré dans `garrysmod/data/rusty_backdoor_report.txt`. Les résultats sont classés en high (très probablement malveillant), medium (suspect, à relire) et low (information). Un résultat est une correspondance de motif, pas une preuve : ouvrez le fichier et lisez le code avant de supprimer quoi que ce soit. Les correspondances dans les commentaires Lua sont ignorées.
 
 Le Lua est lu avec un vrai tokenizer Lua et GLua, donc les commentaires (`--`, `--[[ ]]`, `//`, `/* */`) et les chaînes sont distingués exactement : du code placé après une chaîne `"--"` ou dans de faux marqueurs de commentaire est quand même analysé.
 
 ## Garde anti backdoor en temps réel
 
-Un scanner ne voit que le code présent sur le disque. Beaucoup de backdoors téléchargent leur vrai code au démarrage du serveur (une première étape récupère une deuxième étape depuis un panel). `backdoor_guard` (`backdoor_guard = 1` dans `lemni.ini`, activé par défaut) surveille cela en temps réel : chaque chaîne qui vient d'un net message (`net.ReadString`, `net.ReadData`, aussi après `util.Decompress` ou `util.Base64Decode`) ou d'une réponse HTTP (`http.Fetch`, `http.Post`, `HTTP`) est mémorisée. Quand une telle chaîne, ou du code qui la contient, atteint `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` ou `game.ConsoleCommand`, le serveur affiche :
+Un scanner ne voit que le code présent sur le disque. Beaucoup de backdoors téléchargent leur vrai code au démarrage du serveur (une première étape récupère une deuxième étape depuis un panel). `backdoor_guard` (`backdoor_guard = 1` dans `rusty.ini`, activé par défaut) surveille cela en temps réel : chaque chaîne qui vient d'un net message (`net.ReadString`, `net.ReadData`, aussi après `util.Decompress` ou `util.Base64Decode`) ou d'une réponse HTTP (`http.Fetch`, `http.Post`, `HTTP`) est mémorisée. Quand une telle chaîne, ou du code qui la contient, atteint `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` ou `game.ConsoleCommand`, le serveur affiche :
 
 ```
 [backdoor_guard] detected RunString with code from HTTP https://example.com/stage2.php at addons/someaddon/lua/autorun/server/init.lua:12: <premiers caractères du code>
 ```
 
-Pour les net messages il affiche le nom du message et le joueur qui l'a envoyé. Chaque avertissement est aussi ajouté à `garrysmod/data/lemni_backdoor_guard.txt`. Avec `backdoor_guard 2` l'appel est en plus bloqué (`RunString` et `CompileString` font comme si le code ne compilait pas, les commandes console ne sont pas exécutées). Certains addons payants chargent leur code par HTTP volontairement (loaders DRM) : vérifiez le journal avant de passer à `2`. La garde ne coûte rien de mesurable et peut être changée en direct.
+Pour les net messages il affiche le nom du message et le joueur qui l'a envoyé. Chaque avertissement est aussi ajouté à `garrysmod/data/rusty_backdoor_guard.txt`. Avec `backdoor_guard 2` l'appel est en plus bloqué (`RunString` et `CompileString` font comme si le code ne compilait pas, les commandes console ne sont pas exécutées). Certains addons payants chargent leur code par HTTP volontairement (loaders DRM) : vérifiez le journal avant de passer à `2`. La garde ne coûte rien de mesurable et peut être changée en direct.
 
 ## Limites de net messages
 
@@ -59,8 +59,8 @@ Quand un joueur dépasse, la console affiche le joueur, le message et combien on
 
 `addon_permissions` contrôle quels addons peuvent faire des requêtes web (`http.Fetch`, `http.Post`, `HTTP`) et écrire ou supprimer des fichiers (`file.Write`, `file.Append`, `file.Delete`, `file.Rename`, `file.CreateDir` et `file.Open` en écriture). Chaque appel est attribué à l'addon dont le code l'a fait, addons en dossier comme addons workshop `.gma`. Les fichiers Lua isolés, les gamemodes et le jeu de base sont toujours autorisés.
 
-1. Mettez `addon_permissions = 1` et jouez normalement un moment. Chaque accès est écrit une fois dans `garrysmod/data/lemni_permissions_log.txt` avec une ligne suggérée.
-2. Copiez les lignes que vous acceptez dans `garrysmod/cfg/lemni_permissions.txt`.
+1. Mettez `addon_permissions = 1` et jouez normalement un moment. Chaque accès est écrit une fois dans `garrysmod/data/rusty_permissions_log.txt` avec une ligne suggérée.
+2. Copiez les lignes que vous acceptez dans `garrysmod/cfg/rusty_permissions.txt`.
 3. Mettez `addon_permissions = 2`. Tout le reste est bloqué : les requêtes web échouent avec l'erreur `blocked by addon_permissions` et les écritures de fichiers ne renvoient rien.
 
 ```

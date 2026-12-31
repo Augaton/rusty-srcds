@@ -1,5 +1,5 @@
 """Trains the release build: runs a server that counts what it executes, with players, props, vehicles and NPCs,
-and writes the profile that package.py gives to the compiler (LEMNI_PGO_PROFILE).
+and writes the profile that package.py gives to the compiler (RUSTY_PGO_PROFILE).
 
 usage: pgo.py <profile to write> <server folder>
 
@@ -110,7 +110,7 @@ timer.Create("pgo", 1, 0, function()
 		print("PGO", #spots .. " places", player.GetCount() .. " players", ents.GetCount() .. " entities", #ents.FindByClass("npc_*") .. " NPCs", still .. " still")
 	end
 	RunConsoleCommand("anti_esp", n % 30 < 8 and "1" or "0")
-	RunConsoleCommand("lemni_entity_streaming", n % 30 > 22 and "1" or "0")
+	RunConsoleCommand("rusty_entity_streaming", n % 30 > 22 and "1" or "0")
 	for _, p in ipairs(player.GetAll()) do
 		if p:Alive() then p:Give(({ "weapon_smg1", "weapon_shotgun", "weapon_physgun", "weapon_frag" })[p:EntIndex() % 4 + 1]) else p:Spawn() end
 	end
@@ -127,7 +127,7 @@ def main():
     profile, work, exe = live_check.package, live_check.work, live_check.exe
     windows = os.name == 'nt'
     counts, scene = os.path.join(work, 'pgo'), os.path.join(work, 'garrysmod_content', 'garrysmod', 'lua', 'autorun', 'server', 'pgo.lua')
-    os.environ.pop('LEMNI_PGO_PROFILE', None)
+    os.environ.pop('RUSTY_PGO_PROFILE', None)
     # On Windows the build scripts count too: their numbers go to a folder that is not used.
     os.environ['RUSTFLAGS'] = '-Cprofile-generate=' + os.path.join(work, 'pgo-build').replace('\\', '/')
     package.build({'linux' if windows else 'windows'})
@@ -139,7 +139,7 @@ def main():
         f.write(SCENE)
     address = f'127.0.0.1:{live_check.PORT}'
     args = [exe, '-console', '-ip', '127.0.0.1', '-port', str(live_check.PORT), '-insecure', '-nodetect', '+sv_lan', '1', '+rcon_password', 'test', '+maxplayers', '64', '+gamemode', 'sandbox', '+map', 'gm_construct']
-    env = dict(os.environ, LEMNI_NO_UPDATE='1', LLVM_PROFILE_FILE=os.path.join(counts, '%p.profraw'))
+    env = dict(os.environ, RUSTY_NO_UPDATE='1', LLVM_PROFILE_FILE=os.path.join(counts, '%p.profraw'))
     with open(live_check.log_path, 'wb') as out:
         server = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, env=env)
     try:

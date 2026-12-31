@@ -30,7 +30,7 @@ curl https://sh.rustup.rs -sSf | sh
 cargo build --profile dist -p lemni
 ```
 
-3. Le serveur est `target/dist/lemni`. Copiez-le dans le dossier de votre serveur sous le nom `lemni_srcds`, avec `dist/linux/srcds_run` et `dist/linux/srcds_run_x64`, et rendez-les exécutables (`chmod +x lemni_srcds srcds_run srcds_run_x64`).
+3. Le serveur est `target/dist/lemni`. Copiez-le dans le dossier de votre serveur sous le nom `rusty_srcds`, avec `dist/linux/srcds_run` et `dist/linux/srcds_run_x64`, et rendez-les exécutables (`chmod +x rusty_srcds srcds_run srcds_run_x64`).
 
 ## Compiler la version Linux depuis Windows
 
@@ -48,9 +48,9 @@ cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
 
 ## Paquets de version
 
-`python dist/package.py release` compile les deux systèmes et produit `windows.zip`, `linux.zip` et `version.txt` (il fait la compilation Linux ci-dessus à votre place). Définissez `LEMNI_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Les serveurs n'installent que les paquets signés avec la clé dont la partie publique est `RELEASE_PUBLIC_KEY` dans `server/src/updater.rs`.
+`python dist/package.py release` compile les deux systèmes et produit `windows.zip`, `linux.zip` et `version.txt` (il fait la compilation Linux ci-dessus à votre place). Définissez `RUSTY_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`). Les serveurs n'installent que les paquets signés avec la clé dont la partie publique est `RELEASE_PUBLIC_KEY` dans `server/src/updater.rs`.
 
-Le compilateur produit un serveur qui consomme environ 8 % de temps processeur en moins quand il sait ce qu'exécute un serveur chargé. `python dist/pgo.py server.profdata <dossier>` l'enregistre : il compile un serveur qui compte ce qu'il exécute, télécharge le contenu du jeu dans le dossier et joue une scène avec 40 joueurs pendant 90 secondes. Compilez ensuite avec `LEMNI_PGO_PROFILE=server.profdata python dist/package.py release`. Un profil ne vaut que pour les sources avec lesquelles il a été enregistré. Il faut `rustup component add llvm-tools`, et chaque système enregistre le sien.
+Le compilateur produit un serveur qui consomme environ 8 % de temps processeur en moins quand il sait ce qu'exécute un serveur chargé. `python dist/pgo.py server.profdata <dossier>` l'enregistre : il compile un serveur qui compte ce qu'il exécute, télécharge le contenu du jeu dans le dossier et joue une scène avec 40 joueurs pendant 90 secondes. Compilez ensuite avec `RUSTY_PGO_PROFILE=server.profdata python dist/package.py release`. Un profil ne vaut que pour les sources avec lesquelles il a été enregistré. Il faut `rustup component add llvm-tools`, et chaque système enregistre le sien.
 
 Les versions sont publiées par GitHub Actions ([release.yml](../../.github/workflows/release.yml)). Changez la version dans `Cargo.toml`, écrivez `patch-notes/X.Y.Z.md`, puis poussez le tag `vX.Y.Z` : les deux systèmes enregistrent un profil, puis ils sont compilés, testés, signés avec le secret `RELEASE_SIGNING_KEY` et publiés. Les serveurs avec `auto_update = true` installent alors la nouvelle version.
 

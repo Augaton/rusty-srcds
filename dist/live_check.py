@@ -9,7 +9,7 @@ import os, re, socket, struct, subprocess, sys, time, zipfile
 PORT = 27990
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 package, work = [os.path.abspath(a) for a in sys.argv[1:3]]
-exe = os.path.join(work, 'srcds_win64.exe' if os.name == 'nt' else 'lemni_srcds')
+exe = os.path.join(work, 'srcds_win64.exe' if os.name == 'nt' else 'rusty_srcds')
 log_path = os.path.join(work, 'live_check.log')
 
 
@@ -72,7 +72,7 @@ def main():
         os.chmod(exe, 0o755)
     args = [exe, '-console', '-ip', '127.0.0.1', '-port', str(PORT), '-insecure', '+sv_lan', '1', '+rcon_password', 'test', '+maxplayers', '4', '+gamemode', 'sandbox', '+map', 'gm_construct']
     with open(log_path, 'wb') as out:
-        server = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, env=dict(os.environ, LEMNI_NO_UPDATE='1'))
+        server = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, env=dict(os.environ, RUSTY_NO_UPDATE='1'))
     try:
         wait('content installed and server started', lambda: b'gm_construct' in info(), 1500, server)
         wait(f'version {version}', lambda: f'Rusty SRCDS {version}' in rcon('rusty -v'), 5, server)

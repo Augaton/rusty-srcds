@@ -35,7 +35,7 @@ Il vous faut un serveur dédié Garry's Mod qui fonctionne, installé avec Steam
 1. Téléchargez `windows.zip` ou `linux.zip` depuis la [dernière version publiée](https://github.com/Augaton/rusty-srcds/releases/latest).
 2. Extrayez-le à la racine de votre serveur, le dossier qui contient `garrysmod`.
    - Windows : `srcds_win64.exe` et `srcds.exe` remplacent ceux d'origine.
-   - Linux : `lemni_srcds`, `srcds_run` et `srcds_run_x64` remplacent les scripts d'origine.
+   - Linux : `rusty_srcds`, `srcds_run` et `srcds_run_x64` remplacent les scripts d'origine.
 3. Lancez le serveur comme avant.
 
 Sous Linux, installez les fichiers du jeu depuis la branche `x86-64` : `app_update 4020 -beta x86-64`. Avec la branche 32 bits par défaut, Rusty SRCDS télécharge les bibliothèques Steam 64 bits nécessaires au premier démarrage, mais passer en `x86-64` reste recommandé.
@@ -66,7 +66,7 @@ Linux :
 
 ## Configuration
 
-Tout ce qui est propre à Rusty SRCDS se trouve dans un seul fichier, `lemni.ini`, créé à côté du programme au premier démarrage. Les valeurs par défaut conviennent à la plupart des serveurs. Voici les options à connaître :
+Tout ce qui est propre à Rusty SRCDS se trouve dans un seul fichier, `rusty.ini`, créé à côté du programme au premier démarrage. Les valeurs par défaut conviennent à la plupart des serveurs. Voici les options à connaître :
 
 | Option | Défaut | Effet |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ Celles-ci existent dans certaines maps et ne font encore rien :
 
 | Page | Contenu |
 | --- | --- |
-| [Configuration et commandes console](fr/configuration.md) | Chaque option de `lemni.ini`, sa variable console, et les commandes. |
+| [Configuration et commandes console](fr/configuration.md) | Chaque option de `rusty.ini`, sa variable console, et les commandes. |
 | [Faire tourner un serveur](fr/hosting.md) | Connexion, crashs, mises à jour, plusieurs serveurs, P2P, véhicules, modules binaires, Steam, requêtes web. |
 | [Sécurité](fr/security.md) | Backdoors, limites de net messages, permissions des addons, Lua volé. |
 | [Chat vocal](fr/voice.md) | Murs, distance, modification de la voix. |

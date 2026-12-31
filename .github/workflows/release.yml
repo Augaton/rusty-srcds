@@ -52,7 +52,7 @@ jobs:
         run: pip install --user --break-system-packages ziglang==0.17.1 cargo-zigbuild==0.25.1
       - name: Record what a busy server executes
         run: python dist/pgo.py "$RUNNER_TEMP/server.profdata" "$RUNNER_TEMP/server"
-      - run: LEMNI_PGO_PROFILE="$RUNNER_TEMP/server.profdata" python dist/package.py "$RUNNER_TEMP/out" --skip=${{ matrix.skip }}
+      - run: RUSTY_PGO_PROFILE="$RUNNER_TEMP/server.profdata" python dist/package.py "$RUNNER_TEMP/out" --skip=${{ matrix.skip }}
       - name: Start the packaged server
         run: python dist/live_check.py "$RUNNER_TEMP/out/${{ matrix.name }}.zip" "$RUNNER_TEMP/server"
       - uses: actions/upload-artifact@v4
@@ -79,13 +79,13 @@ jobs:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           umask 077
-          export LEMNI_SIGNING_KEY="$RUNNER_TEMP/signing.key"
-          printf '%s' "$KEY" > "$LEMNI_SIGNING_KEY"
+          export RUSTY_SIGNING_KEY="$RUNNER_TEMP/signing.key"
+          printf '%s' "$KEY" > "$RUSTY_SIGNING_KEY"
           unset KEY
-          public=$(target/dist/lemni-sign pubkey "$LEMNI_SIGNING_KEY")
+          public=$(target/dist/lemni-sign pubkey "$RUSTY_SIGNING_KEY")
           grep -q "RELEASE_PUBLIC_KEY: &str = \"$public\"" server/src/updater.rs
           python dist/package.py out --no-build
-          rm "$LEMNI_SIGNING_KEY"
+          rm "$RUSTY_SIGNING_KEY"
           test -s out/windows.zip.sig && test -s out/linux.zip.sig
       - name: Publish
         env:

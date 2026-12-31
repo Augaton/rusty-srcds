@@ -282,7 +282,7 @@ impl Game {
 
 impl Server {
     pub fn acoustics_tick(&mut self) {
-        let on = self.cvars.int("lemni_acoustics") > 0;
+        let on = self.cvars.int("rusty_acoustics") > 0;
         if !on {
             if self.ac.enabled {
                 self.ac.enabled = false;
@@ -327,7 +327,7 @@ impl Server {
 
     /// Works out how each listener hears these players.
     pub fn ac_update(&mut self, talkers: &[usize]) {
-        let range = self.cvars.float("lemni_acoustics_range").max(100.0);
+        let range = self.cvars.float("rusty_acoustics_range").max(100.0);
         let listeners: Vec<usize> = self.clients.iter().flatten().filter(|c| c.signon >= SIGNON_FULL).map(|c| c.slot).collect();
         let mut per: HashMap<usize, Vec<(usize, u8)>> = HashMap::new();
         let reaches: Vec<Option<f32>> = talkers.iter().map(|&t| self.voice_reach(t)).collect();
@@ -408,7 +408,7 @@ impl Server {
     }
 
     pub fn cmd_acoustics_test(&mut self) {
-        let range = self.cvars.float("lemni_acoustics_range").max(100.0);
+        let range = self.cvars.float("rusty_acoustics_range").max(100.0);
         let mut lines = Vec::new();
         {
             let mut g = self.game.lock();

@@ -54,11 +54,11 @@ fn style_of(talker: usize) -> VoiceStyle {
 impl Server {
     /// How far the voice of a player goes, in units, or nothing when the distance does not count.
     pub fn voice_reach(&self, talker: usize) -> Option<f32> {
-        if self.cvars.int("lemni_voice_distance") == 0 {
+        if self.cvars.int("rusty_voice_distance") == 0 {
             return None;
         }
         let style = style_of(talker);
-        let of_mode = ["lemni_voice_whisper", "lemni_voice_talk", "lemni_voice_shout"][style.mode.min(2) as usize];
+        let of_mode = ["rusty_voice_whisper", "rusty_voice_talk", "rusty_voice_shout"][style.mode.min(2) as usize];
         Some(if style.range > 0.0 { style.range } else { self.cvars.float(of_mode).max(1.0) })
     }
 
@@ -84,8 +84,8 @@ impl Server {
         if tc.signon < SIGNON_FULL {
             return;
         }
-        if self.cvars.int("lemni_voice_capture") > 0 {
-            let path = self.cfg.game_dir.join("data").join("lemni_voice_capture.bin");
+        if self.cvars.int("rusty_voice_capture") > 0 {
+            let path = self.cfg.game_dir.join("data").join("rusty_voice_capture.bin");
             if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) < 4 << 20 {
                 use std::io::Write as _;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {

@@ -20,7 +20,7 @@ def build(skip):
     env = dict(os.environ)
     for k in [k for k in env if k.upper() == 'NODEFAULTCURRENTDIRECTORYINEXEPATH']:
         env.pop(k, None)
-    profile = env.get('LEMNI_PGO_PROFILE')
+    profile = env.get('RUSTY_PGO_PROFILE')
     if profile and os.path.exists(profile):
         flags = '-Cprofile-use=%s -Cllvm-args=-no-pgo-warn-mismatch' % profile.replace('\\', '/')
         env['RUSTFLAGS'] = (env.get('RUSTFLAGS', '') + ' ' + flags).strip()
@@ -73,8 +73,8 @@ def main():
         print('windows.zip', os.path.getsize(os.path.join(OUT, 'windows.zip')) >> 20, 'MB')
     if os.path.exists(lin_bin) and 'linux' not in skip:
         with zipfile.ZipFile(os.path.join(OUT, 'linux.zip'), 'w') as z:
-            add(z, lin_bin, 'lemni_srcds', True)
-            for s in ('srcds_run', 'srcds_run_x64'):
+            add(z, lin_bin, 'rusty_srcds', True)
+            for s in ('srcds_run', 'srcds_run_x64', 'lemni_srcds'):
                 add(z, os.path.join(ROOT, 'dist', 'linux', s), s, True)
             add_docs(z)
         print('linux.zip', os.path.getsize(os.path.join(OUT, 'linux.zip')) >> 20, 'MB')
@@ -85,10 +85,10 @@ def main():
 
 
 def sign(v):
-    key = os.environ.get('LEMNI_SIGNING_KEY')
+    key = os.environ.get('RUSTY_SIGNING_KEY')
     zips = [z for z in ('windows.zip', 'linux.zip') if os.path.exists(os.path.join(OUT, z))]
     if not key:
-        print('WARNING: LEMNI_SIGNING_KEY is not set, the release is NOT signed and servers will refuse it', flush=True)
+        print('WARNING: RUSTY_SIGNING_KEY is not set, the release is NOT signed and servers will refuse it', flush=True)
         return
     env = dict(os.environ)
     env.pop('RUSTFLAGS', None)

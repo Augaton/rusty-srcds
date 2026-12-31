@@ -3836,7 +3836,7 @@ local CVARS_MADE = false
 function E.npc_at_rest(st)
 	return st.onground and not (st.moving or st.pvel or st.firing or st.attack or st.vphys or st.fly or st.dropfloor or st.scene_until or IsValid(st.enemy))
 end
--- lemni_entity_hibernation and lemni.SetHibernation: whether an NPC at rest can wait for the next interval.
+-- rusty_entity_hibernation and rusty.SetHibernation: whether an NPC at rest can wait for the next interval.
 function E.npc_far(st, humans, d2)
 	local policy = E.hib_policy[st.e] or E.hib_class[st.class]
 	if policy or not d2 then return policy == 2 end

@@ -816,7 +816,7 @@ function PlayerMeta:IsBot()
 	E.ISBOT[self] = c
 	return c
 end
-do local busy = false function PlayerMeta:IsListenServerHost() if busy then return false end local c = GetConVar("lemni_superadmin_host") if not (c and c:GetBool()) then return false end busy = true local ok, r = pcall(self.IsSuperAdmin, self) busy = false return ok and r == true end end
+do local busy = false function PlayerMeta:IsListenServerHost() if busy then return false end local c = GetConVar("rusty_superadmin_host") if not (c and c:GetBool()) then return false end busy = true local ok, r = pcall(self.IsSuperAdmin, self) busy = false return ok and r == true end end
 function PlayerMeta:Ping() local _, _, _, _, _, p = pinfo(self) return p or 0 end
 function PlayerMeta:TimeConnected() local _, _, _, _, _, _, t = pinfo(self) return t and (SysTime() - t) or 0 end
 function PlayerMeta:IsConnected() return valid(self) end
@@ -1482,11 +1482,11 @@ function __lemni_ent_think(now)
 	local sn = (E.sweep_n or 0) + 1
 	if sn >= 66 then
 		sn = 0
-		local hd = GetConVarNumber("lemni_entity_hibernation") or 0
+		local hd = GetConVarNumber("rusty_entity_hibernation") or 0
 		if hd > 0 then
-			local d = math.max(GetConVarNumber("lemni_entity_hibernation_distance") or 4000, 256)
+			local d = math.max(GetConVarNumber("rusty_entity_hibernation_distance") or 4000, 256)
 			E.hib_d2 = d * d
-			E.hib_iv = math.max(GetConVarNumber("lemni_entity_hibernation_interval") or 1, 0.1)
+			E.hib_iv = math.max(GetConVarNumber("rusty_entity_hibernation_interval") or 1, 0.1)
 		else
 			E.hib_d2 = nil
 		end

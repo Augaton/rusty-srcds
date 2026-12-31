@@ -101,8 +101,8 @@ local function account(name, bytes, all)
 end
 
 local function start()
-	if N.on then return "lemni_netprofile: already running." end
-	if not net then return "lemni_netprofile: the net library is not loaded yet." end
+	if N.on then return "rusty_netprofile: already running." end
+	if not net then return "rusty_netprofile: the net library is not loaded yet." end
 	N.on = true
 	N.t0 = SysTime()
 	N.msgs, N.players, N.addons = {}, setmetatable({}, { __mode = "k" }), {}
@@ -212,7 +212,7 @@ local function start()
 			return o.umsgEnd(...)
 		end
 	end
-	return "lemni_netprofile: on. Counting net messages, SendLua and usermessages per message, addon and player. lemni_netprofile off prints the report."
+	return "rusty_netprofile: on. Counting net messages, SendLua and usermessages per message, addon and player. rusty_netprofile off prints the report."
 end
 
 local function kb(b) return string.format("%.1f", b / 1024) end
@@ -294,20 +294,20 @@ return function(arg, totals)
 	arg = string.lower(tostring(arg or ""))
 	if arg == "on" or arg == "1" or arg == "start" then return start(), false, true end
 	if arg == "off" or arg == "0" or arg == "stop" then
-		if not N.on then return "lemni_netprofile: not running (lemni_netprofile on to start).", false, false end
+		if not N.on then return "rusty_netprofile: not running (rusty_netprofile on to start).", false, false end
 		local text = report(totals)
 		stop()
 		return text, true, false
 	end
 	if arg == "report" then
-		if not N.on then return "lemni_netprofile: not running (lemni_netprofile on to start).", false, false end
+		if not N.on then return "rusty_netprofile: not running (rusty_netprofile on to start).", false, false end
 		return report(totals), true, true
 	end
 	if arg == "reset" then
-		if not N.on then return "lemni_netprofile: not running.", false, false end
+		if not N.on then return "rusty_netprofile: not running.", false, false end
 		N.msgs, N.players, N.addons = {}, setmetatable({}, { __mode = "k" }), {}
 		N.t0 = SysTime()
-		return "lemni_netprofile: counters reset.", false, true
+		return "rusty_netprofile: counters reset.", false, true
 	end
-	return "lemni_netprofile is " .. (N.on and "on" or "off") .. ". Usage: lemni_netprofile on | off | report | reset", false, N.on == true
+	return "rusty_netprofile is " .. (N.on and "on" or "off") .. ". Usage: rusty_netprofile on | off | report | reset", false, N.on == true
 end

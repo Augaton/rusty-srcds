@@ -136,12 +136,13 @@ pub fn require(lua: &Lua, name: &str, path: &Path) -> mlua::Result<MultiValue> {
         n.handles.push(handle as usize);
     }
     let open = sys::proc_address(handle, c"gmod13_open").ok_or_else(|| mlua::Error::runtime(format!("Couldn't find module function gmod13_open ({name})")))?;
-    if let Some(lo) = sys::proc_address(handle, c"lemni_open") {
+    // `lemni_open` before 1.3.12, with the same table.
+    if let Some(lo) = sys::proc_address(handle, c"rusty_open").or_else(|| sys::proc_address(handle, c"lemni_open")) {
         super::api::bind(lua);
         let lo: unsafe extern "C" fn(*const super::api::LemniApi) -> std::ffi::c_int = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*const super::api::LemniApi) -> std::ffi::c_int>(lo) };
         let rc = std::panic::catch_unwind(|| unsafe { lo(super::api::api_ptr()) }).unwrap_or(-1);
         if rc != 0 {
-            return Err(fail(format!("lemni_open returned {rc}")));
+            return Err(fail(format!("rusty_open returned {rc}")));
         }
         tracing::info!("binary module {name} uses the Rusty SRCDS native API v{}", super::api::API_VERSION);
     }

@@ -13,7 +13,7 @@ pub fn is_child() -> bool {
 }
 
 fn wanted(enabled: bool) -> bool {
-    enabled && !is_child() && !crate::env_flag("LEMNI_NO_WATCHDOG") && !std::env::args().any(|a| a.eq_ignore_ascii_case("-norestart"))
+    enabled && !is_child() && !crate::env_flag("RUSTY_NO_WATCHDOG") && !std::env::args().any(|a| a.eq_ignore_ascii_case("-norestart"))
 }
 
 fn clean_exit(status: &ExitStatus) -> bool {

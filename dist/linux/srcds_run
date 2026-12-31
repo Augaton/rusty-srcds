@@ -1,6 +1,6 @@
 #!/bin/bash
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
-BIN="./lemni_srcds"
+BIN="./rusty_srcds"
 ARGS=()
 PIDFILE=""
 while [ $# -gt 0 ]; do

@@ -85,7 +85,7 @@ local function report(fn, src, code)
 		LAST[key] = now
 		local line = format("[backdoor_guard] %s %s with code from %s at %s: %s", blocked and "BLOCKED" or "detected", fn, origin, at, clean(code, 160))
 		print(line)
-		pcall(file.Append, "lemni_backdoor_guard.txt", os.date("%Y-%m-%d %H:%M:%S ") .. line .. "\n")
+		pcall(file.Append, "rusty_backdoor_guard.txt", os.date("%Y-%m-%d %H:%M:%S ") .. line .. "\n")
 	end
 	return blocked
 end

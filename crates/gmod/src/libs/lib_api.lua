@@ -1097,7 +1097,7 @@ function __lemni_post_boot()
 				local tok = net.ReadString()
 				if type(tok) ~= "string" or not string.match(tok, "^%x+$") or #tok ~= 64 then return end
 				ply.__lemni_fp = true
-				game.ConsoleCommand("lemni_fp " .. ply:EntIndex() .. " " .. string.lower(tok) .. string.char(10))
+				game.ConsoleCommand("rusty_fp " .. ply:EntIndex() .. " " .. string.lower(tok) .. string.char(10))
 			end)
 		end
 		__lemni_ihook_add("PlayerInitialSpawn", function(ply)
@@ -1106,7 +1106,7 @@ function __lemni_post_boot()
 		end)
 		if concommand and concommand.Add then
 			concommand.Add("lemni_hostcvar", function(ply, _, args)
-				local c = GetConVar("lemni_superadmin_host")
+				local c = GetConVar("rusty_superadmin_host")
 				if not IsValid(ply) or not c or not c:GetBool() or not ply:IsSuperAdmin() then return end
 				local n = args[1]
 				local cv = isstring(n) and GetConVar(n)
@@ -1122,13 +1122,13 @@ function __lemni_post_boot()
 			ply:SendLua([[local r=RunConsoleCommand function RunConsoleCommand(c,...) local v=isstring(c) and GetConVar(c) if v and bit.band(v:GetFlags(),8196)~=0 and LocalPlayer():IsSuperAdmin() then return r("lemni_hostcvar",c,...) end return r(c,...) end]])
 		end
 		__lemni_ihook_add("PlayerInitialSpawn", function(ply)
-			local c = GetConVar("lemni_superadmin_host")
+			local c = GetConVar("rusty_superadmin_host")
 			if c and c:GetBool() then send_host(ply) end
 		end)
 		if cvars and cvars.AddChangeCallback then
-			cvars.AddChangeCallback("lemni_superadmin_host", function(_, _, new)
+			cvars.AddChangeCallback("rusty_superadmin_host", function(_, _, new)
 				if tobool(new) then for _, ply in ipairs(player.GetHumans()) do send_host(ply) end end
-			end, "lemni_superadmin_host")
+			end, "rusty_superadmin_host")
 		end
 		local BHOP_ON = [[hook.Add("SetupMove","lemni_antibhop",function(p,m) if m:KeyPressed(2) and p:OnGround() then local v=m:GetVelocity() local x=m:GetMaxClientSpeed() local l=v:Length2D() if x>0 and l>x then v.x=v.x*x/l v.y=v.y*x/l m:SetVelocity(v) end end end)]]
 		local BHOP_OFF = [[hook.Remove("SetupMove","lemni_antibhop")]]

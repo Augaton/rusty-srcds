@@ -1,0 +1,3 @@
+#!/bin/sh
+# The name of rusty_srcds before 1.3.12, for the start scripts that have it and for the servers that update from there.
+exec "$(dirname "$(readlink -f "$0")")/rusty_srcds" "$@"

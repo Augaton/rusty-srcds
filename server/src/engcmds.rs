@@ -169,12 +169,12 @@ impl Server {
         match cmd {
             "stats" => self.cmd_stats(),
             "tps" => self.cmd_tps(),
-            "lemni_purge" => self.cmd_lemni_purge(),
-            "lemni_profile" => self.cmd_lemni_profile(&rest),
-            "lemni_netprofile" => self.cmd_lemni_netprofile(&rest),
-            "lemni_leakprofile" => self.cmd_lemni_leakprofile(&rest),
-            "lemni_acoustics_test" => self.cmd_acoustics_test(),
-            "lemni_stringtables" => self.cmd_lemni_stringtables(&rest),
+            "rusty_purge" => self.cmd_lemni_purge(),
+            "rusty_profile" => self.cmd_lemni_profile(&rest),
+            "rusty_netprofile" => self.cmd_lemni_netprofile(&rest),
+            "rusty_leakprofile" => self.cmd_lemni_leakprofile(&rest),
+            "rusty_acoustics_test" => self.cmd_acoustics_test(),
+            "rusty_stringtables" => self.cmd_lemni_stringtables(&rest),
             "check_backdoors" => crate::backdoor::start(self.cfg.game_dir.clone(), crate::workshop::steam_cache_dir(self)),
             "version" => self.cmd_version(),
             "rusty" | "lemni" => self.cmd_rusty(&rest),
@@ -516,11 +516,11 @@ impl Server {
                     ("rusty help", "Show this list"),
                     ("rusty website", "Show the Rusty SRCDS website"),
                     ("check_backdoors", "Scan addons, workshop and Lua for backdoors"),
-                    ("lemni_profile on|off|report", "Lua profiler per addon, hook and timer"),
-                    ("lemni_netprofile on|off|report", "Bandwidth per net message, addon and player"),
-                    ("lemni_leakprofile on|off|report", "Find addons whose entities, hooks or tables keep growing"),
-                    ("lemni_purge", "Free memory that is no longer used"),
-                    ("lemni_stringtables [table]", "String table usage and precache limits"),
+                    ("rusty_profile on|off|report", "Lua profiler per addon, hook and timer"),
+                    ("rusty_netprofile on|off|report", "Bandwidth per net message, addon and player"),
+                    ("rusty_leakprofile on|off|report", "Find addons whose entities, hooks or tables keep growing"),
+                    ("rusty_purge", "Free memory that is no longer used"),
+                    ("rusty_stringtables [table]", "String table usage and precache limits"),
                     ("tps", "Real tick rate over 1, 10 and 60 s and tick time"),
                     ("cls", "Clear the console"),
                 ];
@@ -528,7 +528,7 @@ impl Server {
                     crate::conln!("    {}{}{}", blue(c), " ".repeat(30usize.saturating_sub(c.len())), d);
                 }
                 crate::conln!("");
-                crate::conln!("  {}  {}", white("Options"), gray("(set in lemni.ini, change live in the console)"));
+                crate::conln!("  {}  {}", white("Options"), gray("(set in rusty.ini, change live in the console)"));
                 let opts: [(&str, &str); 21] = [
                     ("backdoor_guard", "Runtime backdoor guard: 0 off, 1 log, 2 block"),
                     ("net_ratelimit", "Max net messages per player per second (0 off)"),
@@ -539,18 +539,18 @@ impl Server {
                     ("anti_bhop", "Bunny hopping does not build speed"),
                     ("sv_lua_rename_locals", "Experimental: make stolen clientside Lua hard to read"),
                     ("anti_decompress_crash", "Protect util.Decompress against bombs"),
-                    ("lemni_entity_streaming", "Do not send far entities to players"),
-                    ("lemni_entity_streaming_distance", "Streaming distance in units"),
-                    ("lemni_entity_hibernation", "Slow Lua Think of entities far from players"),
-                    ("lemni_entity_hibernation_distance", "Hibernation distance in units"),
-                    ("lemni_auto_purge", "Run lemni_purge every N minutes (0 off)"),
-                    ("lemni_trim_memory", "Give unused memory back to the system"),
-                    ("lemni_lua_gc_pause", "Lua garbage collector pause in percent"),
-                    ("lemni_bot_wander", "Bots walk around on their own"),
-                    ("lemni_acoustics", "Walls, doors and buildings muffle voice chat"),
-                    ("lemni_voice_distance", "Voices get quieter with the distance, players whisper, talk or shout"),
-                    ("lemni_workshop_auto_download", "Players download mounted workshop content automatically"),
-                    ("lemni_perf", "Print a frame time breakdown every 10 s"),
+                    ("rusty_entity_streaming", "Do not send far entities to players"),
+                    ("rusty_entity_streaming_distance", "Streaming distance in units"),
+                    ("rusty_entity_hibernation", "Slow Lua Think of entities far from players"),
+                    ("rusty_entity_hibernation_distance", "Hibernation distance in units"),
+                    ("rusty_auto_purge", "Run rusty_purge every N minutes (0 off)"),
+                    ("rusty_trim_memory", "Give unused memory back to the system"),
+                    ("rusty_lua_gc_pause", "Lua garbage collector pause in percent"),
+                    ("rusty_bot_wander", "Bots walk around on their own"),
+                    ("rusty_acoustics", "Walls, doors and buildings muffle voice chat"),
+                    ("rusty_voice_distance", "Voices get quieter with the distance, players whisper, talk or shout"),
+                    ("rusty_workshop_auto_download", "Players download mounted workshop content automatically"),
+                    ("rusty_perf", "Print a frame time breakdown every 10 s"),
                 ];
                 for (c, d) in opts {
                     let v = self.cvars.string(c);
@@ -561,7 +561,7 @@ impl Server {
                 crate::conln!("");
             }
             other => {
-                crate::conln!("Unknown lemni option \"{other}\". Try: lemni help");
+                crate::conln!("Unknown rusty option \"{other}\". Try: rusty help");
             }
         }
     }
@@ -1005,7 +1005,7 @@ impl Server {
 impl Server {
     pub fn cmd_lemni_profile(&mut self, arg: &str) {
         let Some(rt) = self.lua.as_ref() else {
-            crate::conln!("lemni_profile: Lua is not running.");
+            crate::conln!("rusty_profile: Lua is not running.");
             return;
         };
         let f: mlua::Result<mlua::Function> = match rt.lua.named_registry_value::<mlua::Function>("lemni_profile_fn") {
@@ -1021,20 +1021,20 @@ impl Server {
                     crate::conln!("{}", l);
                 }
                 if save {
-                    let path = self.cfg.game_dir.join("data").join("lemni_profile.txt");
+                    let path = self.cfg.game_dir.join("data").join("rusty_profile.txt");
                     let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
                     if std::fs::write(&path, text.as_bytes()).is_ok() {
-                        crate::conln!("lemni_profile: report written to garrysmod/data/lemni_profile.txt");
+                        crate::conln!("rusty_profile: report written to garrysmod/data/rusty_profile.txt");
                     }
                 }
             }
-            Err(e) => crate::conln!("lemni_profile: {}", e),
+            Err(e) => crate::conln!("rusty_profile: {}", e),
         }
     }
 
     pub fn cmd_lemni_leakprofile(&mut self, arg: &str) {
         let Some(rt) = self.lua.as_ref() else {
-            crate::conln!("lemni_leakprofile: Lua is not running.");
+            crate::conln!("rusty_leakprofile: Lua is not running.");
             return;
         };
         let f: mlua::Result<mlua::Function> = match rt.lua.named_registry_value::<mlua::Function>("lemni_leakprofile_fn") {
@@ -1049,20 +1049,20 @@ impl Server {
                     crate::conln!("{}", l);
                 }
                 if save {
-                    let path = self.cfg.game_dir.join("data").join("lemni_leakprofile.txt");
+                    let path = self.cfg.game_dir.join("data").join("rusty_leakprofile.txt");
                     let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
                     if std::fs::write(&path, text.as_bytes()).is_ok() {
-                        crate::conln!("lemni_leakprofile: report written to garrysmod/data/lemni_leakprofile.txt");
+                        crate::conln!("rusty_leakprofile: report written to garrysmod/data/rusty_leakprofile.txt");
                     }
                 }
             }
-            Err(e) => crate::conln!("lemni_leakprofile: {}", e),
+            Err(e) => crate::conln!("rusty_leakprofile: {}", e),
         }
     }
 
     pub fn cmd_lemni_netprofile(&mut self, arg: &str) {
         let Some(rt) = self.lua.as_ref() else {
-            crate::conln!("lemni_netprofile: Lua is not running.");
+            crate::conln!("rusty_netprofile: Lua is not running.");
             return;
         };
         let a = arg.trim().to_ascii_lowercase();
@@ -1099,14 +1099,14 @@ impl Server {
                     crate::conln!("{}", l);
                 }
                 if save {
-                    let path = self.cfg.game_dir.join("data").join("lemni_netprofile.txt");
+                    let path = self.cfg.game_dir.join("data").join("rusty_netprofile.txt");
                     let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
                     if std::fs::write(&path, text.as_bytes()).is_ok() {
-                        crate::conln!("lemni_netprofile: report written to garrysmod/data/lemni_netprofile.txt");
+                        crate::conln!("rusty_netprofile: report written to garrysmod/data/rusty_netprofile.txt");
                     }
                 }
             }
-            Err(e) => crate::conln!("lemni_netprofile: {}", e),
+            Err(e) => crate::conln!("rusty_netprofile: {}", e),
         }
     }
 
@@ -1125,12 +1125,12 @@ impl Server {
                     let warn = if pct >= 90.0 && !matches!(t.name.as_str(), "lightstyles" | "GameRulesCreation" | "server_query_info") { "  <- almost full" } else { "" };
                     crate::conln!("{:<28} {:>7} {:>7} {:>5.1}% {:>10}{}", t.name, t.len(), max, pct, bytes, warn);
                 }
-                crate::conln!("lemni_stringtables <table> [filter] lists the entries of one table (for example: lemni_stringtables modelprecache weapons).");
+                crate::conln!("rusty_stringtables <table> [filter] lists the entries of one table (for example: rusty_stringtables modelprecache weapons).");
             }
             Some(n) => {
                 let plain = n.eq_ignore_ascii_case("client_lua_files_plain");
                 let Some(t) = (if plain { g.lua_plain.as_ref() } else { g.tables.tables.iter().find(|t| t.name.eq_ignore_ascii_case(n)) }) else {
-                    crate::conln!("lemni_stringtables: no table named {}", n);
+                    crate::conln!("rusty_stringtables: no table named {}", n);
                     return;
                 };
                 let mut shown = 0usize;

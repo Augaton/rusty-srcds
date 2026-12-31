@@ -81,7 +81,7 @@ local function sample()
 end
 
 local function start(interval)
-	if L.on then return "lemni_leakprofile: already running." end
+	if L.on then return "rusty_leakprofile: already running." end
 	L.on = true
 	L.samples = {}
 	L.creator = setmetatable({}, { __mode = "k" })
@@ -103,7 +103,7 @@ local function start(interval)
 	hook.Add("OnEntityCreated", "__lemni_leakprofile", function(e) L.creator[e] = caller_addon() end)
 	sample()
 	L.tcreate("__lemni_leakprofile", interval, 0, sample)
-	return format("lemni_leakprofile: on, sampling every %d s. Let the server run (ideally an hour or more with players), then lemni_leakprofile report or off.", interval)
+	return format("rusty_leakprofile: on, sampling every %d s. Let the server run (ideally an hour or more with players), then rusty_leakprofile report or off.", interval)
 end
 
 local function growth(first, last, hours)
@@ -146,7 +146,7 @@ local function steady(key, k)
 end
 
 local function report()
-	if not L.on then return "lemni_leakprofile: not running (lemni_leakprofile on to start)." end
+	if not L.on then return "rusty_leakprofile: not running (rusty_leakprofile on to start)." end
 	sample()
 	local a, b = L.samples[1], L.samples[#L.samples]
 	local hours = (b.t - a.t) / 3600
@@ -183,20 +183,20 @@ return function(arg)
 	local a, n = string.match(string.lower(tostring(arg or "")), "^(%S*)%s*(%d*)")
 	if a == "on" or a == "1" or a == "start" then return start(math.Clamp(tonumber(n) or 30, 5, 600)), false end
 	if a == "off" or a == "0" or a == "stop" then
-		if not L.on then return "lemni_leakprofile: not running.", false end
+		if not L.on then return "rusty_leakprofile: not running.", false end
 		local text = report()
 		stop()
 		return text, true
 	end
 	if a == "report" then
-		if not L.on then return "lemni_leakprofile: not running (lemni_leakprofile on to start).", false end
+		if not L.on then return "rusty_leakprofile: not running (rusty_leakprofile on to start).", false end
 		return report(), true
 	end
 	if a == "reset" then
-		if not L.on then return "lemni_leakprofile: not running.", false end
+		if not L.on then return "rusty_leakprofile: not running.", false end
 		L.samples = {}
 		sample()
-		return "lemni_leakprofile: samples reset.", false
+		return "rusty_leakprofile: samples reset.", false
 	end
-	return "lemni_leakprofile is " .. (L.on and "on" or "off") .. ". Usage: lemni_leakprofile on [seconds between samples] | off | report | reset", false
+	return "rusty_leakprofile is " .. (L.on and "on" or "off") .. ". Usage: rusty_leakprofile on [seconds between samples] | off | report | reset", false
 end

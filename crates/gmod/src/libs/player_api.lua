@@ -265,7 +265,7 @@ function PlayerMeta:LagCompensation(b) state(self).lagcomp_active = b and true o
 function PlayerMeta:MotionSensorPos() return V(0, 0, 0) end
 function PlayerMeta:OwnerSteamID64() return self:SteamID64() or "0" end
 function PlayerMeta:IsTyping() local i = IDX[self] if not i or i < 0 then return false end return (__lemni_hprop(i, "m_bIsTyping") or 0) ~= 0 end
-do local busy = false function PlayerMeta:IsListenServerHost() if busy then return false end local c = GetConVar("lemni_superadmin_host") if not (c and c:GetBool()) then return false end busy = true local ok, r = pcall(self.IsSuperAdmin, self) busy = false return ok and r == true end end
+do local busy = false function PlayerMeta:IsListenServerHost() if busy then return false end local c = GetConVar("rusty_superadmin_host") if not (c and c:GetBool()) then return false end busy = true local ok, r = pcall(self.IsSuperAdmin, self) busy = false return ok and r == true end end
 function PlayerMeta:IsFullyAuthenticated() if self:IsBot() then return false end return self:SteamID() ~= "STEAM_ID_LAN" end
 function PlayerMeta:IsMuted() return false end
 function PlayerMeta:IsSpeaking()

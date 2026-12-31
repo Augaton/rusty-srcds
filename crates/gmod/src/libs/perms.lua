@@ -6,12 +6,12 @@ local PMODE = 0
 pcall(function() PMODE = GCN("addon_permissions") or 0 end)
 
 local RULES, RULES_T, SEEN, CACHE = nil, -1, {}, {}
-local PATH = "cfg/lemni_permissions.txt"
+local PATH = "cfg/rusty_permissions.txt"
 local TEMPLATE = [[
 ; Rusty SRCDS addon permissions, used when addon_permissions is 1 (log) or 2 (enforce).
 ; One line per addon: <addon> http=<hosts> file=<write|none>
 ; <addon> is the addon folder name or the workshop addon title shown in
-; data/lemni_permissions_log.txt. Hosts are separated by commas; * allows every host,
+; data/rusty_permissions_log.txt. Hosts are separated by commas; * allows every host,
 ; .example.com allows example.com and its subdomains, none allows nothing.
 ; Loose Lua files, gamemodes and the base game are always allowed.
 ; Example:
@@ -103,7 +103,7 @@ local function log(addon, kind, target, where, allowed)
 	if not allowed or PMODE == 1 then print(line) end
 	if raw_append then
 		local hint = kind == "http" and format("%s http=%s", addon, target) or format("%s file=write", addon)
-		pcall(raw_append, "lemni_permissions_log.txt", os.date("%Y-%m-%d %H:%M:%S ") .. line .. "    suggested line: " .. hint .. "\n")
+		pcall(raw_append, "rusty_permissions_log.txt", os.date("%Y-%m-%d %H:%M:%S ") .. line .. "    suggested line: " .. hint .. "\n")
 	end
 end
 
@@ -175,7 +175,7 @@ end
 local function ensure_template()
 	if PMODE <= 0 or not raw_append then return end
 	if file.Exists(PATH, "GAME") then return end
-	local d = "lemni_permissions_template.txt"
+	local d = "rusty_permissions_template.txt"
 	if not file.Exists(d, "DATA") then pcall(raw_append, d, TEMPLATE) end
 end
 

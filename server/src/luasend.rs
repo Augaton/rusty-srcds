@@ -20,48 +20,48 @@ const RESCUE_THRESHOLD: usize = 48 * 1024;
 pub fn register_cvars(r: &cvar::Registry) {
     r.register_bounded("sv_lua_compress_level", "9", 0, "LZMA level used for clientside Lua sent to clients (stock server uses 5).", Some(0.0), Some(9.0));
     r.register_bounded("sv_lua_send_fragments", "0", 0, "Reliable fragments per packet while a client downloads clientside Lua. 0 keeps the netchannel default.", Some(0.0), Some(31.0));
-    r.register("lemni_bot_wander", "0", 0, "Bots walk around on their own (lemni.ini gameplay bot_wander).");
-    r.register("lemni_superadmin_host", "0", 0, "Superadmins count as the listen server host (lemni.ini gameplay superadmin_host).");
-    r.register_command("lemni_purge", 0, "Free cached data that is no longer used (removed entities, unused models and physics shapes, Lua garbage, allocator pages) without restarting.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register_command("lemni_profile", 0, "Lua profiler: lemni_profile on | off | report | reset. Times hooks, timers, entity thinks and net receivers per addon; off prints the report and saves data/lemni_profile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register_command("lemni_stringtables", 0, "Show string table usage (precache limits). lemni_stringtables <table> [filter] lists entries.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register("lemni_trim_memory", "1", 0, "Give unused memory back to the system every 30 seconds.");
-    r.register("lemni_lua_gc_pause", "130", 0, "Lua garbage collector pause in percent (50-1000). Lower = less memory, more CPU. Applied live.");
-    r.register("lemni_auto_purge", "0", 0, "Run lemni_purge automatically every N minutes (0 = off, lemni.ini performance auto_purge_minutes).");
-    r.register("lemni_entity_streaming", "0", 0, "Stop sending entities to a player when they are farther than lemni_entity_streaming_distance (lemni.ini performance entity_streaming).");
-    r.register("lemni_entity_streaming_distance", "6000", 0, "Distance in units beyond which entities are not sent to a player when lemni_entity_streaming is 1.");
+    r.register("rusty_bot_wander", "0", 0, "Bots walk around on their own (rusty.ini gameplay bot_wander).");
+    r.register("rusty_superadmin_host", "0", 0, "Superadmins count as the listen server host (rusty.ini gameplay superadmin_host).");
+    r.register_command("rusty_purge", 0, "Free cached data that is no longer used (removed entities, unused models and physics shapes, Lua garbage, allocator pages) without restarting.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("rusty_profile", 0, "Lua profiler: rusty_profile on | off | report | reset. Times hooks, timers, entity thinks and net receivers per addon; off prints the report and saves data/rusty_profile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("rusty_stringtables", 0, "Show string table usage (precache limits). rusty_stringtables <table> [filter] lists entries.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register("rusty_trim_memory", "1", 0, "Give unused memory back to the system every 30 seconds.");
+    r.register("rusty_lua_gc_pause", "130", 0, "Lua garbage collector pause in percent (50-1000). Lower = less memory, more CPU. Applied live.");
+    r.register("rusty_auto_purge", "0", 0, "Run rusty_purge automatically every N minutes (0 = off, rusty.ini performance auto_purge_minutes).");
+    r.register("rusty_entity_streaming", "0", 0, "Stop sending entities to a player when they are farther than rusty_entity_streaming_distance (rusty.ini performance entity_streaming).");
+    r.register("rusty_entity_streaming_distance", "6000", 0, "Distance in units beyond which entities are not sent to a player when rusty_entity_streaming is 1.");
     r.register("anti_decompress_crash", "1", 0, "Protect util.Decompress against decompression bombs (the decompress crash): output is limited to 64 MB unless the caller passes a larger maximum, the LZMA dictionary memory is limited and nothing is allocated from the size the data claims. 0 = stock behaviour.");
     r.register("anti_esp", "0", 0, "Do not send other players to a client unless they are actually visible from its eyes (line of sight through world brushes and terrain, with movement prediction and a short grace period). Players in plain view are sent at any distance; players behind walls are not, so wallhacks cannot show them.");
-    r.register("lemni_acoustics", "0", 0, "Acoustic voice chat: walls, closed doors, windows, terrain and props between players muffle and lower voices, which also go around through open doors and past corners, done in Rust on the voice audio for each listener; inside and outside of buildings count (lemni.ini gameplay acoustics). Lua: ply:GetAcousticVolume(talker), ply:IsIndoors().");
-    r.register_command("lemni_acoustics_test", 0, "Print the acoustic occlusion (loss in dB and resulting voice volume) between every pair of players in range, and who is indoors.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register("lemni_voice_capture", "0", 0, "Developer: append received voice packets to data/lemni_voice_capture.bin (up to 4 MB).");
-    r.register("lemni_acoustics_range", "2000", 0, "Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do.");
-    r.register("lemni_voice_distance", "0", 0, "Voices get quieter with the distance and are not sent out of reach. Players choose how far theirs goes with lemni_voice whisper, talk or shout (lemni.ini gameplay voice_distance).");
-    r.register("lemni_voice_whisper", "100", 0, "How far the voice of a player who whispers goes, in units.");
-    r.register("lemni_voice_talk", "500", 0, "How far the voice of a player who talks goes, in units.");
-    r.register("lemni_voice_shout", "750", 0, "How far the voice of a player who shouts goes, in units.");
-    r.register("lemni_voice_shout_seconds", "10", 0, "A shout goes back to talk after this many seconds of silence (0 = never).");
+    r.register("rusty_acoustics", "0", 0, "Acoustic voice chat: walls, closed doors, windows, terrain and props between players muffle and lower voices, which also go around through open doors and past corners, done in Rust on the voice audio for each listener; inside and outside of buildings count (rusty.ini gameplay acoustics). Lua: ply:GetAcousticVolume(talker), ply:IsIndoors().");
+    r.register_command("rusty_acoustics_test", 0, "Print the acoustic occlusion (loss in dB and resulting voice volume) between every pair of players in range, and who is indoors.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register("rusty_voice_capture", "0", 0, "Developer: append received voice packets to data/rusty_voice_capture.bin (up to 4 MB).");
+    r.register("rusty_acoustics_range", "2000", 0, "Distance in units up to which doors, props and ways around walls count for voices. Beyond it, only the walls in a straight line do.");
+    r.register("rusty_voice_distance", "0", 0, "Voices get quieter with the distance and are not sent out of reach. Players choose how far theirs goes with rusty_voice whisper, talk or shout (rusty.ini gameplay voice_distance).");
+    r.register("rusty_voice_whisper", "100", 0, "How far the voice of a player who whispers goes, in units.");
+    r.register("rusty_voice_talk", "500", 0, "How far the voice of a player who talks goes, in units.");
+    r.register("rusty_voice_shout", "750", 0, "How far the voice of a player who shouts goes, in units.");
+    r.register("rusty_voice_shout_seconds", "10", 0, "A shout goes back to talk after this many seconds of silence (0 = never).");
     r.register("net_ratelimit", "0", 0, "Maximum net messages a player may send each second (0 = off). Extra messages are dropped before Lua receivers run.");
     r.register("net_ratelimit_bytes", "0", 0, "Maximum net message bytes a player may send each second (0 = off).");
     r.register("net_ratelimit_overrides", "", 0, "Per message limits per player and second, e.g. \"DarkRP_spawnProp:5, ulx_cmd:10\". Used even when net_ratelimit is 0.");
-    r.register("addon_permissions", "0", 0, "Addon permissions for HTTP and file writes: 0 off, 1 log (data/lemni_permissions_log.txt), 2 enforce cfg/lemni_permissions.txt.");
-    r.register("backdoor_guard", "1", 0, "Runtime backdoor guard: 0 off, 1 report when RunString, CompileString, RunStringEx, RunConsoleCommand or game.ConsoleCommand receives a string that came from a net message or an HTTP body (console and data/lemni_backdoor_guard.txt), 2 report and block the call.");
-    r.register("lemni_workshop_auto_download", "1", 0, "Players automatically download the mounted host_workshop_collection addons that contain models, materials, sounds or maps (applied at the next map load).");
+    r.register("addon_permissions", "0", 0, "Addon permissions for HTTP and file writes: 0 off, 1 log (data/rusty_permissions_log.txt), 2 enforce cfg/rusty_permissions.txt.");
+    r.register("backdoor_guard", "1", 0, "Runtime backdoor guard: 0 off, 1 report when RunString, CompileString, RunStringEx, RunConsoleCommand or game.ConsoleCommand receives a string that came from a net message or an HTTP body (console and data/rusty_backdoor_guard.txt), 2 report and block the call.");
+    r.register("rusty_workshop_auto_download", "1", 0, "Players automatically download the mounted host_workshop_collection addons that contain models, materials, sounds or maps (applied at the next map load).");
     r.register("anti_esp_bypass", "superadmin", 0, "Usergroups that always see every player even with anti_esp on (comma separated, inherited groups count).");
     r.register("anti_bhop", "0", 0, "Bunny hopping does not build speed: when a player jumps from the ground, horizontal speed is capped to their current maximum speed (predicted on the client too).");
-    r.register("lemni_entity_hibernation", "0", 0, "Scripted entities farther than lemni_entity_hibernation_distance from every player run their Lua Think only every lemni_entity_hibernation_interval seconds, and so do NPCs with nothing to do (entities keep their state, physics is not affected).");
-    r.register("lemni_entity_hibernation_distance", "4000", 0, "Distance in units from the nearest player beyond which lemni_entity_hibernation slows entity Think.");
-    r.register("lemni_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
+    r.register("rusty_entity_hibernation", "0", 0, "Scripted entities farther than rusty_entity_hibernation_distance from every player run their Lua Think only every rusty_entity_hibernation_interval seconds, and so do NPCs with nothing to do (entities keep their state, physics is not affected).");
+    r.register("rusty_entity_hibernation_distance", "4000", 0, "Distance in units from the nearest player beyond which rusty_entity_hibernation slows entity Think.");
+    r.register("rusty_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
     r.register_command("tps", 0, "Show the server tick rate over the last 1, 10 and 60 seconds and how long ticks take.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register_command("lemni_netprofile", 0, "Network profiler: lemni_netprofile on | off | report | reset. Bandwidth per net message, addon and player plus all traffic per player; off prints the report and saves data/lemni_netprofile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register_command("lemni_leakprofile", 0, "Leak profiler: lemni_leakprofile on [seconds] | off | report | reset. Samples entities per creating addon, hooks, timers, net receivers, global tables and Lua memory over time and reports what keeps growing (data/lemni_leakprofile.txt).", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("rusty_netprofile", 0, "Network profiler: rusty_netprofile on | off | report | reset. Bandwidth per net message, addon and player plus all traffic per player; off prints the report and saves data/rusty_netprofile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("rusty_leakprofile", 0, "Leak profiler: rusty_leakprofile on [seconds] | off | report | reset. Samples entities per creating addon, hooks, timers, net receivers, global tables and Lua memory over time and reports what keeps growing (data/rusty_leakprofile.txt).", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("cls", 0, "Clear the server console.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     for name in ["rusty", "lemni"] {
         r.register_command(name, 0, "Rusty SRCDS: rusty -v (version), rusty help (all commands and options), rusty website.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     }
-    r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/rusty_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
-    r.register("sv_lua_rename_locals", "0", 0, "Experimental: send the clientside Lua of addons and custom gamemodes without comments and with its local variables renamed, so that stolen files are hard to read. It does not prevent the theft. Applies at map start (lemni.ini security lua_rename_locals).");
+    r.register("sv_lua_rename_locals", "0", 0, "Experimental: send the clientside Lua of addons and custom gamemodes without comments and with its local variables renamed, so that stolen files are hard to read. It does not prevent the theft. Applies at map start (rusty.ini security lua_rename_locals).");
 }
 
 struct Entry {
@@ -211,7 +211,7 @@ impl LuaSend {
         }
         let unchanged = unchanged.into_inner();
         if unchanged > 0 {
-            warn!("sv_lua_rename_locals: {unchanged} clientside Lua files could not be renamed safely and are sent as they are ([console] verbose = true in lemni.ini gives their names)");
+            warn!("sv_lua_rename_locals: {unchanged} clientside Lua files could not be renamed safely and are sent as they are ([console] verbose = true in rusty.ini gives their names)");
         }
         if !fresh.is_empty() {
             info!("registered {} clientside Lua files ({} new) in {:?}", files.len(), fresh.len(), t0.elapsed());

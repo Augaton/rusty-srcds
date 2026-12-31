@@ -60,7 +60,7 @@ pub fn print(s: &crate::settings::Settings) {
         out,
         "  Fast join {}   Auto update {}",
         onoff(s.fast_join),
-        onoff(s.auto_update && !crate::env_flag("LEMNI_NO_UPDATE"))
+        onoff(s.auto_update && !crate::env_flag("RUSTY_NO_UPDATE"))
     );
     let _ = writeln!(out, "  {}", paint("90", &format!("Config: {}", s.path.display())));
     let _ = writeln!(out, "  {rule}");

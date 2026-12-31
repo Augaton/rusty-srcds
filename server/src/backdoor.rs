@@ -231,7 +231,7 @@ fn walk(jobs: &mut Vec<Job>, seen: &mut HashSet<PathBuf>, dir: &Path, label: &st
             if e.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE {
                 continue;
             }
-            if rel == "data/" && (l == "lemni_backdoor_report.txt" || l == "lemni_backdoor_guard.txt") {
+            if rel == "data/" && (["rusty_backdoor_report.txt", "rusty_backdoor_guard.txt", "lemni_backdoor_report.txt", "lemni_backdoor_guard.txt"].contains(&l.as_str())) {
                 continue;
             }
             jobs.push(Job::File(p, format!("{label}/{name}"), format!("{rel}{name}").to_ascii_lowercase()));
@@ -607,7 +607,7 @@ fn report(s: &Scan, game: &Path, secs: f64) {
     }
     let dir = game.join("data");
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("lemni_backdoor_report.txt");
+    let path = dir.join("rusty_backdoor_report.txt");
     let saved = std::fs::write(&path, &txt).is_ok();
     crate::conln!("check_backdoors: scanned {} files ({} .gma) in {:.1} s: {h} high, {m} medium, {l} low.", s.files, s.gmas, secs);
     let mut shown = 0;
@@ -624,7 +624,7 @@ fn report(s: &Scan, game: &Path, secs: f64) {
         crate::conln!("  binary modules: {}", s.modules.join(", "));
     }
     if saved {
-        crate::conln!("check_backdoors: full report written to garrysmod/data/lemni_backdoor_report.txt");
+        crate::conln!("check_backdoors: full report written to garrysmod/data/rusty_backdoor_report.txt");
     } else {
         crate::conln!("check_backdoors: could not write {}", path.display());
     }

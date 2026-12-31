@@ -28,19 +28,19 @@ It looks for:
 - data flow inside each file: values from `net.Read*`, `http.Fetch` / `http.Post` / `HTTP` callbacks (also named callback functions), `sql.Query` and `file.Read` followed through variables, aliases (`local R = RunString`), function return values, `pcall` and `xpcall` until they reach `RunString`, `CompileString`, `RunStringEx` or a console command
 - `garrysmod/sv.db` and `garrysmod/cl.db`, where some backdoors store their code
 
-The console shows a summary and the full report is saved to `garrysmod/data/lemni_backdoor_report.txt`. Findings are sorted as high (very likely malicious), medium (suspicious, review the code) and low (information). A finding is a pattern match, not proof: open the file and read the code before you delete anything. Matches inside Lua comments are ignored.
+The console shows a summary and the full report is saved to `garrysmod/data/rusty_backdoor_report.txt`. Findings are sorted as high (very likely malicious), medium (suspicious, review the code) and low (information). A finding is a pattern match, not proof: open the file and read the code before you delete anything. Matches inside Lua comments are ignored.
 
 Lua is read with a real Lua and GLua tokenizer, so comments (`--`, `--[[ ]]`, `//`, `/* */`) and strings are told apart exactly: code placed after a `"--"` string or inside fake comment markers is still scanned.
 
 ## Runtime backdoor guard
 
-A scanner only sees code that is on disk. Many backdoors download their real code when the server starts (a first stage fetches a second stage from a panel). `backdoor_guard` (`backdoor_guard = 1` in `lemni.ini`, on by default) watches this at runtime: every string that comes from a net message (`net.ReadString`, `net.ReadData`, also after `util.Decompress` or `util.Base64Decode`) or from an HTTP body (`http.Fetch`, `http.Post`, `HTTP`) is remembered. When such a string, or code containing it, reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, the server prints:
+A scanner only sees code that is on disk. Many backdoors download their real code when the server starts (a first stage fetches a second stage from a panel). `backdoor_guard` (`backdoor_guard = 1` in `rusty.ini`, on by default) watches this at runtime: every string that comes from a net message (`net.ReadString`, `net.ReadData`, also after `util.Decompress` or `util.Base64Decode`) or from an HTTP body (`http.Fetch`, `http.Post`, `HTTP`) is remembered. When such a string, or code containing it, reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, the server prints:
 
 ```
 [backdoor_guard] detected RunString with code from HTTP https://example.com/stage2.php at addons/someaddon/lua/autorun/server/init.lua:12: <first characters of the code>
 ```
 
-For net messages it shows the message name and the player who sent it. Each warning is also appended to `garrysmod/data/lemni_backdoor_guard.txt`. With `backdoor_guard 2` the call is blocked as well (`RunString` and `CompileString` act as if the code failed to compile, console commands are not run). Some paid addons load their code over HTTP on purpose (DRM loaders): check the log for those before you switch to `2`. The guard costs nothing measurable and can be changed live.
+For net messages it shows the message name and the player who sent it. Each warning is also appended to `garrysmod/data/rusty_backdoor_guard.txt`. With `backdoor_guard 2` the call is blocked as well (`RunString` and `CompileString` act as if the code failed to compile, console commands are not run). Some paid addons load their code over HTTP on purpose (DRM loaders): check the log for those before you switch to `2`. The guard costs nothing measurable and can be changed live.
 
 ## Net message rate limits
 
@@ -59,8 +59,8 @@ When a player goes over, the console prints the player, the message and how many
 
 `addon_permissions` controls which addons may make web requests (`http.Fetch`, `http.Post`, `HTTP`) and write or delete files (`file.Write`, `file.Append`, `file.Delete`, `file.Rename`, `file.CreateDir` and `file.Open` in a write mode). Each call is attributed to the addon whose code made it, folder addons and workshop `.gma` addons alike. Loose Lua files, gamemodes and the base game are always allowed.
 
-1. Set `addon_permissions = 1` and play normally for a while. Every access is written once to `garrysmod/data/lemni_permissions_log.txt` with a suggested line.
-2. Copy the lines you agree with into `garrysmod/cfg/lemni_permissions.txt`.
+1. Set `addon_permissions = 1` and play normally for a while. Every access is written once to `garrysmod/data/rusty_permissions_log.txt` with a suggested line.
+2. Copy the lines you agree with into `garrysmod/cfg/rusty_permissions.txt`.
 3. Set `addon_permissions = 2`. Anything else is blocked: web requests fail with the error `blocked by addon_permissions` and file writes return nothing.
 
 ```

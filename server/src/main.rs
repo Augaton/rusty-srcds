@@ -176,21 +176,21 @@ fn main() -> Result<()> {
     cvars.set("hostport", &cfg.port.to_string());
     luasend::register_cvars(&cvars);
     cvars.set("sv_lua_bundle", if lemni.fast_join { "1" } else { "0" });
-    cvars.set("lemni_bot_wander", if lemni.bot_wander { "1" } else { "0" });
-    cvars.set("lemni_superadmin_host", if lemni.superadmin_host { "1" } else { "0" });
-    cvars.set("lemni_entity_streaming", if lemni.entity_streaming { "1" } else { "0" });
-    cvars.set("lemni_entity_streaming_distance", &lemni.entity_streaming_distance.to_string());
-    cvars.set("lemni_auto_purge", &lemni.auto_purge_minutes.to_string());
-    cvars.set("lemni_trim_memory", if lemni.trim_memory { "1" } else { "0" });
-    cvars.set("lemni_lua_gc_pause", &lemni.lua_gc_pause.to_string());
+    cvars.set("rusty_bot_wander", if lemni.bot_wander { "1" } else { "0" });
+    cvars.set("rusty_superadmin_host", if lemni.superadmin_host { "1" } else { "0" });
+    cvars.set("rusty_entity_streaming", if lemni.entity_streaming { "1" } else { "0" });
+    cvars.set("rusty_entity_streaming_distance", &lemni.entity_streaming_distance.to_string());
+    cvars.set("rusty_auto_purge", &lemni.auto_purge_minutes.to_string());
+    cvars.set("rusty_trim_memory", if lemni.trim_memory { "1" } else { "0" });
+    cvars.set("rusty_lua_gc_pause", &lemni.lua_gc_pause.to_string());
     cvars.set("sv_lua_send_fragments", if lemni.fast_join { "16" } else { "0" });
-    cvars.set("lemni_entity_hibernation", if lemni.entity_hibernation { "1" } else { "0" });
-    cvars.set("lemni_entity_hibernation_distance", &lemni.entity_hibernation_distance.to_string());
-    cvars.set("lemni_entity_hibernation_interval", &lemni.entity_hibernation_interval.to_string());
+    cvars.set("rusty_entity_hibernation", if lemni.entity_hibernation { "1" } else { "0" });
+    cvars.set("rusty_entity_hibernation_distance", &lemni.entity_hibernation_distance.to_string());
+    cvars.set("rusty_entity_hibernation_interval", &lemni.entity_hibernation_interval.to_string());
     cvars.set("anti_decompress_crash", if lemni.anti_decompress_crash { "1" } else { "0" });
     cvars.set("anti_esp", if lemni.anti_esp { "1" } else { "0" });
     cvars.set("anti_esp_bypass", &lemni.anti_esp_bypass);
-    cvars.set("lemni_workshop_auto_download", if lemni.workshop_auto_download { "1" } else { "0" });
+    cvars.set("rusty_workshop_auto_download", if lemni.workshop_auto_download { "1" } else { "0" });
     cvars.set("anti_bhop", if lemni.anti_bhop { "1" } else { "0" });
     cvars.set("sv_lua_rename_locals", if lemni.lua_rename_locals { "1" } else { "0" });
     cvars.set("backdoor_guard", &lemni.backdoor_guard.to_string());
@@ -198,15 +198,15 @@ fn main() -> Result<()> {
     cvars.set("net_ratelimit_bytes", &lemni.net_ratelimit_bytes.to_string());
     cvars.set("net_ratelimit_overrides", &lemni.net_ratelimit_overrides);
     cvars.set("addon_permissions", &lemni.addon_permissions.to_string());
-    cvars.set("lemni_acoustics", if lemni.acoustics { "1" } else { "0" });
-    cvars.set("lemni_acoustics_range", &lemni.acoustics_range.to_string());
-    cvars.set("lemni_voice_distance", if lemni.voice_distance { "1" } else { "0" });
-    cvars.set("lemni_voice_whisper", &lemni.voice_whisper.to_string());
-    cvars.set("lemni_voice_talk", &lemni.voice_talk.to_string());
-    cvars.set("lemni_voice_shout", &lemni.voice_shout.to_string());
-    cvars.set("lemni_voice_shout_seconds", &lemni.voice_shout_seconds.to_string());
+    cvars.set("rusty_acoustics", if lemni.acoustics { "1" } else { "0" });
+    cvars.set("rusty_acoustics_range", &lemni.acoustics_range.to_string());
+    cvars.set("rusty_voice_distance", if lemni.voice_distance { "1" } else { "0" });
+    cvars.set("rusty_voice_whisper", &lemni.voice_whisper.to_string());
+    cvars.set("rusty_voice_talk", &lemni.voice_talk.to_string());
+    cvars.set("rusty_voice_shout", &lemni.voice_shout.to_string());
+    cvars.set("rusty_voice_shout_seconds", &lemni.voice_shout_seconds.to_string());
     if lemni.perf_report {
-        cvars.set("lemni_perf", "1");
+        cvars.set("rusty_perf", "1");
     }
     let query = Arc::new(RwLock::new(query::QueryState::default()));
     let addr = SocketAddr::new(cfg.ip, cfg.port);
@@ -248,10 +248,19 @@ fn main() -> Result<()> {
     let tables = Arc::new(sendtable::Registry::load_json(&tables_json).context("sendtables.json")?);
     tracing::info!("loaded {} server classes, sendtable crc {:08x}", tables.classes.len(), tables.crc());
     luawatch::configure(lemni.lua_loop_timeout, lemni.crash_quarantine, cfg.game_dir.join("data"));
+    // The files that Lua reads and writes by their new name.
+    settings::own_file(&cfg.game_dir.join("cfg"), "_permissions.txt");
+    let data = cfg.data_dir.clone().unwrap_or_else(|| cfg.game_dir.join("data"));
+    for rest in ["_permissions_log.txt", "_permissions_template.txt", "_backdoor_guard.txt"] {
+        settings::own_file(&data, rest);
+    }
     let vfs = Arc::new(vfs::Vfs::new());
     let t = std::time::Instant::now();
     let mounted = vfs::GameLayout { base: cfg.game_dir.clone() }.mount_standard(&vfs);
-    vfs.mount_builtin(&[("lua/entities/lemni_npc.lua", include_str!("../../data/lua/entities/lemni_npc.lua"))]);
+    vfs.mount_builtin(&[
+        ("lua/entities/rusty_npc.lua", include_str!("../../data/lua/entities/rusty_npc.lua")),
+        ("lua/entities/lemni_npc.lua", include_str!("../../data/lua/entities/lemni_npc.lua")),
+    ]);
     tracing::info!("mounted {} content sources in {:?}", mounted.len(), t.elapsed());
     let rcon_addr = SocketAddr::new(cfg.ip, cfg.port);
     let mut srv = server::Server::new(cfg, cvars, handle, inbound, query, console_rx, tables, vfs);
@@ -320,8 +329,9 @@ fn main() -> Result<()> {
     watchdog::exit_now(0);
 }
 
+/// `RUSTY_...`, or `LEMNI_...` as before 1.3.12.
 pub fn env_flag(name: &str) -> bool {
-    match std::env::var(name) {
+    match std::env::var(name).or_else(|_| std::env::var(name.replacen("RUSTY_", "LEMNI_", 1))) {
         Ok(v) => {
             let v = v.trim().to_ascii_lowercase();
             !(v.is_empty() || v == "0" || v == "false" || v == "no" || v == "off")

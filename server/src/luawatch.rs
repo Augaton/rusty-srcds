@@ -94,7 +94,7 @@ fn now_ms() -> u64 {
 pub fn configure(timeout_secs: u64, quarantine: bool, data_dir: PathBuf) {
     TIMEOUT_MS.store(timeout_secs.saturating_mul(1000), Ordering::Relaxed);
     QUARANTINE.store(quarantine, Ordering::Relaxed);
-    let _ = QFILE.set(data_dir.join("lemni_quarantine.txt"));
+    let _ = QFILE.set(crate::settings::own_file(&data_dir, "_quarantine.txt"));
     now_ms();
     #[cfg(target_os = "linux")]
     MAIN_THREAD.store(unsafe { libc::pthread_self() } as u64, Ordering::Relaxed);
@@ -197,7 +197,7 @@ pub fn forgive_panics(on: bool) {
 pub fn blame_last_panic() {
     if let Some(c) = SUSPECT.lock().unwrap_or_else(|e| e.into_inner()).take() {
         record(&c);
-        eprintln!("[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in lemni.ini, list in data/lemni_quarantine.txt)", c.source, c.first);
+        eprintln!("[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in rusty.ini, list in data/rusty_quarantine.txt)", c.source, c.first);
     }
 }
 
@@ -391,7 +391,7 @@ pub fn crash_report(fatal: bool, out: &mut dyn FnMut(&[u8])) {
             *SUSPECT.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         } else if quarantine_enabled() && c.file {
             record(&c);
-            out(format!("\n[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in lemni.ini, list in data/lemni_quarantine.txt)", c.source, c.first).as_bytes());
+            out(format!("\n[Rusty] the hook or timer defined at {}:{} was quarantined and will not run after the restart (crash_quarantine in rusty.ini, list in data/rusty_quarantine.txt)", c.source, c.first).as_bytes());
         }
     }
     out(b"\n");
@@ -509,7 +509,7 @@ mod win {
         }
         s.push(b'\n');
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &s);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("lemni_crash.log") {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("rusty_crash.log") {
             let _ = std::io::Write::write_all(&mut f, &s);
         }
         0

@@ -8,12 +8,15 @@ E.hib_class = E.hib_class or {}
 local SETTINGS = {
 	"backdoor_guard", "anti_esp", "anti_esp_bypass", "anti_bhop", "anti_decompress_crash", "sv_lua_bundle", "sv_lua_rename_locals",
 	"net_ratelimit", "net_ratelimit_bytes", "net_ratelimit_overrides", "addon_permissions",
-	"lemni_acoustics", "lemni_acoustics_range", "lemni_voice_distance", "lemni_voice_whisper", "lemni_voice_talk", "lemni_voice_shout", "lemni_voice_shout_seconds", "lemni_entity_streaming", "lemni_entity_streaming_distance",
-	"lemni_entity_hibernation", "lemni_entity_hibernation_distance", "lemni_entity_hibernation_interval",
-	"lemni_auto_purge", "lemni_trim_memory", "lemni_lua_gc_pause", "lemni_bot_wander", "lemni_superadmin_host", "lemni_perf", "lemni_workshop_auto_download",
+	"rusty_acoustics", "rusty_acoustics_range", "rusty_voice_distance", "rusty_voice_whisper", "rusty_voice_talk", "rusty_voice_shout", "rusty_voice_shout_seconds", "rusty_entity_streaming", "rusty_entity_streaming_distance",
+	"rusty_entity_hibernation", "rusty_entity_hibernation_distance", "rusty_entity_hibernation_interval",
+	"rusty_auto_purge", "rusty_trim_memory", "rusty_lua_gc_pause", "rusty_bot_wander", "rusty_superadmin_host", "rusty_perf", "rusty_workshop_auto_download",
 }
 local ALLOWED = {}
 for _, n in ipairs(SETTINGS) do ALLOWED[n] = true end
+
+-- The settings began with "lemni_" before 1.3.12.
+local function current(name) return type(name) == "string" and name:gsub("^lemni_", "rusty_") or nil end
 
 local function idx_of(ent)
 	if type(ent) == "number" then return ent end
@@ -107,11 +110,13 @@ function L.IsIndoors(ply)
 end
 
 function L.GetSetting(name)
+	name = current(name)
 	if not ALLOWED[name] then return nil end
 	return GetConVarString(name)
 end
 
 function L.SetSetting(name, value)
+	name = current(name)
 	if not ALLOWED[name] then return false end
 	RunConsoleCommand(name, tostring(value))
 	return true
@@ -120,7 +125,7 @@ end
 function L.Settings()
 	local out = {}
 	for _, n in ipairs(SETTINGS) do out[n] = GetConVarString(n) end
-	return out
+	return setmetatable(out, { __index = function(t, k) return rawget(t, current(k)) end })
 end
 
 function L.SetNetLimit(name, limit)
@@ -146,7 +151,7 @@ end
 function L.ScanBackdoors() RunConsoleCommand("check_backdoors") end
 
 function L.Profile(kind, action)
-	local cmd = ({ lua = "lemni_profile", net = "lemni_netprofile", leak = "lemni_leakprofile" })[kind]
+	local cmd = ({ lua = "rusty_profile", net = "rusty_netprofile", leak = "rusty_leakprofile" })[kind]
 	if not cmd then return false end
 	RunConsoleCommand(cmd, tostring(action or "report"))
 	return true
@@ -186,6 +191,8 @@ function __lemni_ent_think(now, ...)
 	return esp_base(now, ...)
 end
 
+rawset(_G, "rusty", L)
+-- Its name before 1.3.12.
 rawset(_G, "lemni", L)
 do
 	local EM = __lemni_metas.Entity

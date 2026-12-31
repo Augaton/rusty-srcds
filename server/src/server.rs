@@ -194,7 +194,7 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     r.register("sbox_noclip", "1", n | rep, "");
     r.register("sv_voiceenable", "1", n, "");
     r.register_command("lua_refresh_file", 0, "Manually refresh a serverside Lua script, as if it was auto refreshed by editing it.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
-    r.register("lemni_perf", "0", 0, "Print a per-subsystem frame time breakdown every 10 seconds.");
+    r.register("rusty_perf", "0", 0, "Print a per-subsystem frame time breakdown every 10 seconds.");
     r.register("sv_rcon_maxfailures", "10", 0, "Max number of times a user can fail rcon authentication before being banned");
     r.register("sv_rcon_minfailures", "5", 0, "Number of times a user can fail rcon authentication in sv_rcon_minfailuretime before being banned");
     r.register("sv_rcon_minfailuretime", "30", 0, "Number of seconds to track failed rcon authentications");
@@ -235,7 +235,7 @@ impl Server {
         vfs: Arc<vfs::Vfs>,
     ) -> Self {
         let max = cfg.max_players as usize;
-        let bans = crate::bans::BanStore::load(&cfg.game_dir.join("data").join("lemni").join("bans.db"));
+        let bans = crate::bans::BanStore::load(&crate::settings::own_file(&cfg.game_dir.join("data"), "").join("bans.db"));
         let steam_id = 0x0140_0000_0000_0000u64 | (rand::random::<u32>() as u64);
         let cvar_changes: Arc<parking_lot::Mutex<Vec<String>>> = Arc::new(parking_lot::Mutex::new(Vec::new()));
         {
@@ -970,7 +970,7 @@ Server Number: {}
             let t0 = Instant::now();
             let pack_dir = (self.cvars.bool("sv_allowdownload") && self.cvars.string("sv_downloadurl").trim().is_empty()).then(|| self.pack_dir());
             let key = crate::luabundle::input_key(&inputs, level, pack_dir.as_deref());
-            let cache_path = self.cfg.game_dir.join("cache").join("lemni").join(format!("bundle_{key}.bin"));
+            let cache_path = crate::settings::own_file(&self.cfg.game_dir.join("cache"), "").join(format!("bundle_{key}.bin"));
             let (built, cached) = match crate::luabundle::load(&cache_path) {
                 Some(b) => (Some(b), true),
                 None => {
@@ -1128,7 +1128,7 @@ Server Number: {}
         h.update(self.cvars.string("hostport").as_bytes());
         h.update(self.cfg.game_dir.to_string_lossy().as_bytes());
         let d = h.finalize();
-        format!("data/lemni/{}", d.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
+        format!("data/rusty/{}", d.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
     }
 
     fn engine_client_files(&self, rt: &gmod::Runtime) -> Vec<String> {
@@ -1396,7 +1396,7 @@ Server Number: {}
         let zombie = self.cvars.bool("bot_zombie");
         let crouch = self.cvars.int("bot_crouch") != 0;
         let attack = self.cvars.bool("bot_attack");
-        let wander = self.cvars.bool("lemni_bot_wander");
+        let wander = self.cvars.bool("rusty_bot_wander");
         if let Some(rt) = &self.lua {
             let pend = std::mem::take(&mut self.game.lock().netstr_pending);
             if !pend.is_empty() {
@@ -2226,9 +2226,10 @@ Server Number: {}
             "noclip" => self.noclip_toggle(slot),
             _ if self.lua_stock_cmd(Some(slot), &cmd, &toks[1..]) => {}
             _ => {
-                let is_lua = self.cvars.command(&cmd).is_some_and(|c| c.flags & cvar::flags::LUA_SERVER != 0);
-                if is_lua {
-                    self.run_lua_concommand(Some(slot), &toks[0], &args_str);
+                if let Some(c) = self.cvars.command(&cmd).filter(|c| c.flags & cvar::flags::LUA_SERVER != 0) {
+                    // Lua only knows the name that it registered.
+                    let name = if c.name.eq_ignore_ascii_case(&cmd) { &toks[0] } else { &c.name };
+                    self.run_lua_concommand(Some(slot), name, &args_str);
                 } else {
                     tracing::debug!("unknown client command from slot {slot}: {line}");
                 }
@@ -2495,6 +2496,7 @@ Server Number: {}
             if self.run_alias(&lc) {
                 continue;
             }
+            let lc = cvar::current_name(&lc).into_owned();
             if let Some(c) = self.cvars.command(&lc) {
                 if c.flags & cvar::flags::CHEAT != 0 && c.flags & cvar::flags::LUA_SERVER == 0 && !self.cvars.bool("sv_cheats") {
                     crate::conln!("Can't use cheat command {} in multiplayer, unless the server has sv_cheats set to 1.", c.name);
@@ -2603,7 +2605,7 @@ Server Number: {}
                     }
                     crate::conln!("{n} entities changed in last 2 ticks (tick {now}), high water {}", g.world.high_water);
                 }
-                "lemni_ent_dump" => {
+                "rusty_ent_dump" => {
                     let filter = toks.get(1).cloned().unwrap_or_default();
                     let g = self.game.lock();
                     for idx in 0..g.world.high_water {
@@ -2640,7 +2642,7 @@ Server Number: {}
                 "kick" | "kickid" | "kickall" | "banid" | "removeid" | "listid" | "writeid" | "addip" | "removeip" | "listip" | "writeip" => {
                     self.admin_command(&cmd, &toks, &stmt);
                 }
-                "lemni_fp" => {
+                "rusty_fp" => {
                     if let (Some(slot), Some(tok)) = (toks.get(1).and_then(|s| s.parse::<usize>().ok()), toks.get(2)) {
                         if slot >= 1 && crate::bans::valid_token(tok) && self.clients.get(slot - 1).is_some_and(|c| c.is_some()) {
                             let tok = tok.to_ascii_lowercase();
@@ -3411,7 +3413,7 @@ Server Number: {}
                     }
                     let _ = rt.lua.globals().set("__lemni_quarantine", t);
                 }
-                warn!("{} hooks or timers are quarantined because they crashed or froze the server before (data/lemni_quarantine.txt)", q.len());
+                warn!("{} hooks or timers are quarantined because they crashed or froze the server before (data/rusty_quarantine.txt)", q.len());
             }
         }
         let t = Instant::now();
@@ -3599,7 +3601,7 @@ Server Number: {}
                         continue;
                     }
                     crate::luawatch::note_added();
-                    warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed (data/lemni_quarantine.txt)", c.source, c.first, c.at);
+                    warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed (data/rusty_quarantine.txt)", c.source, c.first, c.at);
                     let _ = rt.call_global("__lemni_quarantine_add", (c.source.clone(), c.first, c.last));
                 }
                 if crate::luawatch::quarantine_count() > 0 && self.net_tick % 128 == 0 {
@@ -3654,7 +3656,7 @@ Server Number: {}
                 self.update_game_description();
             }
             if self.tick % 66 == 11 {
-                let gp = self.cvars.int("lemni_lua_gc_pause").clamp(50, 1000);
+                let gp = self.cvars.int("rusty_lua_gc_pause").clamp(50, 1000);
                 if gp != self.gc_pause_applied {
                     self.gc_pause_applied = gp;
                     if let Some(rt) = &self.lua {
@@ -3662,7 +3664,7 @@ Server Number: {}
                     }
                 }
             }
-            let ap = self.cvars.float("lemni_auto_purge");
+            let ap = self.cvars.float("rusty_auto_purge");
             if ap > 0.0 {
                 let period = ((ap as f64 * 60.0) / self.cfg.interval() as f64).round().max(1.0) as u64;
                 if self.tick % period == period / 2 {
@@ -3691,7 +3693,7 @@ Server Number: {}
             self.sync_view_entities();
             crate::sound::flush_sound_stops(self);
             {
-                let sd = if self.cvars.bool("lemni_entity_streaming") { self.cvars.float("lemni_entity_streaming_distance").max(256.0) } else { 0.0 };
+                let sd = if self.cvars.bool("rusty_entity_streaming") { self.cvars.float("rusty_entity_streaming_distance").max(256.0) } else { 0.0 };
                 gmod::DECOMPRESS_PROTECT.store(self.cvars.bool("anti_decompress_crash"), std::sync::atomic::Ordering::Relaxed);
                 let esp = self.cvars.bool("anti_esp");
                 let mut gl = self.game.lock();
@@ -3721,7 +3723,7 @@ Server Number: {}
                 self.drop_timed_out();
             }
             let trim_at = Instant::now();
-            let trimmed = self.tick % 1980 == 990 && self.cvars.bool("lemni_trim_memory");
+            let trimmed = self.tick % 1980 == 990 && self.cvars.bool("rusty_trim_memory");
             if trimmed {
                 trim_memory();
             }
@@ -3730,11 +3732,11 @@ Server Number: {}
                 self.restart_if_empty();
             }
             let work = work_start.elapsed();
-            if work.as_secs_f64() > 0.04 && self.cvars.float("lemni_perf") >= 1.0 {
+            if work.as_secs_f64() > 0.04 && self.cvars.float("rusty_perf") >= 1.0 {
                 let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post"];
                 let parts: Vec<String> = names.iter().enumerate().filter(|(i, _)| self.pdetail[*i] - pd_before[*i] > 0.001).map(|(i, nm)| format!("{nm} {:.1}", (self.pdetail[i] - pd_before[i]) * 1000.0)).collect();
                 crate::conln!(
-                    "lemni_perf: slow tick {:.1} ms | {} | console/outbox {:.1} | frames {:.1} | pre {:.1} | trim {:.1}{}",
+                    "rusty_perf: slow tick {:.1} ms | {} | console/outbox {:.1} | frames {:.1} | pre {:.1} | trim {:.1}{}",
                     work.as_secs_f64() * 1000.0,
                     parts.join(", "),
                     (t2 - t1).as_secs_f64() * 1000.0,
@@ -3760,14 +3762,14 @@ Server Number: {}
                 self.save_changed_lua_archive();
             }
             if self.perf.2 >= 660 {
-                if self.cvars.float("lemni_perf") >= 1.0 {
+                if self.cvars.float("rusty_perf") >= 1.0 {
                     let n = self.perf.2 as f64;
                     let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post", "phys_pre", "phys_step", "phys_post"];
                     let parts: Vec<String> = names.iter().enumerate().map(|(i, nm)| format!("{nm} {:.3}", self.pdetail[i] / n * 1000.0)).collect();
                     let pst = self.game.lock().phys.as_ref().map(|p| p.world.stats());
-                    crate::conln!("lemni_perf: phys bodies/awake/pairs/active/joints {:?}", pst);
+                    crate::conln!("rusty_perf: phys bodies/awake/pairs/active/joints {:?}", pst);
                     crate::conln!(
-                        "lemni_perf: tick avg {:.3} ms max {:.3} ms | {} | tables/outbox {:.3} | frames {:.3}",
+                        "rusty_perf: tick avg {:.3} ms max {:.3} ms | {} | tables/outbox {:.3} | frames {:.3}",
                         self.perf.0 / n * 1000.0,
                         self.perf.1 * 1000.0,
                         parts.join(", "),

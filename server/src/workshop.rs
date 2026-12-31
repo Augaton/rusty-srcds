@@ -304,7 +304,7 @@ fn has_client_content(gma: &Path) -> bool {
 }
 
 pub fn register_auto_downloads(srv: &Server) {
-    if srv.cvars.int("lemni_workshop_auto_download") <= 0 || srv.auto_workshop.is_empty() {
+    if srv.cvars.int("rusty_workshop_auto_download") <= 0 || srv.auto_workshop.is_empty() {
         return;
     }
     let Some(rt) = &srv.lua else { return };
@@ -315,7 +315,7 @@ pub fn register_auto_downloads(srv: &Server) {
         }
     }
     if n > 0 {
-        info!("Workshop: {n} mounted workshop addons with models, materials or sounds are sent to players automatically (lemni.ini workshop_auto_download)");
+        info!("Workshop: {n} mounted workshop addons with models, materials or sounds are sent to players automatically (rusty.ini workshop_auto_download)");
     }
 }
 

@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn bench_pipeline() {
-        let Ok(d) = std::fs::read("D:/LemniColl/garrysmod/data/lemni_voice_capture.bin") else { return };
+        let Ok(d) = std::fs::read("D:/LemniColl/garrysmod/data/rusty_voice_capture.bin") else { return };
         let mut pk: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut i = 0;
         let mut frames = 0usize;
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn bench_costs() {
-        let Ok(d) = std::fs::read("D:/LemniColl/garrysmod/data/lemni_voice_capture.bin") else { return };
+        let Ok(d) = std::fs::read("D:/LemniColl/garrysmod/data/rusty_voice_capture.bin") else { return };
         let mut frames: Vec<Vec<u8>> = Vec::new();
         let mut i = 0;
         while i + 12 <= d.len() {

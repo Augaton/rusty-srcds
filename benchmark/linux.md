@@ -127,15 +127,15 @@ DrGBase updates the AI of all its NextBots in the same tick, once per second, on
 
 ## NPC base, 1.3.4
 
-Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`lemni_npc`](../docs/addons.md#npc-base) and on `npc_vj_creature_base`. Nobody dies. The 8 players are bots made with `player.CreateNextBot`, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
+Script: [bench_npc_fight.lua](scripts/bench_npc_fight.lua), 28 December 2026. The same zombie, with a melee attack and sounds, on [`rusty_npc`](../docs/addons.md#npc-base) and on `npc_vj_creature_base`. Nobody dies. The 8 players are bots made with `player.CreateNextBot`, so the cost of the network is not included. Both servers are Rusty SRCDS and ran at the same time, each on 1 thread. Average of two runs of 10 seconds, with the threads swapped.
 
-| | VJ Base CPU | `lemni_npc` CPU | VJ Base, blows | `lemni_npc`, blows |
+| | VJ Base CPU | `rusty_npc` CPU | VJ Base, blows | `rusty_npc`, blows |
 |---|---:|---:|---:|---:|
 | 1 creature | 4% | 3% | 6 | 6 |
 | 40 creatures | 14% | 6% | 99 | 200 |
 | 120 creatures | 32% | 9% | 183 | 643 |
 
-The work is not the same: the VJ Base creatures only strike the players, on the stock server too, while those of `lemni_npc` also fight each other. So the cheaper base is the one that strikes more often.
+The work is not the same: the VJ Base creatures only strike the players, on the stock server too, while those of `rusty_npc` also fight each other. So the cheaper base is the one that strikes more often.
 
 ## Lua timings
 
@@ -341,7 +341,7 @@ Other checks on 1.3.3:
 
 - 64 faults in Lua, one after the other in the same server: errors in all kinds of hooks, endless recursion, endless loops, engine limits, removed objects. The server survived all of them. With `lua_loop_timeout = 2`, the longest stop was 5.3 seconds.
 - The process ended by a signal (6, 4, 7, 8, 11) or by a module that calls `exit`: it came back by itself each time. A server that had run for more than 30 seconds was without a tick for 2.0 seconds.
-- 25 starts with damaged files (`sv.db`, `lemni.ini`, `server.cfg`, map, navigation mesh, addons, models, binary module) or without disk space, file descriptors or memory: the server started and ran each time.
+- 25 starts with damaged files (`sv.db`, `rusty.ini`, `server.cfg`, map, navigation mesh, addons, models, binary module) or without disk space, file descriptors or memory: the server started and ran each time.
 - Four hostile players at once, 4 to 8 seconds for each kind of message (random messages, net messages, real console commands of the server, file requests, names, chat, voice): 67 ticks per second each time, no packet lost, longest tick 47 ms.
 - **Correction.** The net messages of that test were all empty, because of a mistake in the test client. Done again on 1.3.4 with random contents: 4 hostile players sent 2.6 million net messages in 40 seconds, under 400 names, to the 27 receivers of the sandbox gamemode, VJ Base, ZBase and DrGBase. The server kept 66 to 67 ticks per second, with a longest tick of 48 ms, and did not crash.
 - 24 clients that stop reading while they join, during a script that sends 1.3 MB per second to everybody: 67 ticks per second, longest tick 124 ms. The memory went up to 657 MB, the clients were dropped, and it came back to 176 MB.
