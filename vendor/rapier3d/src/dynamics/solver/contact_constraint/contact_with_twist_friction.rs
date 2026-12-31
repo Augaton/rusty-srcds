@@ -62,12 +62,23 @@ pub(crate) struct ContactWithTwistFrictionBuilder<N: ScalarType> {
 /// Approach speed from which a new contact is a collision, in meters per second.
 const IMPACT_SPEED: Real = 0.5;
 /// The most corners that hit one after the other in one collision.
-const IMPACT_ROUNDS: usize = 12;
+const IMPACT_ROUNDS: usize = 8;
 /// Corners that touch within this time of each other, in seconds, touch together: rounding errors
 /// must not choose the corner of a flat face that hits first.
 const IMPACT_SAME_TIME: Real = 1.0e-4;
-/// The corners that follow the first one leave with at least this share of its approach speed.
-const IMPACT_LEAST_BOUNCE: Real = 0.15;
+/// Of the corners that touch together, one that goes in at this share of the speed of the fastest
+/// can hit.
+const IMPACT_AS_FAST: Real = 0.7;
+/// The number of pieces of the push that a corner gets.
+const IMPACT_PIECES: usize = 6;
+// The corners that follow the first one bounce more and rub less. These three values, and the
+// number of pieces, come from the speed and the spin of four boxes thrown in three ways on stock.
+/// The share of the speed lost by the material that a following corner keeps.
+const IMPACT_NEXT_BOUNCE: Real = 0.22;
+/// The share of the approach speed of the first corner that each following one adds, times its rank.
+const IMPACT_ADDED_BOUNCE: Real = 0.04;
+/// The share of its friction that a following corner has.
+const IMPACT_NEXT_FRICTION: Real = 0.8;
 
 impl ContactWithTwistFrictionBuilder<SimdReal> {
     pub fn generate(
@@ -891,7 +902,6 @@ impl ContactWithTwistFriction<SimdReal> {
         let Self { dir1, im1, im2, ii1, ii2, tangent1, tangent_part, twist_part, .. } = self;
         let parts = &mut self.normal_part[..num];
         let tangents1 = [&*tangent1, &dir1.gcross(*tangent1)];
-        let friction = self.limit;
 
         // Take the impulses of the step back. Those of the other lanes are not touched.
         if !again {
@@ -984,7 +994,13 @@ impl ContactWithTwistFriction<SimdReal> {
                     times[k] = never.select(behind, times[k]);
                 }
             }
-            // The corner that hits.
+            // The corner that hits goes in fast: after a first corner it is the opposite one. Any
+            // other order pushes a body that lands flat aside.
+            let mut fastest = zero;
+            for (time, speed) in times.iter().zip(speeds) {
+                fastest = fastest.simd_min(speed.select(time.simd_le(soon), zero));
+            }
+            let fast = fastest * SimdReal::splat(IMPACT_AS_FAST);
             let mut chosen = [zero; MAX_MANIFOLD_POINTS];
             let mut free = one.select(hits, zero);
             let mut normal1 = <SimdReal as ScalarType>::AngVector::default();
@@ -992,7 +1008,7 @@ impl ContactWithTwistFriction<SimdReal> {
             let mut height = [zero; 2];
             for (k, part) in parts.iter().enumerate() {
                 gaps[k] = (gaps[k] + speeds[k] * next).simd_max(zero).select(hits, gaps[k]);
-                chosen[k] = free.select(times[k].simd_le(soon), zero);
+                chosen[k] = free.select(times[k].simd_le(soon) & speeds[k].simd_le(fast), zero);
                 free -= chosen[k];
                 normal1 += part.torque_dir1 * chosen[k];
                 normal2 += part.torque_dir2 * chosen[k];
@@ -1014,24 +1030,40 @@ impl ContactWithTwistFriction<SimdReal> {
                     + arms1[i].gdot(turns1[j])
                     + arms2[i].gdot(turns2[j])
             };
-            // The speed that the corner leaves with.
-            let mut target = -vel[0] * restitution;
-            if round == 0 {
+            // The speed that the corner leaves with. Nothing is added for a material that loses no
+            // speed, or a box of it would bounce higher each time.
+            let (target, friction) = if round == 0 {
                 first = -vel[0];
+                (first * restitution, self.limit)
             } else {
-                target = target.simd_max(first * SimdReal::splat(IMPACT_LEAST_BOUNCE));
+                let lost = one - restitution;
+                let bounce = restitution + lost * SimdReal::splat(IMPACT_NEXT_BOUNCE);
+                let added = lost * SimdReal::splat(IMPACT_ADDED_BOUNCE * round as Real);
+                (first * added - vel[0] * bounce, self.limit * SimdReal::splat(IMPACT_NEXT_FRICTION))
+            };
+            // The push comes in small pieces, each against the speed that the corner has by then,
+            // and friction holds it as much as the material can. So a corner that starts to go
+            // aside because the body turns is held too.
+            let gains: [[SimdReal; 3]; 3] =
+                core::array::from_fn(|i| core::array::from_fn(|j| gain(i, j)));
+            let piece = (target - vel[0]) * SimdReal::splat(1.0 / IMPACT_PIECES as Real);
+            let mut vel = vel;
+            let mut impulse = [zero; 3];
+            for _ in 0..IMPACT_PIECES {
+                let slip = (vel[1] * vel[1] + vel[2] * vel[2]).simd_sqrt();
+                let share =
+                    friction.simd_min(slip / vel[0].simd_abs().simd_max(tiny)) / slip.simd_max(tiny);
+                let along = [one, -vel[1] * share, -vel[2] * share];
+                let changes =
+                    gains.map(|gain| gain[0] + gain[1] * along[1] + gain[2] * along[2]);
+                // On a thin edge friction can push the corner in as fast as the normal pushes it out.
+                let push = piece / changes[0].simd_max(gains[0][0] * SimdReal::splat(0.7));
+                for i in 0..3 {
+                    impulse[i] += along[i] * push;
+                    vel[i] += changes[i] * push;
+                }
             }
-            let change = target - vel[0];
-            // Friction pushes against its speed along the surface, just enough to stop a body that
-            // cannot turn, or as much as the material can.
-            let slip = (vel[1] * vel[1] + vel[2] * vel[2]).simd_sqrt();
-            let share = friction.simd_min(slip / change.simd_max(tiny)) / slip.simd_max(tiny);
-            let along = [one, -vel[1] * share, -vel[2] * share];
-            let own = gain(0, 0);
-            let gained = own + gain(0, 1) * along[1] + gain(0, 2) * along[2];
-            // On a thin edge friction can push the corner in as fast as the normal pushes it out.
-            let push = (change / gained.simd_max(own * SimdReal::splat(0.7))).select(hits, zero);
-            let impulse = along.map(|part| part * push);
+            let impulse = impulse.map(|part| part.select(hits, zero));
             for i in 0..3 {
                 solver_vel1.linear += dirs[i].component_mul(im1) * impulse[i];
                 solver_vel1.angular += turns1[i] * impulse[i];
