@@ -2158,14 +2158,15 @@ function EntityMeta:SetParent(p, att)
 	if not i then return end
 	local ch = E.CHILDREN
 	local old = E.get(i, "parent")
-	if old and old >= 0 and ch[old] then ch[old][self] = nil end
 	local np = eidx(p)
+	-- Refused when it would close a loop: nothing changes then.
+	if not E.setint(i, "parent", np or -1) and np and np >= 0 then return end
+	if old and old >= 0 and ch[old] then ch[old][self] = nil end
 	if np and np >= 0 then
 		local t = ch[np]
 		if not t then t = setmetatable({}, { __mode = "k" }) ch[np] = t end
 		t[self] = true
 	end
-	E.setint(i, "parent", np or -1)
 	if att then E.setint(i, "prop:m_iParentAttachment", math.max(0, math.floor(tonumber(att) or 0))) end
 end
 function EntityMeta:GetParent()

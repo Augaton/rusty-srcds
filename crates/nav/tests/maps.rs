@@ -532,6 +532,32 @@ fn drop_down_segment() {
     assert!((mesh.compute_adjacent_connection_height_change(hi, lo) + 100.0).abs() < 0.01);
 }
 
+/// Nothing fits anywhere: the search for a clear way over an edge goes on to its limit.
+struct Walled;
+impl NavWorld for Walled {
+    fn hull_clear(&self, _: Vec3, _: Vec3, _: Vec3, _: Vec3) -> bool {
+        false
+    }
+    fn line_clear(&self, _: Vec3, _: Vec3) -> bool {
+        false
+    }
+    fn trace_down(&self, _: Vec3, _: Vec3) -> Option<f32> {
+        None
+    }
+}
+
+#[test]
+fn a_path_for_a_hull_of_any_width_ends() {
+    let mut mesh = NavMesh::new();
+    let hi = mesh.create_area(Vec3::new(0.0, 0.0, 100.0), Vec3::new(100.0, 100.0, 100.0));
+    let lo = mesh.create_area(Vec3::new(100.0, 0.0, 0.0), Vec3::new(300.0, 100.0, 0.0));
+    assert!(mesh.connect_areas(hi, lo, None));
+    for hull_width in [26.0, 1e9, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let opts = PathOptions { hull_width, world: Some(&Walled), ..PathOptions::default() };
+        assert!(mesh.compute_path(Vec3::new(50.0, 50.0, 100.0), Some(hi), Vec3::new(250.0, 50.0, 0.0), &opts, shortest_path_cost).is_some(), "{hull_width}");
+    }
+}
+
 #[test]
 fn gap_and_climb_segments() {
     let mut mesh = NavMesh::new();

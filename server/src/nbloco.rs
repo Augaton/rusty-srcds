@@ -1728,7 +1728,8 @@ fn climbing(a: &All, c: &mut Ctx, b: &mut Bot, p: &mut PathF, forward: V, nav: &
         }
     }
     let _ = ceiling;
-    let max_ledge = ceil_frac * b.loco.jump;
+    // The search goes up in small steps, and back by the width of the hull.
+    let max_ledge = (ceil_frac * b.loco.jump).min(4096.0);
     if max_ledge <= b.loco.step {
         return false;
     }
@@ -1789,7 +1790,7 @@ fn climbing(a: &All, c: &mut Ctx, b: &mut Bot, p: &mut PathF, forward: V, nav: &
                     if usable {
                         let valid_ledge = ledge_pos;
                         let edge_tol = 4.0;
-                        let max_back = hull_width;
+                        let max_back = hull_width.min(1024.0);
                         let mut so_far = edge_tol;
                         let mut test = ledge_pos;
                         while so_far < max_back {
@@ -2245,6 +2246,8 @@ pub const OP_GAP: i32 = 26;
 
 pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
     let f = |i: usize| inp.get(i).copied().unwrap_or(0.0) as f32;
+    // None is longer than the world.
+    let size = |i: usize| if f(i).is_nan() { 0.0 } else { f(i).clamp(-32768.0, 32768.0) };
     let op = inp.first().copied().unwrap_or(0.0) as i32;
     let mut guard = ALL.lock().unwrap_or_else(|e| e.into_inner());
     let a = guard.get_or_insert_with(All::default);
@@ -2342,8 +2345,8 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
             events: Vec::new(),
             suppress_ground_events: false,
         };
-        b.loco.mins = V::new(f(1), f(2), f(3));
-        b.loco.maxs = V::new(f(4), f(5), f(6));
+        b.loco.mins = V::new(size(1), size(2), size(3));
+        b.loco.maxs = V::new(size(4), size(5), size(6));
         let hw = b.loco.hull_width() / 2.0;
         build_sols(c.g, a);
         let tr = a.trace(c.g, idx, pos + V::new(0.0, 0.0, 1.0), pos - V::new(0.0, 0.0, 256.0), V::new(-hw, -hw, 0.0), V::new(hw, hw, b.loco.maxs.z.max(1.0)), b.loco.mask, Filt::IgnoreActors { pass: idx, group: b.loco.group });
@@ -2377,8 +2380,8 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
                     0 => b.loco.accel = val,
                     1 => b.loco.decel = val,
                     2 => b.loco.desired = val,
-                    3 => b.loco.step = val,
-                    4 => b.loco.jump = val,
+                    3 => b.loco.step = size(2),
+                    4 => b.loco.jump = size(2),
                     5 => b.loco.drop = val,
                     6 => b.loco.gravity = val,
                     7 => b.loco.yawrate = val,
@@ -2388,8 +2391,8 @@ pub fn dispatch(g: &mut Game, idx: u32, inp: &[f64]) -> Vec<f64> {
                     11 => b.loco.mask = inp.get(2).copied().unwrap_or(0.0) as i64 as i32,
                     12 => b.loco.group = val as i32,
                     13 => {
-                        b.loco.mins = V::new(f(2), f(3), f(4));
-                        b.loco.maxs = V::new(f(5), f(6), f(7));
+                        b.loco.mins = V::new(size(2), size(3), size(4));
+                        b.loco.maxs = V::new(size(5), size(6), size(7));
                     }
                     14 => b.eye_local = V::new(f(2), f(3), f(4)),
                     15 => {

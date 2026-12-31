@@ -345,7 +345,8 @@ impl NavMesh {
             return false;
         }
         let step = opts.step_height;
-        let hull_width = opts.hull_width + 5.0;
+        // The way over an edge is searched in steps over twice this width.
+        let hull_width = opts.hull_width.min(1024.0) + 5.0;
         let half = hull_width / 2.0;
         segs[0].pos = if self.area_contains_point(segs[0].area, start) {
             start

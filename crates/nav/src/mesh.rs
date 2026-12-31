@@ -18,6 +18,10 @@ pub trait NavWorld {
     /// the feet of an NPC are often a little under the terrain.
     fn ground_height(&self, pos: Vec3) -> Option<f32> {
         const UP: f32 = HALF_HUMAN_HEIGHT + 1e-3;
+        // Outside of the world. Much further, adding `UP` no longer changes the height, and the search never ends.
+        if pos.z.abs() > 65536.0 {
+            return None;
+        }
         let (mut from, mut to) = (pos.with_z(pos.z + UP), pos.with_z(pos.z - 10000.0));
         while to.z - pos.z < 100.0 {
             let hit = self.trace_down(from, to);
@@ -899,5 +903,9 @@ mod ground_tests {
         assert_eq!(at(&[(-100.0, 0.0), (80.0, 90.0)], 0.0), Some(0.0));
         assert_eq!(at(&[(-100.0, 500.0)], 0.0), None, "deep inside a wall");
         assert_eq!(at(&[], 0.0), Some(-10000.0), "nothing below");
+        for z in [1e30, -1e30, 1e9, f32::INFINITY, f32::NAN] {
+            assert_eq!(at(floor, z), None, "{z}");
+            assert_eq!(at(&[(f32::MIN, f32::MAX)], z), None, "inside a solid, {z}");
+        }
     }
 }
