@@ -36,8 +36,11 @@ const SETTLE_MAX_SPEED: f32 = 4.0;
 const SETTLE_MAX_MOVE: f32 = 0.05;
 const SETTLE_MAX_SPIN: f32 = 0.15;
 const SETTLE_MAX_TURN: f32 = 0.004;
-/// The same four limits for the solids of a ragdoll: they tremble faster, between their joints and the ground, without going anywhere.
-const SETTLE_RAGDOLL: (f32, f32, f32, f32) = (20.0, 0.5, 3.0, 0.05);
+/// The limits for the solids of a ragdoll, which tremble faster, between their joints and the ground, without going anywhere:
+/// the speed and the move of the point of the solid that goes farthest. The same angle is nothing for a hand and a lot for a
+/// pelvis: with one limit for all, a hand that shook kept a corpse awake for 10 seconds or more.
+const SETTLE_RAGDOLL_SPEED: f32 = 40.0;
+const SETTLE_RAGDOLL_MOVE: f32 = 2.0;
 const MAX_SPRING_RELATIVE_DAMPING: f32 = 1000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2196,12 +2199,17 @@ impl PhysWorld {
             }
             let p = b.translation();
             let r = *b.rotation();
-            let (max_v, max_d, spin, turn) = if self.extra(h).is_some_and(|e| e.ragdoll) { SETTLE_RAGDOLL } else { (SETTLE_MAX_SPEED, SETTLE_MAX_MOVE, SETTLE_MAX_SPIN, SETTLE_MAX_TURN) };
-            let calm = b.linvel().length() < max_v * INCHES_TO_METERS && b.angvel().length() < spin;
-            let n = match self.settle.get(&h) {
-                Some((p0, r0, n0)) if calm && (p - *p0).length() < max_d * INCHES_TO_METERS && r0.angle_between(r) < turn => n0.saturating_add(1),
-                _ => 0,
-            };
+            let (v, w) = (b.linvel().length(), b.angvel().length());
+            let moved = self.settle.get(&h).map(|(p0, r0, n0)| ((p - *p0).length(), r0.angle_between(r), *n0));
+            let n = if self.extra(h).is_some_and(|e| e.ragdoll) {
+                let size = b.mass_properties().max_extent();
+                let calm = v + w * size < SETTLE_RAGDOLL_SPEED * INCHES_TO_METERS;
+                moved.filter(|(d, turn, _)| calm && d + turn * size < SETTLE_RAGDOLL_MOVE * INCHES_TO_METERS)
+            } else {
+                let calm = v < SETTLE_MAX_SPEED * INCHES_TO_METERS && w < SETTLE_MAX_SPIN;
+                moved.filter(|(d, turn, _)| calm && *d < SETTLE_MAX_MOVE * INCHES_TO_METERS && *turn < SETTLE_MAX_TURN)
+            }
+            .map_or(0, |(_, _, n)| n.saturating_add(1));
             next.insert(h, (p, r, n));
             let at_rest = n >= SETTLE_WINDOWS;
             if b.activation().at_rest != at_rest {
