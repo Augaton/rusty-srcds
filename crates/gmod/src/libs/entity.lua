@@ -4656,7 +4656,7 @@ function EntityMeta:PhysicsInitSphere(r, mat)
 	return sleeping_body(self, "physinit_sphere", tonumber(r) or 1)
 end
 -- The caller sets the solid type and the movement of an entity made of points.
-local function init_convex(self, points)
+local function init_convex(self, points, mat)
 	if type(points) ~= "table" or #points < 4 then return false end
 	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
 	for _, p in ipairs(points) do
@@ -4664,14 +4664,15 @@ local function init_convex(self, points)
 		mx = Vector(math.max(mx.x, p.x), math.max(mx.y, p.y), math.max(mx.z, p.z))
 	end
 	self:SetCollisionBounds(mn, mx)
-	return sleeping_body(self, "physinit_box")
+	pendmat(self, mat)
+	return sleeping_body(self, "physinit_convex")
 end
-function EntityMeta:PhysicsInitConvex(points) return init_convex(self, points) end
-function EntityMeta:PhysicsInitMultiConvex(list)
+function EntityMeta:PhysicsInitConvex(points, mat) return init_convex(self, points, mat) end
+function EntityMeta:PhysicsInitMultiConvex(list, mat)
 	if type(list) ~= "table" then return false end
 	local all = {}
 	for _, c in ipairs(list) do for _, p in ipairs(c) do all[#all + 1] = p end end
-	return init_convex(self, all)
+	return init_convex(self, all, mat)
 end
 
 local base_spawn3 = EntityMeta.Spawn

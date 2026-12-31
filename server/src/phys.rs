@@ -57,9 +57,16 @@ pub struct ShapeInfo {
     pub shape: Arc<CollisionShape>,
     pub surfaceprop: String,
     pub params: BodyParams,
-    pub first_mass: f32,
     pub volume: f32,
     pub area: f32,
+}
+
+/// What the body of an entity is made of: its model, its box, or a ball.
+#[derive(Clone, Copy)]
+pub enum BodyShape {
+    Model,
+    Box { mass: f32, surface: u16 },
+    Ball { radius: f32, surface: u16 },
 }
 
 pub struct PhysState {
@@ -306,27 +313,18 @@ impl Game {
             if phy.solids.is_empty() {
                 return None;
             }
-            let single = phy.solids.len() == 1;
-            let shape = if single { CollisionShape::from_phy_solid(&phy.solids[0]) } else { CollisionShape::convex_hulls(phy.solids.iter().flat_map(|s| s.convexes.iter().cloned()).collect()) };
+            // The other solids belong to the ragdoll.
+            let solid = &phy.solids[0];
+            let shape = CollisionShape::from_phy_solid(solid);
             if !shape.is_valid() {
                 return None;
             }
-            let mass: f32 = phy.params.iter().map(|p| p.mass).sum::<f32>().max(0.0);
-            let mass = if mass > 0.0 { mass } else { 50.0 };
             let first = phy.solid_params(0).or(phy.params.first());
+            let mass = first.map(|p| p.mass).filter(|m| *m > 0.0).unwrap_or(50.0);
             let surfaceprop = first.map(|p| p.surfaceprop.clone()).unwrap_or_else(|| "default".into());
-            let params = solid_body_params(first, if single { phy.solids.first() } else { None }, &surfaces, mass);
-            let used = if single { &phy.solids[..1] } else { &phy.solids[..] };
-            let mut volume = 0.0f32;
-            let mut area = 0.0f32;
-            for solid in used {
-                volume += solid.stock_volume();
-                area += solid.stock_surface_area();
-            }
-            if volume <= 0.0 {
-                volume = phy.params.iter().map(|p| p.volume).sum::<f32>();
-            }
-            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, first_mass: first.map_or(mass, |p| p.mass), volume, area })
+            let params = solid_body_params(first, Some(solid), &surfaces, mass);
+            let volume = Some(solid.stock_volume()).filter(|v| *v > 0.0).or(first.map(|p| p.volume)).unwrap_or(0.0);
+            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, volume, area: solid.stock_surface_area() })
         })();
         if let Some(p) = self.phys.as_mut() {
             p.shapes.insert(key, info.clone());
@@ -341,13 +339,15 @@ impl Game {
         p.world.body_hull_for_shape(body, shape)
     }
 
+    /// The surface that a trace meets on an entity: that of its model, whatever its body is made of.
+    /// A brush or a ragdoll has no such shape, hence the surface of its body.
     pub fn phys_surface_index(&self, idx: usize) -> i32 {
         let Some(p) = self.phys.as_ref() else { return 0 };
-        if let Some(b) = self.phys_body(idx) {
-            return p.world.surface_of(b) as i32;
-        }
         let m = self.model_name(idx).unwrap_or_default().to_ascii_lowercase();
-        p.shapes.get(&m).and_then(|s| s.as_ref()).map(|s| p.world.surfaces().index_of(&s.surfaceprop) as i32).unwrap_or(0)
+        if let Some(s) = p.shapes.get(&m).and_then(|s| s.as_ref()) {
+            return s.params.surface as i32;
+        }
+        self.phys_body(idx).map(|b| p.world.surface_of(b)).filter(|s| *s != SurfaceProps::SHADOW).unwrap_or(0) as i32
     }
 
     pub fn phys_state(&self, idx: usize) -> i32 {
@@ -421,69 +421,59 @@ impl Game {
         }
     }
 
-    fn model_surfaceprop(&mut self, idx: usize) -> Option<String> {
-        let model = self.model_name(idx)?;
-        self.phys_shape(&model).map(|s| s.surfaceprop)
+    /// The weight and the surface of the model of an entity. Without one, those of the box of a player.
+    fn model_weight(&mut self, idx: usize) -> (f32, u16) {
+        self.model_name(idx).and_then(|m| self.phys_shape(&m)).map_or((85.0, 0), |s| (s.params.mass, s.params.surface))
     }
 
-    pub fn phys_create(&mut self, idx: usize, kind: &str, arg: [f32; 3], motion: bool) -> bool {
+    fn box_volume(&self, idx: usize) -> f32 {
+        let (a, b) = (getv(self, idx, "m_vecMins"), getv(self, idx, "m_vecMaxs"));
+        ((b[0] - a[0]) * (b[1] - a[1]) * (b[2] - a[2])).abs()
+    }
+
+    /// The surface that Lua named just before for the next body, or the default one.
+    fn pending_surface(&mut self, idx: usize) -> u16 {
+        let Some(p) = self.phys.as_mut() else { return 0 };
+        p.pending_material.remove(&idx).map_or(0, |m| p.world.surfaces().index_of(&m))
+    }
+
+    pub fn phys_create(&mut self, idx: usize, what: BodyShape, motion: bool) -> bool {
         if self.phys.is_none() || self.world.ents.get(idx).map(|e| e.is_none()).unwrap_or(true) {
             return false;
         }
         let pos = getv(self, idx, "m_vecOrigin");
         let ang = self.get_angles(idx);
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
-        let material = self.phys.as_mut().and_then(|p| p.pending_material.remove(&idx)).filter(|m| !m.is_empty());
-        let density_mass = |g: &mut Game, volume_in3: f32, mat: &Option<String>| -> (f32, u16) {
-            let sp = mat.clone().or_else(|| g.model_surfaceprop(idx)).unwrap_or_else(|| "default".into());
-            let p = g.phys.as_ref().unwrap();
-            let surf = p.world.surfaces().index_of(&sp);
-            let d = p.world.surfaces().get(surf).density;
-            let m3 = volume_in3 * physics::INCHES_TO_METERS.powi(3);
-            let mass = if volume_in3 > 0.0 { (m3 * d).clamp(0.1, 50000.0) } else { 1.0 };
-            (mass, surf)
-        };
+        // Even for a box or a ball: the traces need it.
+        let model = self.model_name(idx).and_then(|m| self.phys_shape(&m));
         let mut area = 0.0f32;
-        let (shape, params, volume) = match kind {
-            "model" => {
-                let model = self.model_name(idx);
-                match model.as_deref().and_then(|m| self.phys_shape(m)) {
-                    Some(s) => {
-                        let mut bp = s.params;
-                        if let Some(m) = &material {
-                            bp.surface = self.phys.as_ref().unwrap().world.surfaces().index_of(m);
-                        }
-                        area = s.area;
-                        let vol = if s.volume > 0.0 {
-                            s.volume
-                        } else {
-                            let (a, b) = s.shape.bounds();
-                            (b[0] - a[0]) * (b[1] - a[1]) * (b[2] - a[2])
-                        };
-                        (s.shape.clone(), bp, vol)
-                    }
-                    None => return false,
-                }
+        let (shape, params, volume) = match what {
+            BodyShape::Model => {
+                let Some(s) = model else { return false };
+                area = s.area;
+                let volume = if s.volume > 0.0 {
+                    s.volume
+                } else {
+                    let (a, b) = s.shape.bounds();
+                    (b[0] - a[0]) * (b[1] - a[1]) * (b[2] - a[2])
+                };
+                (s.shape, s.params, volume)
             }
-            "box" => {
+            BodyShape::Box { mass, surface } => {
                 let (a, b) = (getv(self, idx, "m_vecMins"), getv(self, idx, "m_vecMaxs"));
                 if a == b {
                     return false;
                 }
-                let vol = ((b[0] - a[0]) * (b[1] - a[1]) * (b[2] - a[2])).abs();
-                let (mass, surf) = density_mass(self, vol, &material);
-                (Arc::new(CollisionShape::cuboid(a, b)), BodyParams { mass, surface: surf, ..Default::default() }, vol)
+                (Arc::new(CollisionShape::cuboid(a, b)), BodyParams { mass, surface, ..Default::default() }, self.box_volume(idx))
             }
-            "sphere" => {
-                if let Some(model) = self.model_name(idx) {
-                    self.phys_shape(&model);
+            BodyShape::Ball { radius, surface } => {
+                if !(radius > 0.0) {
+                    return false;
                 }
-                let r = arg[0].max(0.5);
-                let vol = 4.0 / 3.0 * std::f32::consts::PI * r * r * r;
-                let (mass, surf) = density_mass(self, vol, &material);
-                (Arc::new(CollisionShape::sphere(r)), BodyParams { mass, surface: surf, ..Default::default() }, vol)
+                let r = radius.max(0.5);
+                // The air does not slow a ball down on stock.
+                (Arc::new(CollisionShape::sphere(r)), BodyParams { mass: 1.0, surface, ortho_areas: [0.0; 3], ..Default::default() }, 4.0 / 3.0 * std::f32::consts::PI * r * r * r)
             }
-            _ => return false,
         };
         // Without a shape, the entity keeps the body it has.
         self.phys_remove(idx);
@@ -578,28 +568,20 @@ impl Game {
         }
     }
 
-    /// The weight of the model of an entity, or that of a player.
-    fn first_mass(&mut self, idx: usize) -> f32 {
-        self.model_name(idx).and_then(|m| self.phys_shape(&m)).map_or(85.0, |s| s.first_mass)
-    }
-
-    /// A body that follows the entity and that nothing else moves: its model, or its box when `box_mass` is given.
-    pub fn phys_create_model_shadow(&mut self, idx: usize, box_mass: Option<f32>) -> bool {
-        if !self.phys_create(idx, if box_mass.is_some() { "box" } else { "model" }, [0.0; 3], true) {
+    /// A body that follows the entity and that nothing else moves.
+    pub fn phys_create_model_shadow(&mut self, idx: usize, what: BodyShape) -> bool {
+        if !self.phys_create(idx, what, true) {
             return false;
         }
         let Some(b) = self.phys_body(idx) else { return false };
         let notsolid = matches!(self.world.get(idx, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
         let pos = crate::vehicle::abs_origin(&self.world, idx);
         // SOLID_BBOX never turns.
-        let ang = if box_mass.is_some() && geti(self, idx, "m_nSolidType") == 2 { [0.0; 3] } else { self.abs_angles(idx) };
+        let ang = if matches!(what, BodyShape::Box { .. }) && geti(self, idx, "m_nSolidType") == 2 { [0.0; 3] } else { self.abs_angles(idx) };
         let Some(p) = self.phys.as_mut() else { return false };
         p.world.set_motion_type(b, MotionType::Kinematic);
         p.world.set_gravity_scale(b, 0.0);
         p.world.set_pos_ang(b, pos, ang);
-        if let Some(mass) = box_mass {
-            p.world.set_mass(b, mass);
-        }
         if notsolid {
             p.world.enable_collisions(b, false);
         }
@@ -621,9 +603,9 @@ impl Game {
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
         let shape = Arc::new(CollisionShape::cuboid(a, b));
         // The shadow of an entity that is not an NPC weighs as much as the first solid of its model.
-        let mass = self.first_mass(idx);
+        let (mass, _) = self.model_weight(idx);
         let p = self.phys.as_mut().unwrap();
-        let params = BodyParams { mass, ..Default::default() };
+        let params = BodyParams { mass, surface: SurfaceProps::SHADOW, ..Default::default() };
         let Some(body) = p.world.add_body_with(&shape, MotionType::Kinematic, &params, pos, [0.0; 3], idx as u32) else { return false };
         p.world.set_character(body);
         p.bodies.insert(idx, (body, serial));
@@ -968,7 +950,10 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         "phys_asleep" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_asleep(b)).unwrap_or(true)),
         "phys_mass" => EVal::Float(body.and_then(|b| p.world.get_mass(b)).unwrap_or(0.0) as f64),
         "phys_surfaceprop" => match body {
-            Some(b) => EVal::Str(p.world.surfaces().name(p.world.surface_of(b)).to_ascii_lowercase()),
+            Some(b) => EVal::Str(match p.world.surface_of(b) {
+                SurfaceProps::SHADOW => p.world.surfaces().name(SurfaceProps::SHADOW).into(),
+                surface => p.world.surfaces().name(surface).to_ascii_lowercase(),
+            }),
             None => {
                 let m = g.model_name(idx).unwrap_or_default().to_ascii_lowercase();
                 EVal::Str(p.shapes.get(&m).and_then(|s| s.as_ref()).map(|s| s.surfaceprop.to_ascii_lowercase()).unwrap_or_else(|| "default".into()))
@@ -1051,7 +1036,7 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         _ => false,
     };
     match key {
-        "physinit_model" => return g.phys_create(idx, "model", [0.0; 3], true),
+        "physinit_model" => return g.phys_create(idx, BodyShape::Model, true),
         "physinit_ragdoll" => {
             let source = match v {
                 EVal::Int(source) if source > 0 => usize::try_from(source).ok(),
@@ -1059,18 +1044,36 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             };
             return g.phys_create_ragdoll(idx, source);
         },
-        "physinit_box" => return g.phys_create(idx, "box", [0.0; 3], true),
+        "physinit_box" => {
+            let (mass, surface) = ((g.box_volume(idx) / 100.0).min(50000.0), g.pending_surface(idx));
+            return g.phys_create(idx, BodyShape::Box { mass, surface }, true);
+        }
+        "physinit_convex" => {
+            let surface = g.pending_surface(idx);
+            return g.phys_create(idx, BodyShape::Box { mass: 1.0, surface }, true);
+        }
         "physinit_shadow" => return g.phys_create_shadow(idx),
         "physinit_static" => {
-            let box_mass = (geti(g, idx, "m_nSolidType") == 2).then(|| g.first_mass(idx));
-            return g.phys_create_model_shadow(idx, box_mass);
+            let what = if geti(g, idx, "m_nSolidType") == 2 {
+                let (mass, surface) = g.model_weight(idx);
+                BodyShape::Box { mass, surface }
+            } else {
+                BodyShape::Model
+            };
+            return g.phys_create_model_shadow(idx, what);
         }
         "physinit_mshadow" => {
             // The box of SOLID_OBB weighs 85, whatever the model.
-            let box_mass = (geti(g, idx, "m_nSolidType") == 3).then_some(85.0);
-            let ok = g.phys_create_model_shadow(idx, box_mass);
+            let what = if geti(g, idx, "m_nSolidType") == 3 { BodyShape::Box { mass: 85.0, surface: 0 } } else { BodyShape::Model };
+            let ok = g.phys_create_model_shadow(idx, what);
+            let body = g.phys_body(idx);
+            // CBasePropDoor gives its shadow the surface of the door.
+            let door = g.classname(idx) == "prop_door_rotating";
             if let Some(p) = g.phys.as_mut() {
-                if ok {
+                if let Some(b) = body.filter(|_| ok) {
+                    if !door {
+                        p.world.set_surface(b, SurfaceProps::SHADOW);
+                    }
                     p.lua_shadows.insert(idx);
                 } else {
                     p.lua_shadows.remove(&idx);
@@ -1090,7 +1093,10 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             let Ok(index) = index.parse::<usize>() else { return false };
             return g.phys_create_solid(idx, model, index);
         }
-        "physinit_sphere" => return g.phys_create(idx, "sphere", [num(&v), 0.0, 0.0], true),
+        "physinit_sphere" => {
+            let surface = g.pending_surface(idx);
+            return g.phys_create(idx, BodyShape::Ball { radius: num(&v), surface }, true);
+        }
         "physmat_pending" => {
             if let (EVal::Str(m), Some(p)) = (&v, g.phys.as_mut()) {
                 p.pending_material.insert(idx, m.clone());
@@ -1274,5 +1280,82 @@ mod tests {
         assert_eq!(start([0.0, 0.0, 0.078], [45.0, 30.0, 0.0]), ([0.0; 3], [10.048, 0.028, 0.055]));
         assert_eq!(start([0.1087, 0.0, 0.0], [0.0; 3]), ([0.0; 3], [10.109, 0.0, 0.0]));
         assert_eq!(start([0.1199, 0.0, 0.0], [0.0; 3]), ([0.1199, 0.0, 0.0], [10.0, 0.0, 0.0]));
+    }
+
+    /// Read on the stock server, for an oil drum: neither its weight nor its surface goes to a box or a ball.
+    #[test]
+    fn bodies_weigh_and_feel_like_those_of_stock() {
+        use gmod::engine::EVal;
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let mut map = vec![0u8; 2048];
+        map[..8].copy_from_slice(b"VBSP\x14\0\0\0");
+        let mut phys = PhysState::new(&bsp::Bsp::from_bytes(map).unwrap(), 600.0, None);
+        phys.world.add_surface_data("metal_barrel { density 2700 } wood { density 700 }");
+        let surface = phys.world.surfaces().index_of("metal_barrel");
+        let drum = ShapeInfo {
+            shape: Arc::new(CollisionShape::cuboid([-14.0, -14.0, 0.0], [14.0, 14.0, 45.0])),
+            surfaceprop: "metal_barrel".into(),
+            params: BodyParams { mass: 30.0, surface, ..Default::default() },
+            volume: 27000.0,
+            area: 6500.0,
+        };
+        phys.shapes.insert("drum.mdl".into(), Some(drum));
+        g.phys = Some(phys);
+        for _ in 0..=TABLE_MODELPRECACHE {
+            g.tables.create("", 16, None);
+        }
+        for name in ["", "drum.mdl"] {
+            g.tables.tables[TABLE_MODELPRECACHE].add(name, None, 0).unwrap();
+        }
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        g.world.spawn_at(5, class, None);
+        g.world.set(5, "m_nModelIndex", Value::Int(1));
+        // The box of the entity, its solid type, the material that Lua names, and the function.
+        let mut make = |half: f32, solid: i32, material: &str, key: &str, v: EVal| {
+            for (name, side) in [("m_vecMins", -half), ("m_vecMaxs", half)] {
+                g.world.set(5, name, Value::Vector([side; 3]));
+            }
+            g.world.set(5, "m_nSolidType", Value::Int(solid));
+            phys_set(&mut g, 5, "physdestroy", EVal::Int(1));
+            if !material.is_empty() {
+                phys_set(&mut g, 5, "physmat_pending", EVal::Str(material.into()));
+            }
+            if !phys_set(&mut g, 5, key, v) {
+                return "no body".to_string();
+            }
+            assert_eq!(g.phys_surface_index(5), surface as i32, "a trace meets the surface of the model");
+            let (Some(EVal::Float(mass)), Some(EVal::Str(name))) = (phys_get(&g, 5, "phys_mass"), phys_get(&g, 5, "phys_surfaceprop")) else { panic!() };
+            format!("{mass:.2} {name}")
+        };
+        let one = || EVal::Int(1);
+        assert_eq!(make(10.0, 2, "", "physinit_box", one()), "80.00 default");
+        assert_eq!(make(10.0, 2, "Wood", "physinit_box", one()), "80.00 wood", "the material does not change the weight");
+        assert_eq!(make(10.0, 2, "nonsense", "physinit_box", one()), "80.00 default");
+        assert_eq!(make(200.0, 2, "", "physinit_box", one()), "50000.00 default");
+        assert_eq!(make(10.0, 6, "", "physinit_convex", one()), "1.00 default");
+        assert_eq!(make(10.0, 6, "wood", "physinit_convex", one()), "1.00 wood");
+        assert_eq!(make(10.0, 6, "", "physinit_sphere", EVal::Float(32.0)), "1.00 default");
+        assert_eq!(make(10.0, 6, "wood", "physinit_sphere", EVal::Float(9.0)), "1.00 wood");
+        assert_eq!(make(10.0, 6, "", "physinit_sphere", EVal::Float(0.0)), "no body");
+        assert_eq!(make(10.0, 6, "", "physinit_model", one()), "30.00 metal_barrel");
+        assert_eq!(make(10.0, 2, "", "physinit_static", one()), "30.00 metal_barrel");
+        assert_eq!(make(10.0, 2, "", "physinit_shadow", one()), "30.00 $MATERIAL_INDEX_SHADOW");
+        assert_eq!(make(10.0, 3, "", "physinit_mshadow", one()), "85.00 $MATERIAL_INDEX_SHADOW");
+        assert_eq!(make(10.0, 6, "", "physinit_mshadow", one()), "30.00 $MATERIAL_INDEX_SHADOW");
+        // A light ball falls as fast as a heavy one.
+        make(10.0, 6, "", "physinit_sphere", EVal::Float(32.0));
+        let ball = g.phys_body(5).unwrap();
+        let world = &mut g.phys.as_mut().unwrap().world;
+        world.set_air_density(2.0);
+        world.wake(ball);
+        for _ in 0..66 {
+            world.step(1.0 / 66.0);
+        }
+        let fall = world.get_velocity(ball).unwrap()[2];
+        assert!((-600.0..-560.0).contains(&fall), "{fall}");
+        crate::mapsim_engine::engine_set(&mut g, 5, "classname", &EVal::Str("prop_door_rotating".into()));
+        assert!(phys_set(&mut g, 5, "physinit_mshadow", one()));
+        assert_eq!(phys_get(&g, 5, "phys_surfaceindex"), Some(EVal::Int(surface as i64)), "a door keeps the surface of its model");
     }
 }

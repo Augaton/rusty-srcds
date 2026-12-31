@@ -88,7 +88,7 @@ pub fn create_phys_for(g: &mut Game, idx: usize) -> bool {
                 }
                 true
             }
-            None => g.phys_create(idx, "model", [0.0; 3], motion),
+            None => g.phys_create(idx, crate::phys::BodyShape::Model, motion),
         };
     }
     if let Some(m) = brush {
@@ -100,10 +100,10 @@ pub fn create_phys_for(g: &mut Game, idx: usize) -> bool {
         return false;
     }
     if cls.starts_with("prop_dynamic") {
-        return g.phys_create_model_shadow(idx, None);
+        return g.phys_create_model_shadow(idx, crate::phys::BodyShape::Model);
     }
     if cls == "prop_door_rotating" && solid == 6 {
-        return g.phys_create(idx, "model", [0.0; 3], false);
+        return g.phys_create(idx, crate::phys::BodyShape::Model, false);
     }
     false
 }

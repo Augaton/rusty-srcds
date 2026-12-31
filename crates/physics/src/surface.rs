@@ -77,6 +77,9 @@ impl Default for SurfaceProps {
 }
 
 impl SurfaceProps {
+    /// The surface of a body that follows its entity (MATERIAL_INDEX_SHADOW). It behaves like the default one.
+    pub const SHADOW: u16 = 0xF000;
+
     pub fn new() -> Self {
         let mut s = Self { names: Vec::new(), index: HashMap::new(), data: Vec::new() };
         s.insert("default", SurfaceData::default());
@@ -101,7 +104,7 @@ impl SurfaceProps {
         for b in parse_kv(text) {
             let existing = self.find(&b.name);
             let mut d = match existing {
-                Some(i) => self.data[i as usize].clone(),
+                Some(i) => self.get(i).clone(),
                 None => self.data[0].clone(),
             };
             for (k, v) in &b.pairs {
@@ -110,7 +113,7 @@ impl SurfaceProps {
                 match k.as_str() {
                     "base" => {
                         if let Some(bi) = self.find(v) {
-                            d = self.data[bi as usize].clone();
+                            d = self.get(bi).clone();
                         }
                     }
                     "friction" => d.friction = f().unwrap_or(d.friction),
@@ -154,6 +157,9 @@ impl SurfaceProps {
     }
 
     pub fn find(&self, name: &str) -> Option<u16> {
+        if name.eq_ignore_ascii_case(self.name(Self::SHADOW)) {
+            return Some(Self::SHADOW);
+        }
         self.index.get(&name.to_ascii_lowercase()).copied()
     }
 
@@ -166,6 +172,9 @@ impl SurfaceProps {
     }
 
     pub fn name(&self, i: u16) -> &str {
+        if i == Self::SHADOW {
+            return "$MATERIAL_INDEX_SHADOW";
+        }
         self.names.get(i as usize).map(|s| s.as_str()).unwrap_or("default")
     }
 

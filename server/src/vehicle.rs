@@ -384,7 +384,7 @@ impl Game {
         let model = self.model_name(idx).and_then(|m| vfs.as_ref().and_then(|v| load_model(v, &m)));
         let parsed = vfs.as_ref().and_then(|v| v.read(&script.replace('\\', "/"), vfs::PathId::Game)).and_then(|d| parse_vehicle_script(&String::from_utf8_lossy(&d)));
         if self.phys_body(idx).is_none() {
-            self.phys_create(idx, "model", [0.0; 3], true);
+            self.phys_create(idx, crate::phys::BodyShape::Model, true);
         }
         let mut seat = ([0.0; 3], [0.0; 3]);
         let mut engine_attach = None;

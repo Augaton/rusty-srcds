@@ -3504,6 +3504,7 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
         E.serial = function() return 1 end
         E.get = function(_, k) return props[k] end
         E.setvec, E.setnum = function() return true end, function() props.body = "awake" return true end
+        E.setstr = function(_, k, v) props[k] = v return true end
         E.setint = function(_, k, v)
             if k == "physdestroy" then props.body = nil
             elseif k == "phys_sleep" then props.body = "asleep"
@@ -3522,6 +3523,7 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
             local ok = e[name](e, a, select(2, ...))
             return string.format("%s %d %d %d %s", ok, props["prop:m_nSolidType"], props.movetype, props["prop:m_usSolidFlags"], props.body)
         end
+        function material(...) props.physmat_pending = nil after(6, true, ...) return props.physmat_pending end
         "#,
     );
     let after = |call: &str| e.run::<String>(&format!("return after({call})"));
@@ -3541,6 +3543,11 @@ fn physics_leave_the_solid_type_and_movement_of_stock() {
     assert_eq!(after("0, true, 'PhysicsInitConvex', {}"), "false 0 5 8 old");
     assert_eq!(after("0, true, 'PhysicsInitSphere', 9"), "true 6 6 8 asleep");
     assert_eq!(after("0, true, 'PhysicsInitBox', Vector(-7, -8, -9), Vector(10, 11, 12)"), "true 2 6 8 asleep");
+    let material = |call: &str| e.run::<Option<String>>(&format!("return material({call})"));
+    for call in ["'PhysicsInitSphere', 9", "'PhysicsInitBox', Vector(), Vector(1, 1, 1)", "'PhysicsInitConvex', 'points'", "'PhysicsInitMultiConvex', 'hulls'"] {
+        assert_eq!(material(call), None, "{call}");
+        assert_eq!(material(&format!("{call}, 'wood'")).as_deref(), Some("wood"), "{call}");
+    }
 }
 
 /// The speeds and the damage are those of the stock server, for `wood_crate001a`.
