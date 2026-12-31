@@ -751,7 +751,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
          */
         if has_bouncy {
             let step_dt = params.dt * num_substeps as Real;
-            for _ in 0..RESTITUTION_ITERATIONS {
+            for sweep in 0..RESTITUTION_ITERATIONS {
                 for (_, color) in &ctx.color_ranges[group.colors.clone()] {
                     let mut done = 0;
                     while let Some(claimed) = sync.claim(
@@ -771,6 +771,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                                     unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
                                     solver_bodies,
                                     step_dt,
+                                    sweep > 0,
                                 );
                             }
                             if !ctx.use_twist {
@@ -800,6 +801,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                                 unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
                                 solver_bodies,
                                 step_dt,
+                                sweep > 0,
                             );
                         }
                         if !ctx.use_twist {

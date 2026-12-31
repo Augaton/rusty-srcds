@@ -3186,6 +3186,90 @@ fn explosive_props_burn_before_they_blow_up() {
 
 /// Read on the stock server, with the entities as `ents.Create` gives them.
 #[test]
+fn water_stops_explosions_like_stock() {
+    let _alone = alone();
+    let e = env("water_and_blasts", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        IsValid = function(v) return v ~= nil and v:EntIndex() > 0 end
+        GetConVarNumber, math.Rand = function() return 1 end, function(low) return low end
+        local names, levels = {}, {}
+        for level = 0, 3 do local v = __lemni_ent(4 + level, 1, "prop_physics") names[4 + level], levels[#levels + 1] = level, v end
+        util.PointContents = function(at) return at.z < 0 and 32 or 0 end
+        ents.FindInSphere = function() return levels end
+        I.E.get = function() return 2 end
+        I.E.trace_fill, I.E.TRB = function() return 1, 0 end, setmetatable({}, { __index = function() return 0 end })
+        EM.IsNPC = function() return false end
+        EM.BodyTarget = function() return Vector(0, 0, 0) end
+        EM.WaterLevel = function(v) return names[v:EntIndex()] end
+        EM.TakeDamageInfo = function(v) HURT[#HURT + 1] = names[v:EntIndex()] end
+        function blast(z)
+            HURT = {}
+            local d = DamageInfo()
+            d:SetDamage(100)
+            util.BlastDamageInfo(d, Vector(0, 0, z), 200)
+            return table.concat(HURT, " ")
+        end
+    "#,
+    );
+    // The levels of what it hurts. An explosion less than 24 units deep counts as out of the water.
+    for (z, hurts) in [(50, "0 1 2"), (-5, "0 1 2"), (-24, "0 1 2"), (-25, "1 2 3"), (-100, "1 2 3")] {
+        assert_eq!(e.run::<String>(&format!("return blast({z})")), hurts, "explosion at {z}");
+    }
+}
+
+#[test]
+fn sounds_of_create_sound_like_stock() {
+    let _alone = alone();
+    let e = env("sound_patches", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_scrape", "__lemni_ent_think"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local E, out, time, wave = __lemni_int.E, {}, 0, 0
+        math.Clamp = function(v, low, high) return math.min(math.max(v, low), high) end
+        math.Approach = function(v, to, by) return v < to and math.min(v + by, to) or math.max(v - by, to) end
+        math.random = function(low) return low end
+        CurTime = function() return time end
+        E.soundprops = function() return { volume = 0.5, pitch = { 96, 104 } } end
+        -- A script with several waves.
+        E.soundres = function(name) wave = wave + 1 if name ~= "No.Such" then return "wave" .. wave .. ".wav", 6, 0.5, 100, 90 end end
+        E.sound = function(t) out[#out + 1] = string.format("%s %.2f %d %d", t.name, t.volume, t.pitch, t.flags) end
+        crate = __lemni_ent(7, 1, "prop_physics")
+        Entity, IsValid = function() return crate end, function(v) return v == crate end
+        function tick() time = time + 0.5 __lemni_ent_think(time) end
+        function sent() local s = table.concat(out, ", ") out = {} return s end
+        tick()
+    "#,
+    );
+    let sent = |src: &str| e.run::<String>(&format!("{src} return sent()"));
+    assert_eq!(sent("p = CreateSound(crate, 'Some.Script') p:Play()"), "wave1.wav 0.50 100 1");
+    assert_eq!(sent("p:ChangeVolume(0.4) p:ChangePitch(80)"), "", "the changes wait for the next tick");
+    assert_eq!(sent("tick() tick()"), "wave1.wav 0.20 80 3", "and go together, with the same wave");
+    assert_eq!(sent("p:ChangeVolume(0.8, 1) tick() tick() tick()"), "wave1.wav 0.30 80 1, wave1.wav 0.40 80 1");
+    assert_eq!(sent("p:FadeOut(0.5) tick() p:Play()"), "wave1.wav 0.00 80 4, wave1.wav 0.50 100 1", "after a fade it is as loud as at first");
+    assert_eq!(sent("p:Stop() p:Stop()"), "wave1.wav 0.50 100 4");
+    assert_eq!(sent("q = CreateSound(crate, 'No.Such') q:Play() q:ChangeVolume(0.4) tick()"), "");
+    // What a hook changes is what the end stops.
+    assert_eq!(sent("hook.Call = function(_, _, t) t.SoundName = 'other.wav' t.Volume = 0.1 return true end p:Play() p:Stop()"), "other.wav 0.10 100 1, other.wav 0.50 100 4");
+    assert_eq!(sent("hook.Call = function() return false end p:Play() p:Stop()"), "wave1.wav 0.50 100 4");
+
+    // The sound of a body that slides: a quiet one does not start.
+    let scrape = |src: &str| sent(&format!("hook.Call = nil wave = 0 {src}"));
+    assert_eq!(scrape("assert(not __lemni_scrape(7, 0.2, 'Wood.ScrapeRough', true))"), "");
+    assert_eq!(scrape("assert(__lemni_scrape(7, 0.8, 'Wood.ScrapeRough', true))").split_once(' ').unwrap().1, "0.20 96 1");
+    assert_eq!(scrape("__lemni_scrape(7, 0.1, 'Wood.ScrapeRough') tick()").split_once(' ').unwrap().1, "0.03 96 1");
+    assert_eq!(scrape("__lemni_scrape(7, nil) __lemni_scrape(7, nil)").split_once(' ').unwrap().1, "0.03 96 4");
+}
+
+#[test]
 fn bombs_that_addons_create_go_off_like_stock() {
     let _alone = alone();
     let e = env("addon_bombs", cvar::Registry::new());

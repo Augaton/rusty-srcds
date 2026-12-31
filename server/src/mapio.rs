@@ -6,6 +6,13 @@ use std::collections::HashSet;
 use std::time::Instant;
 use tracing::info;
 
+/// An entity that slides, and the times of its last friction and of the last change of its sound.
+pub struct Scraping {
+    ent: u32,
+    last: f64,
+    changed: f64,
+}
+
 const NETSTR_PRECACHE: [&str; 62] = ["player_manager", "weapon_oldmanharpoon", "weapon_stunstick", "weapon_smg1", "grenade_ar2", "weapon_slam", "npc_tripmine", "npc_satchel", "weapon_shotgun", "weapon_rpg", "rpg_missile", "weapon_pistol", "weapon_physcannon", "weapon_frag", "npc_grenade_frag", "weapon_crowbar", "weapon_crossbow", "crossbow_bolt", "weapon_ar2", "prop_combine_ball", "env_entity_dissolver", "weapon_357", "weapon_citizensuitcase", "weapon_citizenpackage", "item_healthvial", "item_healthkit", "item_battery", "weapon_shotgun_hl1", "weapon_satchel", "weapon_rpg_hl1", "weapon_mp5_hl1", "weapon_hornetgun", "weapon_handgrenade", "weapon_glock_hl1", "weapon_gauss", "weapon_egon", "weapon_crossbow_hl1", "weapon_357_hl1", "ammo_357", "weaponbox", "weapon_tripmine", "weapon_snark", "monster_snark", "scene_manager", "weapon_crowbar_hl1", "ammo_buckshot", "ammo_rpgclip", "ammo_argrenades", "ammo_mp5grenades", "ammo_9mmbox", "ammo_9mmar", "ammo_mp5clip", "ammo_9mmclip", "ammo_glockclip", "ammo_gaussclip", "ammo_egonclip", "ammo_crossbow", "weapon_alyxgun", "vgui_screen", "entityflame", "weapon_physgun", "weapon_swep"];
 const NETSTR_SKIP: [&str; 11] = ["env_soundscape", "point_spotlight", "shadow_control", "env_tonemap_controller", "water_lod_control", "func_button", "gmod_gamerules", "network", "beam", "spotlight_end", "player_manager"];
 
@@ -265,6 +272,7 @@ impl Server {
         self.lua = None;
         self.lua_synced = (0, 0);
         self.mapstate = None;
+        self.scraping.clear();
         {
             let mut g = self.game.lock();
             for i in 0..world::MAX_EDICTS {
@@ -452,11 +460,12 @@ impl Server {
     }
 
     pub fn dispatch_physics_events(&mut self) {
-        let (contacts, broken) = {
+        let (contacts, scrapes, broken) = {
             let mut g = self.game.lock();
             let Some(p) = g.phys.as_mut() else { return };
-            (std::mem::take(&mut p.contacts), std::mem::take(&mut p.broken))
+            (std::mem::take(&mut p.contacts), std::mem::take(&mut p.scrapes), std::mem::take(&mut p.broken))
         };
+        self.play_scrape_sounds(&scrapes);
         if contacts.is_empty() && broken.is_empty() {
             return;
         }
@@ -495,6 +504,75 @@ impl Server {
             }
         }
         self.play_impact_sounds(&contacts, &handled);
+    }
+
+    /// CCollisionEvent::Friction and PhysFrictionSound: at most eight bodies are heard, their sound changes twice a second
+    /// and ends a tenth of a second after the last friction.
+    fn play_scrape_sounds(&mut self, scrapes: &[physics::Scrape]) {
+        const HEARD_AT_ONCE: usize = 8;
+        const LOUDEST: f32 = 15000.0;
+        // Stock hears each point of a contact alone: the one that carries the most starts the sound, then any of them changes it.
+        const FIRST_SHARE: f32 = 0.6;
+        const NEXT_SHARE: f32 = 0.4;
+        if scrapes.is_empty() && self.scraping.is_empty() {
+            return;
+        }
+        let Some(rt) = &self.lua else { return };
+        let Ok(play) = gmod::ienv(&rt.lua).get::<Function>("__lemni_scrape") else { return };
+        let play = |ent: u32, sound: Option<(f32, &str, bool)>| {
+            let (loud, name, fresh) = sound.map_or((None, None, false), |(l, n, f)| (Some(l), Some(n), f));
+            play.call::<bool>((ent, loud, name, fresh)).unwrap_or_else(|e| {
+                rt.report_error(&e);
+                false
+            })
+        };
+        let mut heard: Vec<(u32, f32, String)> = Vec::new();
+        let now = {
+            let g = self.game.lock();
+            let Some(p) = g.phys.as_ref() else { return };
+            let surfaces = p.world.surfaces();
+            for s in scrapes {
+                let playing = self.scraping.iter_mut().find(|x| x.ent == s.user);
+                let share = if playing.is_some() { NEXT_SHARE } else { FIRST_SHARE };
+                if let Some(x) = playing.filter(|x| g.curtime < x.changed + 0.5) {
+                    x.last = g.curtime;
+                    continue;
+                }
+                let loud = (s.energy * share / LOUDEST).min(1.0).powi(2);
+                let (own, hit) = (surfaces.get(s.surface), surfaces.get(s.other_surface));
+                if s.user == 0 || loud <= 1.0 / 128.0 || own.game_material == b'X' || hit.game_material == b'X' {
+                    continue;
+                }
+                let smooth = !own.scrape_smooth.is_empty() && hit.roughness_factor < own.rough_threshold;
+                let name = if smooth { &own.scrape_smooth } else { &own.scrape_rough };
+                if !name.is_empty() {
+                    heard.push((s.user, loud, name.clone()));
+                }
+            }
+            g.curtime
+        };
+        for (ent, loud, name) in heard {
+            let slot = self.scraping.iter().position(|x| x.ent == ent);
+            // A ragdoll has several bodies, and one sound.
+            if slot.is_some_and(|i| self.scraping[i].changed == now) {
+                continue;
+            }
+            if slot.is_none() && (loud <= 0.1 || self.scraping.len() >= HEARD_AT_ONCE) || !play(ent, Some((loud, &name, slot.is_none()))) {
+                continue;
+            }
+            let state = Scraping { ent, last: now, changed: now };
+            match slot {
+                Some(i) => self.scraping[i] = state,
+                None => self.scraping.push(state),
+            }
+        }
+        self.scraping.retain(|x| {
+            let on = now <= x.last + 0.1;
+            if !on {
+                play(x.ent, None);
+            }
+            on
+        });
     }
 
     fn play_impact_sounds(&mut self, contacts: &[physics::ContactEvent], handled: &[u8]) {

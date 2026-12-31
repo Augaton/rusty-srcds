@@ -99,7 +99,6 @@ pub struct SoundCmd {
     pub flags: i32,
     pub dsp: i32,
     pub targets: Option<Vec<u32>>,
-    pub patch: bool,
 }
 
 #[derive(Debug, Clone, Default)]

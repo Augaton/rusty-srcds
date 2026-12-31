@@ -212,7 +212,6 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 flags: t.get("flags").unwrap_or(0),
                 dsp: t.get("dsp").unwrap_or(0),
                 targets: ttargets(&t),
-                patch: t.get("patch").unwrap_or(false),
             };
             ctx(lua).engine.lock().command(EngineCmd::Sound(cmd));
             Ok(())

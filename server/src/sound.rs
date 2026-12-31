@@ -172,24 +172,12 @@ impl Server {
             return;
         }
         let stop = cmd.flags & SND_STOP != 0;
-        let change = cmd.flags & (SND_STOP | 3) != 0;
-        let key = (cmd.entity, cmd.name.to_ascii_lowercase());
-        if cmd.patch && change {
-            if let Some((wave, channel, svol, level)) = g.patch_waves.get(&key).cloned() {
-                if stop {
-                    g.patch_waves.remove(&key);
-                }
-                drop(g);
-                self.emit_wave(&cmd, wave, channel, svol * cmd.volume.clamp(0.0, 1.0), cmd.pitch, level, stop);
-                return;
-            }
-        }
-        if stop && !cmd.patch {
+        if stop {
             if let Some(entry) = g.sounds.lookup(&cmd.name).cloned() {
                 if entry.waves.len() > 1 {
                     drop(g);
                     for w in entry.waves.iter() {
-                        self.emit_wave(&cmd, w.clone(), entry.channel, 0.0, 100.0, 0.0, true);
+                        self.stop_wave(&cmd, w.clone(), entry.channel);
                     }
                     return;
                 }
@@ -202,14 +190,7 @@ impl Server {
                 match entry.resolve(&mut rng) {
                     Some(r) => {
                         let ch = if cmd.channel >= 0 && entry.channel == 0 { cmd.channel } else { r.channel };
-                        if cmd.patch {
-                            if !change {
-                                g.patch_waves.insert(key.clone(), (r.wave.clone(), ch, r.volume, r.soundlevel as f32));
-                            }
-                            (r.wave, ch, r.volume * cmd.volume.clamp(0.0, 1.0), cmd.pitch, r.soundlevel as f32)
-                        } else {
-                            (r.wave, ch, r.volume * cmd.volume.clamp(0.0, 1.0), r.pitch as f32, r.soundlevel as f32)
-                        }
+                        (r.wave, ch, r.volume * cmd.volume.clamp(0.0, 1.0), r.pitch as f32, r.soundlevel as f32)
                     }
                     None => return,
                 }
@@ -266,8 +247,7 @@ impl Server {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn emit_wave(&mut self, cmd: &SoundCmd, wave: String, channel: i32, volume: f32, pitch: f32, level: f32, stop: bool) {
+    fn stop_wave(&mut self, cmd: &SoundCmd, wave: String, channel: i32) {
         let mut g = self.game.lock();
         let wave = if wave.contains("$gender") { g.gender_expand(cmd.entity, &wave) } else { wave };
         let sound_num = g.table_index(TABLE_SOUNDPRECACHE, &wave);
@@ -275,7 +255,7 @@ impl Server {
             return;
         }
         let ch = channel.clamp(0, 7) as u32;
-        if stop && cmd.entity > 0 {
+        if cmd.entity > 0 {
             let ent = cmd.entity as usize;
             if let Some(list) = g.loop_sounds.get_mut(&ent) {
                 list.retain(|&(s, c)| s != sound_num as u32 || c != ch);
@@ -291,15 +271,15 @@ impl Server {
             entity: cmd.entity.max(0),
             channel: ch,
             origin,
-            volume,
-            soundlevel: level.clamp(0.0, 511.0) as u32,
-            pitch: pitch.clamp(0.0, 255.0) as u32,
+            volume: 0.0,
+            soundlevel: 0,
+            pitch: 100,
             special_dsp: cmd.dsp.clamp(0, 255) as u32,
             flags: (cmd.flags & 0xfff) as u32,
             sound_num: sound_num as u32,
             ..Default::default()
         };
-        let who = self.recipients(&cmd.targets, if level > 0.0 && exclusion_only(&cmd.targets) { Some(origin) } else { None }, &g);
+        let who = self.recipients(&cmd.targets, None, &g);
         drop(g);
         for s in who {
             if let Some(c) = self.clients[s].as_mut() {

@@ -56,7 +56,6 @@ pub enum CoefficientCombineRule {
     GeometricMean = 5,
     MatchedGeometricMean = 6,
     WorldGeometricMean = 7,
-    Zero = 8,
 }
 
 impl CoefficientCombineRule {
@@ -95,7 +94,6 @@ impl CoefficientCombineRule {
             // before taking the square root to avoid NaN on a negative product.
             CoefficientCombineRule::GeometricMean | MatchedGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt(),
             CoefficientCombineRule::WorldGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt().clamp(0.2, 1.0),
-            CoefficientCombineRule::Zero => 0.0,
         }
     }
 }

@@ -3717,6 +3717,8 @@ do
 		if not hit then return distance, 1 - absorb end
 	end
 
+	local function in_water(pos) return bit.band(util.PointContents(pos), MASK_WATER or 16432) ~= 0 end
+
 	function util.BlastDamageInfo(dmg, pos, radius)
 		radius = tonumber(radius) or 0
 		local base = dmg:GetDamage()
@@ -3729,6 +3731,8 @@ do
 		local explicit = force > 0 and dmg:GetDamagePosition():LengthSqr() > 0
 		local prevent = bit.band(dmg:GetDamageType(), DMG_PREVENT_PHYSICS_FORCE or 2048) ~= 0
 		local pushscale = GetConVarNumber("phys_pushscale")
+		-- An explosion below the surface spares what is out of the water, any other one spares what is submerged.
+		local spared = in_water(pos) and in_water(pos + Vector(0, 0, 24)) and 0 or 3
 		pos = pos + Vector(0, 0, 1)
 		-- One object for all targets, filled again for each: it is only valid during the hooks, as in the engine.
 		local src, d, f = {}, newproxy(false), {}
@@ -3737,7 +3741,7 @@ do
 		dsetmt(d, DmgMeta)
 		DF[d] = f
 		for _, e in ipairs(ents.FindInSphere(pos, radius)) do
-			if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) then
+			if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) and e:WaterLevel() ~= spared then
 				local center = e:BodyTarget(pos, false)
 				local distance, exposed, direct = blast_distance(pos, center, inflictor, e, skip)
 				local damage = distance and (base - distance * falloff) * exposed or 0
@@ -4050,8 +4054,17 @@ local function targets_of(filter)
 	return out
 end
 
+-- The wave, the channel, the volume and the level of a sound for an entity; nothing if no script has this name.
+function E.resolve_sound(ent, name, level, pitch, volume, channel)
+	local wave, ch, vol, pit, lvl = E.soundres(name, level, pitch, volume, channel)
+	if wave and wave:find("$gender", 1, true) then
+		-- What is neither a man nor a woman takes one of the voices.
+		wave = __lemni_gender_expand(ent, wave):gsub("%$gender", math.random(2) == 1 and "male" or "female")
+	end
+	return wave, ch, vol, pit, lvl
+end
 function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flags, dsp, targets)
-	local w, ch, vol, pit, lvl = E.soundres(name, level, pitch, volume, channel)
+	local w, ch, vol, pit, lvl = E.resolve_sound(eobj, name, level, pitch, volume, channel)
 	if not w then return end
 	local t = { Ambient = false, Channel = ch, DSP = dsp, Entity = eobj, Flags = flags, OriginalSoundName = name, Pitch = pit, SoundLevel = lvl, SoundName = w, SoundTime = 0, Volume = vol }
 	if pos then t.Pos = Vector(pos[1], pos[2], pos[3]) end
@@ -4103,41 +4116,69 @@ local SPMeta = metas.CSoundPatch
 SPMeta.MetaName = "CSoundPatch"
 SPMeta.__index = SPMeta
 local SP = setmetatable({}, { __mode = "k" })
+-- As on stock, the wave is chosen here, and is the same until the end.
 function CreateSound(ent, name, filter)
 	local p = newproxy(false)
 	dsetmt(p, SPMeta)
-	SP[p] = { ent = ent, name = tostring(name or ""), filter = filter, playing = false, volume = 1, pitch = 100, level = 75, dsp = 0 }
+	name = tostring(name or "")
+	local wave, channel, loudest, _, level = E.resolve_sound(ent, name, 75, 100, 1, 0)
+	SP[p] = { ent = ent, name = name, wave = wave, channel = channel, loudest = loudest, level = level or 75, filter = filter, playing = false, volume = 0, pitch = 0, dsp = 0 }
 	return p
 end
+-- Without the margin, a pitch that goes up by 6 at each tick would be one less than on stock.
+local function whole(pitch) return math.floor(pitch + 0.001) end
+-- The flags of stock: 1 at the start and for the volume, 3 for the pitch, 2049 for the DSP, 4 at the end.
 local function sp_emit(d, flags)
-	local e = d.ent
-	local i = IDX[e] or 0
-	E.sound({ name = d.name, entity = i, level = d.level, pitch = d.pitch, volume = d.volume, channel = 0, flags = flags or 0, dsp = d.dsp, targets = targets_of(d.filter), patch = true })
+	local e, wave = d.ent, d.wave
+	local i = IDX[e]
+	if not wave or not i or i < 0 then return end
+	local channel, volume, pitch, level, dsp = d.channel, d.loudest * d.volume, whole(d.pitch), d.level, d.dsp
+	d.sv, d.sp, d.sd = d.volume, pitch, dsp
+	-- The hooks get the start of the sound and each change of it, not its end.
+	if flags ~= 4 then
+		local t = { Ambient = false, Channel = channel, DSP = dsp, Entity = e, Flags = flags, OriginalSoundName = wave, Pitch = pitch, SoundLevel = level, SoundName = wave, SoundTime = 0, Volume = volume }
+		local r = __lemni_prun("EntityEmitSound", t)
+		if r == false then return end
+		if r == true then
+			wave, channel, volume = tostring(t.SoundName or wave), tonumber(t.Channel) or channel, tonumber(t.Volume) or volume
+			pitch, level, dsp = tonumber(t.Pitch) or pitch, tonumber(t.SoundLevel) or level, tonumber(t.DSP) or dsp
+		end
+		-- What the end has to stop.
+		d.heard, d.on = wave, channel
+	elseif d.heard then
+		wave, channel, d.heard = d.heard, d.on, nil
+	end
+	E.sound({ name = wave, entity = i, level = level, pitch = pitch, volume = volume, channel = channel, flags = flags, dsp = dsp, targets = targets_of(d.filter) })
 end
 do
+-- The sounds that change: they are sent at the next tick, together, as on stock.
 local SP_RAMP = {}
 local function sp_clear(d) d.vr, d.pr, d.shut = nil, nil, nil end
-function SPMeta:Play() local d = SP[self] if not d then return end sp_clear(d) d.playing = true d.sv, d.sp = d.volume, math.floor(d.pitch + 0.5) sp_emit(d, 0) end
-function SPMeta:PlayEx(vol, pitch) local d = SP[self] if not d then return end d.volume = math.Clamp(tonumber(vol) or d.volume, 0, 1) d.pitch = math.Clamp(tonumber(pitch) or d.pitch, 0, 255) self:Play() end
+function SPMeta:Play() self:PlayEx(1, 100) end
+function SPMeta:PlayEx(vol, pitch)
+	local d = SP[self]
+	if not d then return end
+	sp_clear(d)
+	d.volume, d.pitch = math.Clamp(tonumber(vol) or 1, 0, 1), math.Clamp(tonumber(pitch) or 100, 0, 255)
+	if d.playing then SP_RAMP[self] = true return end
+	d.playing = true
+	sp_emit(d, 1)
+end
 function SPMeta:Stop() local d = SP[self] if not d then return end sp_clear(d) SP_RAMP[self] = nil if not d.playing then return end d.playing = false sp_emit(d, 4) end
-local function sp_ramp(self, d, key, target, dt)
+local function sp_ramp(self, d, value, target, to, rate, dt)
 	dt = tonumber(dt) or 0
-	if dt <= 0 or not d.playing then
-		d[key] = target
-		if key == "volume" then d.vt, d.vr = nil, nil else d.pt, d.pr = nil, nil end
-		return true
+	if dt > 0 and d.playing then
+		d[to], d[rate] = target, math.abs(target - d[value]) / dt
+	else
+		d[value], d[to], d[rate] = target, nil, nil
 	end
-	local rate = math.abs(target - d[key]) / dt
-	if key == "volume" then d.vt, d.vr = target, rate else d.pt, d.pr = target, rate end
-	SP_RAMP[self] = true
-	return false
+	SP_RAMP[self] = d.playing or nil
 end
 local function sp_flush(d)
-	if not d.playing then return end
 	local f = 0
-	local pi = math.floor(d.pitch + 0.5)
-	if math.abs(d.volume - (d.sv or -1)) >= 0.004 or (d.volume == 0 and d.sv ~= 0) then f = f + 1 d.sv = d.volume end
-	if pi ~= d.sp then f = f + 2 d.sp = pi end
+	if whole(d.pitch) ~= d.sp then f = 3
+	elseif math.abs(d.volume - d.sv) >= 0.004 or d.volume == 0 and d.sv ~= 0 then f = 1 end
+	if d.dsp ~= d.sd then f = bit.bor(f, 2049) end
 	if f ~= 0 then sp_emit(d, f) end
 end
 function SPMeta:FadeOut(t)
@@ -4145,23 +4186,23 @@ function SPMeta:FadeOut(t)
 	if not d or not d.playing then return end
 	t = tonumber(t) or 0
 	if t <= 0 then return self:Stop() end
-	sp_ramp(self, d, "volume", 0, t)
+	sp_ramp(self, d, "volume", 0, "vt", "vr", t)
 	d.shut = CurTime() + t
-	SP_RAMP[self] = true
 end
-function SPMeta:ChangeVolume(v, dt) local d = SP[self] if not d then return end if sp_ramp(self, d, "volume", math.Clamp(tonumber(v) or 1, 0, 1), dt) then sp_flush(d) end end
-function SPMeta:ChangePitch(p, dt) local d = SP[self] if not d then return end if sp_ramp(self, d, "pitch", math.Clamp(tonumber(p) or 100, 0, 255), dt) then sp_flush(d) end end
+function SPMeta:ChangeVolume(v, dt) local d = SP[self] if d then sp_ramp(self, d, "volume", math.Clamp(tonumber(v) or 1, 0, 1), "vt", "vr", dt) end end
+function SPMeta:ChangePitch(p, dt) local d = SP[self] if d then sp_ramp(self, d, "pitch", math.Clamp(tonumber(p) or 100, 0, 255), "pt", "pr", dt) end end
+function SPMeta:SetDSP(x) local d = SP[self] if d then d.dsp = tonumber(x) or 0 SP_RAMP[self] = d.playing or nil end end
 local sp_last
 local function sp_think(now)
-	local dt = sp_last and (now - sp_last) or 0
+	local dt = sp_last and math.max(now - sp_last, 0) or 0
 	sp_last = now
 	if next(SP_RAMP) == nil then return end
-	if dt < 0 then dt = 0 end
-	for p in pairs(SP_RAMP) do
+	-- A hook may start or change another sound: that one waits for the next tick.
+	local ramps = SP_RAMP
+	SP_RAMP = {}
+	for p in pairs(ramps) do
 		local d = SP[p]
-		if not d or not d.playing then
-			SP_RAMP[p] = nil
-		else
+		if d and d.playing then
 			if d.vr then
 				d.volume = math.Approach(d.volume, d.vt, d.vr * dt)
 				if d.volume == d.vt then d.vt, d.vr = nil, nil end
@@ -4171,13 +4212,10 @@ local function sp_think(now)
 				if d.pitch == d.pt then d.pt, d.pr = nil, nil end
 			end
 			if d.shut and now >= d.shut then
-				SP_RAMP[p] = nil
-				d.shut, d.vr, d.pr = nil, nil, nil
-				d.playing = false
-				sp_emit(d, 4)
+				p:Stop()
 			else
+				if d.vr or d.pr or d.shut then SP_RAMP[p] = true end
 				sp_flush(d)
-				if not d.vr and not d.pr and not d.shut then SP_RAMP[p] = nil end
 			end
 		end
 	end
@@ -4188,12 +4226,41 @@ function __lemni_ent_think(now, ...)
 	return sp_base_think(now, ...)
 end
 end
+do
+	local PLAYING = {}
+	-- The sound of a body that slides (PhysFrictionSound), `loud` from 0 to 1, or nil at the end. Tells whether it plays.
+	function __lemni_scrape(ent, loud, name, fresh)
+		local p = PLAYING[ent]
+		if not loud then
+			PLAYING[ent] = nil
+			if p and IsValid(SP[p].ent) then p:Stop() end
+			return false
+		end
+		local s = E.soundprops(name)
+		if not s then return false end
+		local volume, pitch = s.volume, s.pitch
+		if type(volume) == "table" then volume = volume[2] end
+		local low, high = pitch, pitch
+		if type(pitch) == "table" then low, high = pitch[1], pitch[2] end
+		if fresh then
+			local e = Entity(ent)
+			-- A quiet one does not start, but may go on.
+			if volume * loud <= 0.1 or not IsValid(e) then return false end
+			p = CreateSound(e, name)
+			PLAYING[ent] = p
+			p:PlayEx(volume * loud, math.random(low, high))
+		elseif p then
+			p:ChangeVolume(volume * loud, 0.1)
+			p:ChangePitch(low + (high - low) * loud, 0.1)
+		end
+		return true
+	end
+end
 function SPMeta:IsPlaying() local d = SP[self] return d ~= nil and d.playing end
 function SPMeta:GetVolume() local d = SP[self] return d and d.volume or 0 end
 function SPMeta:GetPitch() local d = SP[self] return d and d.pitch or 0 end
 function SPMeta:SetSoundLevel(l) local d = SP[self] if d then d.level = tonumber(l) or 75 end end
 function SPMeta:GetSoundLevel() local d = SP[self] return d and d.level or 0 end
-function SPMeta:SetDSP(x) local d = SP[self] if d then d.dsp = tonumber(x) or 0 end end
 function SPMeta:GetDSP() local d = SP[self] return d and d.dsp or 0 end
 function SPMeta:__tostring() return "CSoundPatch" end
 

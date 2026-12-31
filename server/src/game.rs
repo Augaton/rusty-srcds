@@ -156,7 +156,6 @@ pub struct Game {
     pub sound_durations: HashMap<String, f32>,
     pub wav_loops: HashMap<String, bool>,
     pub loop_sounds: HashMap<usize, Vec<(u32, u32)>>,
-    pub patch_waves: HashMap<(i32, String), (String, i32, f32, f32)>,
     pub pending_sound_stops: Vec<(usize, u32, u32)>,
     pub actor_genders: HashMap<String, String>,
     pub sound_seq: u32,
@@ -246,7 +245,6 @@ impl Game {
             sound_seq: 0,
             wav_loops: HashMap::new(),
             loop_sounds: HashMap::new(),
-            patch_waves: HashMap::new(),
             pending_sound_stops: Vec::new(),
             decal_names: crate::sound::decal_defaults().into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
             phys: None,
@@ -1431,7 +1429,6 @@ impl Engine for GameEngine {
             }
         }
         g.phys_remove(idx);
-        g.patch_waves.retain(|k, _| k.0 != idx as i32);
         if let Some(list) = g.loop_sounds.remove(&idx) {
             for (snd, ch) in list {
                 g.pending_sound_stops.push((idx, ch, snd));
@@ -1605,7 +1602,11 @@ impl Engine for GameEngine {
                 let vol = (r.volume * 2048.0).floor() / 2048.0;
                 Some((r.wave.clone(), ch, vol, r.pitch as f32, r.soundlevel as f32))
             }
-            None => Some((name.to_string(), channel.max(0), volume, pitch, level)),
+            // Without a file name it is the name of a script, and there is none.
+            None => {
+                let lower = name.to_ascii_lowercase();
+                [".wav", ".mp3", ".ogg"].iter().any(|ext| lower.contains(ext)).then(|| (name.to_string(), channel.max(0), volume, pitch, level))
+            }
         }
     }
 
@@ -2014,7 +2015,6 @@ impl Game {
             self.ent_fields.remove(&i);
             self.ent_pos.remove(&i);
             self.loop_sounds.remove(&i);
-            self.patch_waves.retain(|k, _| k.0 != i as i32);
         }
         self.hull_cache.lock().unwrap_or_else(|e| e.into_inner()).retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));

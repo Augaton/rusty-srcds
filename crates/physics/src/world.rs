@@ -153,6 +153,16 @@ pub struct ContactEvent {
     pub pos_b: [f32; 3],
 }
 
+/// A body that slides on another one.
+#[derive(Debug, Clone, Copy)]
+pub struct Scrape {
+    pub user: u32,
+    /// What the friction takes from the body each second, per unit of mass, in units of the map.
+    pub energy: f32,
+    pub surface: u16,
+    pub other_surface: u16,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct BodyContact {
     pub other: BodyId,
@@ -370,6 +380,7 @@ pub struct PhysWorld {
     nocollide: HashSet<(RigidBodyHandle, RigidBodyHandle)>,
     nocollide_count: HashMap<RigidBodyHandle, u32>,
     contacts: Vec<ContactEvent>,
+    scrapes: Vec<Scrape>,
     extra: Vec<BodyExtra>,
     pairs: HashMap<(u64, u64), PairState>,
     surfaces: SurfaceProps,
@@ -439,6 +450,7 @@ impl PhysWorld {
             nocollide: HashSet::default(),
             nocollide_count: HashMap::default(),
             contacts: Vec::new(),
+            scrapes: Vec::new(),
             extra: Vec::new(),
             pairs: HashMap::default(),
             surfaces: SurfaceProps::new(),
@@ -706,7 +718,7 @@ impl PhysWorld {
                 first = surf;
             }
             let c = self.surface_collider(ColliderBuilder::new(s), surf)
-                .restitution_combine_rule(prop_restitution(motion, true))
+                .restitution_combine_rule(prop_restitution(motion))
                 .mass(mass * scale)
                 .build();
             self.insert_collider(c, h);
@@ -758,7 +770,7 @@ impl PhysWorld {
         let (area, ang_basis) = drag_basis(&*s, params.ortho_areas);
         let radius = s.compute_local_bounding_sphere().radius + mp.local_com.length();
         let cb = self.surface_collider(ColliderBuilder::new(s), params.surface)
-            .restitution_combine_rule(prop_restitution(motion, true))
+            .restitution_combine_rule(prop_restitution(motion))
             .mass_properties(mp);
         self.insert_collider(cb.build(), h);
         let dyn_body = motion == MotionType::Dynamic;
@@ -991,7 +1003,7 @@ impl PhysWorld {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.set_body_type(t, true);
         }
-        self.set_prop_restitution_rule(id, motion, motion == MotionType::Dynamic);
+        self.set_prop_restitution_rule(id, motion);
     }
 
     pub fn motion_type(&self, id: BodyId) -> Option<MotionType> {
@@ -1314,7 +1326,7 @@ impl PhysWorld {
 
     pub fn set_surface(&mut self, id: BodyId, surf: u16) {
         let Some(st) = self.bodies.get(&id.0) else { return };
-        let restitution_rule = prop_restitution(st.motion, st.motion_enabled);
+        let restitution_rule = prop_restitution(st.motion);
         self.extra_mut(id.0).surface = surf;
         let fs = self.extra(id.0).map(|e| if e.friction_scale > 0.0 { e.friction_scale } else { 1.0 }).unwrap_or(1.0);
         let surface = self.surfaces.get(surf);
@@ -1375,12 +1387,11 @@ impl PhysWorld {
                 b.set_body_type(RigidBodyType::Fixed, false);
             }
         }
-        self.set_prop_restitution_rule(id, MotionType::Dynamic, enable);
     }
 
-    fn set_prop_restitution_rule(&mut self, id: BodyId, motion: MotionType, motion_enabled: bool) {
+    fn set_prop_restitution_rule(&mut self, id: BodyId, motion: MotionType) {
         let Some(body) = self.world.bodies.get(id.0) else { return };
-        let rule = prop_restitution(motion, motion_enabled);
+        let rule = prop_restitution(motion);
         for &collider in body.colliders() {
             if let Some(co) = self.world.colliders.get_mut(collider) {
                 co.set_restitution_combine_rule(rule);
@@ -1995,6 +2006,7 @@ impl PhysWorld {
 
     pub fn step(&mut self, dt: f32) {
         self.contacts.clear();
+        self.scrapes.clear();
         self.broken.clear();
         if dt <= 0.0 {
             return;
@@ -2104,6 +2116,7 @@ impl PhysWorld {
             self.detect_impacts(sub);
             self.step_id = self.step_id.wrapping_add(1).max(1);
         }
+        self.find_scrapes(sub);
         for (h, s) in pre_grav {
             if let Some(b) = self.world.bodies.get_mut(h) {
                 b.set_gravity_scale(s, false);
@@ -2536,6 +2549,48 @@ impl PhysWorld {
         }
     }
 
+    /// The bodies that slide, each with the contact that takes the most energy from it, from the last solve, which took `dt`.
+    fn find_scrapes(&mut self, dt: f32) {
+        const SLOWEST: f32 = 2.0 * INCHES_TO_METERS;
+        // Below this, vphysics tells nothing.
+        const WEAKEST: f32 = 75.0;
+        let Self { world, extra, scrapes, bodies: states, players, wheels, .. } = self;
+        let PhysicsWorld { islands, bodies, colliders, narrow_phase, .. } = world;
+        for h in islands.active_bodies() {
+            let Some(b) = bodies.get(h).filter(|b| b.is_dynamic()) else { continue };
+            let more = extra.get(hidx(h));
+            if b.linvel().length() + b.angvel().length() * more.map_or(0.0, |e| e.radius) < SLOWEST || more.is_some_and(|e| e.character) {
+                continue;
+            }
+            let center = b.center_of_mass();
+            let scale = b.mass_properties().local_mprops.inv_mass / dt * METERS_TO_INCHES * METERS_TO_INCHES;
+            let mut most: Option<(f32, ColliderHandle, ColliderHandle)> = None;
+            for &c in b.colliders() {
+                for pair in narrow_phase.contact_pairs_with(c) {
+                    let first = pair.collider1 == c;
+                    let other = if first { pair.collider2 } else { pair.collider1 };
+                    let mut moving = None;
+                    let mut energy = 0.0;
+                    for m in pair.solver_manifolds() {
+                        for pt in m.points.iter().filter(|pt| pt.data.impulse > 0.0) {
+                            let Some(ob) = *moving.get_or_insert_with(|| colliders.get(other).and_then(|o| o.parent()).filter(|oh| *oh != h).and_then(|oh| bodies.get(oh))) else { break };
+                            let p = center + if first { pt.data.solver_dp1 } else { pt.data.solver_dp2 };
+                            let slip = (b.velocity_at_point(p) - ob.velocity_at_point(p)).reject_from_normalized(m.data.normal);
+                            energy += m.data.friction * pt.data.impulse * slip.length();
+                        }
+                    }
+                    if energy * scale > most.map_or(WEAKEST, |m| m.0) {
+                        most = Some((energy * scale, c, other));
+                    }
+                }
+            }
+            let Some((energy, own, other)) = most.filter(|_| !players.contains_key(&h) && !wheels.contains_key(&h)) else { continue };
+            let surface = |c| colliders.get(c).map_or(0, |c| c.user_data as u16);
+            let user = states.get(&h).map_or(b.user_data as u32, |s| s.user_data);
+            scrapes.push(Scrape { user, energy, surface: surface(own), other_surface: surface(other) });
+        }
+    }
+
     fn constraint_reaction(joint: &ImpulseJoint) -> (f32, f32) {
         if joint.solver_substep_dt <= 0.0 {
             return (0.0, 0.0);
@@ -2608,6 +2663,10 @@ impl PhysWorld {
 
     pub fn contacts_started(&self) -> &[ContactEvent] {
         &self.contacts
+    }
+
+    pub fn scrapes(&self) -> &[Scrape] {
+        &self.scrapes
     }
 
     pub fn broken_constraints(&self) -> &[BrokenConstraint] {
@@ -2750,10 +2809,10 @@ fn mesh_shape(v: &[[f32; 3]], i: Vec<[u32; 3]>, flags: TriMeshFlags) -> Option<S
     SharedShape::trimesh_with_flags(v.iter().map(|p| to_m(*p)).collect(), i, flags).ok()
 }
 
-fn prop_restitution(motion: MotionType, motion_enabled: bool) -> CoefficientCombineRule {
-    match (motion, motion_enabled) {
-        (MotionType::Dynamic, true) => CoefficientCombineRule::MatchedGeometricMean,
-        (MotionType::Dynamic, false) => CoefficientCombineRule::Zero,
+/// A frozen prop is as bouncy as a free one.
+fn prop_restitution(motion: MotionType) -> CoefficientCombineRule {
+    match motion {
+        MotionType::Dynamic => CoefficientCombineRule::MatchedGeometricMean,
         _ => CoefficientCombineRule::Multiply,
     }
 }

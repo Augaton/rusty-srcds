@@ -482,8 +482,9 @@ do
 			local lz = min(max(c[3] * x + c[6] * y + c[9] * z, a.z), b.z)
 			return MV(px + c[1] * lx + c[2] * ly + c[3] * lz, py + c[4] * lx + c[5] * ly + c[6] * lz, pz + c[7] * lx + c[8] * ly + c[9] * lz)
 		end
-		local mvec, sqrtf = E.mvec, math.sqrt
+		local mvec, sqrtf, abs = E.mvec, math.sqrt, math.abs
 		local WMASK = bit.bor(CONTENTS_WATER or 32, CONTENTS_SLIME or 16)
+		-- The bottom, the center and the top of the box that holds the entity in the world (CBaseEntity::UpdateWaterState).
 		E.waterlevel = function(e, i)
 			local px, py, pz, c = xform(e)
 			local ax, ay, az = mvec(i, "prop:m_vecMins")
@@ -494,9 +495,13 @@ do
 			local cy = f32(py + c[4] * lx + c[5] * ly + c[6] * lz)
 			local cz = f32(pz + c[7] * lx + c[8] * ly + c[9] * lz)
 			local pc = E.c_pc or E.pointcontents
-			if band(pc(cx, cy, f32(pz + az + 1)), WMASK) == 0 then return 0 end
+			local half = (bz - az) * 0.5
+			-- The box of what has no body of its own shape (SOLID_BBOX) does not turn with it.
+			if E.get(i, "prop:m_nSolidType") == 2 then cx, cy, cz = f32(px + lx), f32(py + ly), f32(pz + lz)
+			else half = abs(c[7]) * (bx - ax) * 0.5 + abs(c[8]) * (by - ay) * 0.5 + abs(c[9]) * half end
+			if band(pc(cx, cy, f32(cz - half)), WMASK) == 0 then return 0 end
 			if band(pc(cx, cy, cz), WMASK) == 0 then return 1 end
-			if band(pc(cx, cy, f32(pz + bz - 1)), WMASK) == 0 then return 2 end
+			if band(pc(cx, cy, f32(cz + half)), WMASK) == 0 then return 2 end
 			return 3
 		end
 		function EM:BoundingRadius()

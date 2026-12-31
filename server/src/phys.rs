@@ -70,6 +70,7 @@ pub struct PhysState {
     pub pending_offset: HashMap<usize, [f32; 3]>,
     pub pending_material: HashMap<usize, String>,
     pub contacts: Vec<ContactEvent>,
+    pub scrapes: Vec<physics::Scrape>,
     pub broken: Vec<usize>,
     pub ragdolls: HashMap<usize, crate::ragdoll::Ragdoll>,
     pub volumes: HashMap<usize, f32>,
@@ -220,6 +221,7 @@ impl PhysState {
             pending_offset: HashMap::default(),
             pending_material: HashMap::default(),
             contacts: Vec::new(),
+            scrapes: Vec::new(),
             broken: Vec::new(),
             ragdolls: HashMap::default(),
             volumes: HashMap::default(),
@@ -773,6 +775,8 @@ impl Game {
         p.world.step(dt);
         p.contacts.clear();
         p.contacts.extend_from_slice(p.world.contacts_started());
+        p.scrapes.clear();
+        p.scrapes.extend_from_slice(p.world.scrapes());
         let broken: Vec<ConstraintId> = p.world.broken_constraints().iter().map(|b| b.id).collect();
         p.broken = p.constraints.iter().filter(|(_, (c, _))| broken.contains(c)).map(|(i, _)| *i).collect();
         let any_active = p.world.any_active();
