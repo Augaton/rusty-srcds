@@ -1964,7 +1964,9 @@ Server Number: {}
         let order = self.game.lock().player_removal_order(slot);
         if let Some(rt) = &self.lua {
             let gone: Vec<_> = order.into_iter().map(|i| rt.entity_value(i as u32)).collect();
-            let _ = rt.call_global("__lemni_player_gone", (rt.entity_value(slot as u32 + 1), gone));
+            if let Err(e) = rt.call_global("__lemni_player_gone", (rt.entity_value(slot as u32 + 1), gone)) {
+                rt.report_error(&e);
+            }
         }
     }
 

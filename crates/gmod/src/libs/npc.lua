@@ -1594,13 +1594,12 @@ function E.glide_tick(st)
 		if g.done then arrive(st) end
 	end
 end
+E.TICK = engine.TickInterval and engine.TickInterval() or 0.015
 -- In how many ticks it covers its next step: those left before it thinks again. Nil when it does not walk on the ground.
 function E.glide_ticks(st, now)
 	local w = st.route and st.route[1]
 	if not (st.moving and w and w.nav == NAV_GROUND and st.onground) or st.pvel or st.climbing or st.navjump then return nil end
-	local tick = E.TICK or engine.TickInterval()
-	E.TICK = tick
-	return max(1, min(math.ceil((st.next_think - now) / tick - 0.01), math.ceil(0.1 / tick - 0.01)))
+	return max(1, min(math.ceil((st.next_think - now) / E.TICK - 0.01), math.ceil(0.1 / E.TICK - 0.01)))
 end
 -- A long step goes by pieces, as on stock (LOCAL_STEP_SIZE): over stairs, each piece climbs its own.
 local function walk(st, pos, dir, dist, way)
@@ -1834,8 +1833,10 @@ step_phys = function(st, dt)
 	local was = st.onground
 	local g = cvnum("sv_gravity", 600)
 	local p0 = st.e:GetPos()
-	local wet = bit.band(util.PointContents(V(p0.x, p0.y, p0.z + st.mins.z + 1)), 48) ~= 0
-	if not was and not wet then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
+	-- Neither water nor FL_FLY lets it fall.
+	local flies = bit.band(st.e:GetFlags(), 2048) ~= 0
+	local held = flies or bit.band(util.PointContents(V(p0.x, p0.y, p0.z + st.mins.z + 1)), 48) ~= 0
+	if not was and not held then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
 	if v.x ~= 0 or v.y ~= 0 or v.z ~= 0 then
 		st.onground = false
 		if was then
@@ -1848,10 +1849,10 @@ step_phys = function(st, dt)
 		end
 		v = step_trymove(st, v, dt)
 		if not st.onground then step_recheck(st) end
-		if not was and not wet and not st.onground then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
+		if not was and not held and not st.onground then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
 	end
 	st.vel = v
-	if st.kick and st.onground and v:LengthSqr() < 1 then st.kick = nil end
+	if st.kick and (st.onground or flies) and v:LengthSqr() < 1 then st.kick = nil end
 end
 end
 
@@ -3955,6 +3956,13 @@ end
 
 -- The fall of an NPC and the speed that it was given, in steps of a tenth of a second.
 local function fall_tick(st, now, dt)
+	-- A scripted NPC moves each time it thinks, which it can ask to do sooner.
+	local soon = st.scripted and I.THINK_NEXT[st.idx]
+	if soon and soon ~= st.soon then
+		local gap = max(soon * E.TICK - now, E.TICK)
+		st.soon = soon
+		if st.kick and gap < 0.099 then st.step_at, st.step_last = now, max(st.step_last or 0, now - gap) end
+	end
 	if now < (st.step_at or 0) - 0.0001 then return end
 	local sdt = now - (st.step_last or (now - dt))
 	st.step_last = now
@@ -4016,7 +4024,7 @@ local function npc_tick(st, now, dt)
 	if st.given then take_given(st) end
 	if st.leap then leap_tick(st, now, dt)
 	elseif own then st.macc = nil
-	elseif st.kick or not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
+	elseif st.kick and not (st.fly and st.moving) or not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
 		fall_tick(st, now, dt)
 	else
 		st.step_last = now
@@ -4054,7 +4062,7 @@ end
 local CVARS_MADE = false
 -- Nothing to do before something happens to it: no enemy, no way to go, no gesture under way.
 function E.npc_at_rest(st)
-	return st.onground and not (st.moving or st.pvel or st.firing or st.attack or st.vphys or st.fly or st.dropfloor or st.scene_until or IsValid(st.enemy))
+	return st.onground and not (st.moving or st.kick or st.given or st.pvel or st.firing or st.attack or st.vphys or st.fly or st.dropfloor or st.scene_until or IsValid(st.enemy))
 end
 -- rusty_entity_hibernation and rusty.SetHibernation: whether an NPC at rest can wait for the next interval.
 function E.npc_far(st, humans, d2)
@@ -4743,16 +4751,21 @@ function E.speed_of(e)
 	return e:GetVelocity()
 end
 -- SetVelocity counts at the next tick, in place of what an earlier call gave, and SetLocalVelocity at once. Nothing happens to an
--- NPC that is a physics object.
+-- NPC that is a physics object, nor to one of the engine that flies.
 local function walker(e)
 	local st = ANIM[IDX[e] or -1]
-	return st and st.e == e and st.npc and not (st.fly or st.body or st.vphys or st.def.nogravity) and st or nil
+	return st and st.e == e and st.npc and not (st.fly and not st.scripted or st.body or st.vphys or st.def.nogravity) and st or nil
 end
 local base_setvel = EntityMeta.SetVelocity
 function EntityMeta:SetVelocity(v)
 	local st = walker(self)
 	if not st then return base_setvel(self, v) end
 	st.given = V(v.x, v.y, v.z)
+end
+-- SetGroundEntity(NULL): its feet brake it no more. Most scripted NPCs leap that way.
+function E.npc_lifts(e)
+	local st = walker(e)
+	if st then st.onground = false end
 end
 function E.npc_goes(e, v)
 	local st = walker(e)

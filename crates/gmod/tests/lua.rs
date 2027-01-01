@@ -2868,6 +2868,56 @@ fn walking_npcs_take_the_speed_they_are_given() {
     assert!(kicked && (500.0..=1000.0).contains(&speed) && thrown.ends_with(" 0 64"), "{thrown}");
 }
 
+/// The speed that a script gives to an NPC that has never walked moves it. SetGroundEntity(NULL) takes its feet off the ground, FL_FLY
+/// keeps it in the air, and a scripted NPC moves each time it thinks.
+#[test]
+fn an_npc_goes_at_the_speed_it_is_given() {
+    let _alone = alone();
+    let e = npc_env("npc_given_speed");
+    e.rt.lua.globals().set("THINK", gmod::ienv(&e.rt.lua).get::<mlua::Function>("__lemni_ent_think").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        local EM, E = __lemni_metas.Entity, I.E
+        function ErrorNoHalt(m) FAILED = m end
+        EM.IsValid, EM.GetFriction, EM.GetFlags = function() return true end, function() return 1 end, function() return FLAGS end
+        EM.AddFlags, EM.RemoveFlags, EM.GetParent = function() end, function() end, function() return NULL end
+        util.PointContents = function() return 0 end
+        -- The ground is at a height of 0.
+        util.TraceLine = function(q) return { StartSolid = q.start.z < 0 } end
+        E.setvec = function(_, key, x, y, z) if key == "origin" then POS[NPC] = Vector(x, y, z) end end
+        E.trace_run, E.TRB = function() return 1 end, {}
+        E.hull_result = function(_, _, T)
+            local f = T[5] < 0 and T[2] / (T[2] - T[5]) or 1
+            return { Fraction = f, HitPos = Vector(T[0] + (T[3] - T[0]) * f, T[1], T[2] + (T[5] - T[2]) * f), HitNormal = Vector(0, 0, 1) }
+        end
+        -- Where an NPC is a second after `act`, with a think that asks for the next one `wait` ticks later.
+        function GOES(act, flags, wait)
+            FAILED, FLAGS = nil, flags or 0
+            local st = PUT(NPC, "npc_test", 0, 0, { npc = true, moving = false, scripted = wait ~= nil, next_think = math.huge, ideal_yaw = 0 })
+            local dt = engine.TickInterval()
+            for tick = 1, math.floor(1 / dt + 0.5) + 2 do
+                -- It is given its speed between two of its thoughts.
+                if wait then I.THINK_NEXT[st.idx] = (math.floor((tick + 3) / wait) + 1) * wait - 3 end
+                if tick == 2 then act(NPC) end
+                THINK(tick * dt)
+            end
+            return FAILED or string.format("%.0f %.0f", POS[NPC].x, POS[NPC].z)
+        end
+        "#,
+    );
+    let goes = |code: &str| e.run::<String>(&format!("return GOES({code})"));
+    let of = |s: String| -> (f64, f64) { let (x, z) = s.split_once(' ').unwrap(); (x.parse().unwrap_or_else(|_| panic!("{s}")), z.parse().unwrap_or_else(|_| panic!("{s}"))) };
+    let (braked, _) = of(goes("function(e) e:SetVelocity(Vector(200, 0, 0)) end"));
+    assert!((1.0..60.0).contains(&braked), "pushed on the ground: {braked}");
+    let (x, z) = of(goes("function(e) e:SetGroundEntity(NULL) e:SetLocalVelocity(Vector(200, 0, 300)) end"));
+    assert!((180.0..205.0).contains(&x) && z < 30.0, "a leap: {x} {z}");
+    let (x, z) = of(goes("function(e) e:SetGroundEntity(NULL) e:SetLocalVelocity(Vector(100, 0, 20)) end, 2048"));
+    assert!((90.0..105.0).contains(&x) && (18.0..21.0).contains(&z), "a flight: {x} {z}");
+    let (slow, _) = of(goes("function(e) e:SetLocalVelocity(Vector(300, 0, 0)) end, 0, 7"));
+    let (fast, _) = of(goes("function(e) e:SetLocalVelocity(Vector(300, 0, 0)) end, 0, 1"));
+    assert!(fast > slow + 20.0 && slow < 12.0, "a slide goes {fast} when it thinks at each tick, {slow} otherwise");
+}
+
 /// Read on the stock server: an energy ball drives a lighter object before it and keeps its way, and bounces on a heavier one.
 #[test]
 fn energy_balls_strike_objects_like_stock() {

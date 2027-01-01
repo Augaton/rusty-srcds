@@ -539,7 +539,7 @@ function EntityMeta:SetGroundEntity(e)
 	else
 		s.ground = false
 		E.setint(i, "handle:m_hGroundEntity", -1)
-		if self:IsPlayer() then self:RemoveFlags(FL_ONGROUND or 1) end
+		if self:IsPlayer() then self:RemoveFlags(FL_ONGROUND or 1) else E.npc_lifts(self) end
 	end
 	s.groundtick = engine.TickCount()
 end
