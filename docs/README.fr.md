@@ -112,7 +112,7 @@ Toutes les options et les commandes sont dans [Configuration et commandes consol
 
 ## Différences avec le serveur d'origine
 
-Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.13 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
+Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.14 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
 
 **Modules binaires**
 
@@ -146,7 +146,7 @@ Celles-ci existent dans certaines maps et ne font encore rien :
 
 **Vitesse**
 
-- L'original reste plus rapide sur quelques points, comme les explosions au milieu de centaines de props. Voir [la liste](../benchmark/linux.md#where-stock-is-still-better) (en anglais).
+- L'original reste plus rapide sur quelques points, comme `file.Write`. Voir [la liste](../benchmark/linux.md#where-stock-is-still-better) (en anglais).
 
 ## Documentation
 
