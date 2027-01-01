@@ -410,6 +410,25 @@ setpenalty:
   hotcount_set(J2GG(J), pc+1, val);
 }
 
+/* -- Time limit for each tick -------------------------------------------- */
+
+/* Lemni: a fight that starts makes hundreds of traces hot at once. Compiled in
+** one go, they hold the tick up for tens of milliseconds. Once a tick has spent
+** its time, hot code stays interpreted until a later one. But a script that
+** works for a long time in one tick is better off compiled: past ten times the
+** budget, half of the time may go to the compiler.
+*/
+static int trace_intime(jit_State *J)
+{
+  return !J->clock || J->spent < J->budget ||
+	 J->spent < 0.5*(J->clock() - J->start - 10*J->budget);
+}
+
+static void trace_account(jit_State *J)
+{
+  if (J->clock) J->spent += J->clock() - J->since;
+}
+
 /* -- Trace compiler state machine ---------------------------------------- */
 
 /* Start tracing. */
@@ -673,6 +692,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
   retry:
     switch (J->state) {
     case LJ_TRACE_START:
+      if (J->clock) J->since = J->clock();
       J->state = LJ_TRACE_RECORD;  /* trace_start() may change state. */
       trace_start(J);
       lj_dispatch_update(J2G(J));
@@ -731,6 +751,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
       setvmstate(J2G(J), ASM);
       lj_asm_trace(J, &J->cur);
       trace_stop(J);
+      trace_account(J);
       setvmstate(J2G(J), INTERP);
       J->state = LJ_TRACE_IDLE;
       lj_dispatch_update(J2G(J));
@@ -743,6 +764,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
       trace_pendpatch(J, 1);
       if (trace_abort(J))
 	goto retry;
+      trace_account(J);
       setvmstate(J2G(J), INTERP);
       J->state = LJ_TRACE_IDLE;
       lj_dispatch_update(J2G(J));
@@ -773,7 +795,7 @@ void LJ_FASTCALL lj_trace_hot(jit_State *J, const BCIns *pc)
   /* Reset hotcount. */
   hotcount_set(J2GG(J), pc, J->param[JIT_P_hotloop]*HOTCOUNT_LOOP);
   /* Only start a new trace if not recording or inside __gc call or vmevent. */
-  if (J->state == LJ_TRACE_IDLE &&
+  if (J->state == LJ_TRACE_IDLE && trace_intime(J) &&
       !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT))) {
     J->parent = 0;  /* Root trace. */
     J->exitno = 0;
@@ -789,7 +811,7 @@ static void trace_hotside(jit_State *J, const BCIns *pc)
   SnapShot *snap = &traceref(J, J->parent)->snap[J->exitno];
   if (!(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT)) &&
       isluafunc(curr_func(J->L)) &&
-      snap->count != SNAPCOUNT_DONE &&
+      snap->count != SNAPCOUNT_DONE && trace_intime(J) &&
       ++snap->count >= J->param[JIT_P_hotexit]) {
     lj_assertJ(J->state == LJ_TRACE_IDLE, "hot side exit while recording");
     /* J->parent is non-zero for a side trace. */
@@ -802,7 +824,7 @@ static void trace_hotside(jit_State *J, const BCIns *pc)
 void LJ_FASTCALL lj_trace_stitch(jit_State *J, const BCIns *pc)
 {
   /* Only start a new trace if not recording or inside __gc call or vmevent. */
-  if (J->state == LJ_TRACE_IDLE &&
+  if (J->state == LJ_TRACE_IDLE && trace_intime(J) &&
       !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT))) {
     J->parent = 0;  /* Have to treat it like a root trace. */
     /* J->exitno is set to the invoking trace. */

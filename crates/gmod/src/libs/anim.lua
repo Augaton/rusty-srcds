@@ -485,12 +485,17 @@ function EntityMeta:GetPoseParameterRange(p)
 	if not a then return 0, 1 end
 	return a, b
 end
+-- The keys of what depends on a sequence, made once each.
+local function keys(prefix)
+	return setmetatable({}, { __index = function(t, n) local k = prefix .. n if n == n then t[n] = k end return k end })
+end
+local DURATION, GROUNDSPEED = keys("anim:duration:"), keys("anim:groundspeed:")
 -- Anything but a number, the name of a sequence too, asks for the current sequence.
 function EntityMeta:SequenceDuration(seq)
 	local i = pidx(self)
 	if type(seq) ~= "number" then seq = self:GetSequence() end
 	if i then
-		local d = aget(i, "anim:duration:" .. floor(seq))
+		local d = aget(i, DURATION[floor(seq)])
 		if d and d > 0 then return d end
 	end
 	return base_seqdur(self, seq)
@@ -499,7 +504,7 @@ function EntityMeta:GetSequenceGroundSpeed(seq)
 	local i = pidx(self)
 	if not i then return 0 end
 	if seq == nil then seq = self:GetSequence() end
-	return aget(i, "anim:groundspeed:" .. floor(tonumber(seq) or 0)) or 0
+	return aget(i, GROUNDSPEED[floor(tonumber(seq) or 0)]) or 0
 end
 function EntityMeta:GetSequenceMovement(seq, c0, c1)
 	local i = pidx(self)

@@ -265,6 +265,13 @@ fn tables_that_contain_themselves() {
     let s: String = e.run(r#"local t = { a = 1 } t.x, t.y, t.z = t, { t, t }, { t = t } return util.TableToKeyValues(t)"#);
     assert!(s.len() < 400, "{s}");
     assert_eq!(e.run::<String>(r#"local s = { 1, 2 } return util.TableToJSON({ s, s })"#), "[[1,2],[1,2]]");
+    assert_eq!(e.run::<String>(r#"local t = {} t[3] = "c" t[1] = "a" t[2] = "b" return util.TableToJSON(t)"#), r#"["a","b","c"]"#);
+    assert_eq!(e.run::<String>(r#"return util.TableToJSON({ [1] = "a", [3] = "c" })"#), r#"{"1":"a","3":"c"}"#);
+    let back: Vec<String> = e.run(
+        r#"local t = util.JSONToTable('{"1":"x","v":"[1 2 3]","a":"{4 5 6}","s":"[1 2]","+2":"y"}')
+        return { t[1], tostring(isvector(t.v) and t.v == Vector(1, 2, 3)), tostring(isangle(t.a) and t.a == Angle(4, 5, 6)), t.s, t["+2"], util.JSONToTable('["[1 2 3]"]', false, true)[1] }"#,
+    );
+    assert_eq!(back, ["x", "true", "true", "[1 2]", "y", "[1 2 3]"]);
 }
 
 /// Large and small numbers are written like on stock: a 64-bit Steam ID keeps its digits.
@@ -716,6 +723,35 @@ fn npc_env(name: &str) -> Env {
         "#,
     );
     e
+}
+
+/// An NPC covers each of its steps in several ticks. It only arrives at the end, and stops at once when it is told to or put elsewhere.
+#[test]
+fn an_npc_covers_its_step_tick_by_tick() {
+    let _alone = alone();
+    let e = npc_env("npc_glide");
+    e.run::<()>(
+        r#"
+        I.E.setvec = function(i, key, x, y, z) if i == NPC:EntIndex() and key == "origin" then POS[NPC] = Vector(x, y, z) end end
+        function STEP()
+            ST = PUT(NPC, "npc_citizen", 0, 0, { moving = true, route = {} })
+            I.E.glide(ST, Vector(0, 0, 0), Vector(21, 0, 7), 7, true)
+        end
+        function AFTER(n)
+            for _ = 1, n do if ST.glide then I.E.glide_tick(ST) end end
+            return POS[NPC].x, POS[NPC].z, ST.glide ~= nil, ST.arrived == true
+        end
+        STEP()
+        "#,
+    );
+    let after = |n: u32| e.run::<(f64, f64, bool, bool)>(&format!("return AFTER({n})"));
+    assert_eq!(after(0), (3.0, 1.0, true, false), "it leaves at once");
+    assert_eq!(after(5), (18.0, 6.0, true, false));
+    assert_eq!(after(1), (21.0, 7.0, false, true));
+    e.run::<()>("STEP() POS[NPC] = Vector(500, 0, 0)");
+    assert_eq!(after(3), (500.0, 0.0, false, false), "it was put elsewhere");
+    e.run::<()>("STEP() ST.moving = false");
+    assert_eq!(after(3), (3.0, 1.0, false, false), "it was stopped");
 }
 
 /// An NPC shoots past the other enemies, but not when a wall, a friend or a member of its squad stands near the line.
@@ -3248,6 +3284,37 @@ fn the_engine_does_not_call_the_entity_functions_that_an_addon_redefines() {
     assert_eq!(e.run::<i64>("return redefined"), 1, "Lua code still calls the redefined one");
 }
 
+/// The events of a map run by time then by order of arrival, one added by another waits for those already due, and one that is
+/// cancelled does not run, even in the tick where it was due.
+#[test]
+fn map_events_run_in_order() {
+    let _alone = alone();
+    let e = env("map_events", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_mapapi", "__lemni_io_tick"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    let ran: Vec<String> = e.run(
+        r#"
+        local I, M, ran = __lemni_int, __lemni_mapapi, {}
+        I.E.serial, I.E.get = function() return 1 end, function() end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        CurTime = function() return 5 end
+        local a, b = __lemni_ent(10, 1, "thing"), __lemni_ent(11, 1, "thing")
+        local function push(t, what, caller) M.qpush(t, a, "go", what, NULL, caller or NULL) end
+        I.state(a).def = { input = { go = function(_, _, what)
+            ran[#ran + 1] = what
+            if what == "first" then push(5, "added") M.cancel_pending(b) end
+        end } }
+        push(4, "second") push(1, "first") push(4, "third") push(4, "cancelled", b) push(5, "fourth") push(9, "later")
+        __lemni_io_tick()
+        return ran
+        "#,
+    );
+    assert_eq!(ran, ["first", "second", "third", "fourth", "added"]);
+    assert_eq!(e.run::<Vec<String>>("local l = {} for i, ev in ipairs(__lemni_mapapi.QUEUE) do l[i] = ev.param end return l"), ["later"]);
+}
+
 /// A rocket from `ents.Create`, without a weapon. The positions are those of the stock server, from where it was created.
 #[test]
 fn a_rocket_that_an_addon_creates_flies_like_stock() {
@@ -4354,4 +4421,34 @@ fn a_weak_entry_that_refers_to_its_own_key_is_collected() {
     )
     .exec()
     .unwrap();
+}
+
+/// A tick compiles no more than its share of the hot code; the rest stays interpreted until a later one, unless this tick lasts.
+#[test]
+fn a_tick_compiles_no_more_than_its_share() {
+    static SECONDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    extern "C" fn clock() -> f64 {
+        SECONDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as f64
+    }
+    let lua = unsafe { mlua::Lua::unsafe_new() };
+    lua.load(
+        "collectgarbage('stop') -- A trace goes away with its function.
+        local info = require('jit.util').traceinfo
+        function traces_after(loops)
+            for _ = 1, loops do assert(loadstring('local s = 0 for i = 1, 100 do s = s + i end return s')() == 5050) end
+            local n = 0
+            while info(n + 1) do n = n + 1 end
+            return n
+        end",
+    )
+    .exec()
+    .unwrap();
+    let tick = |budget: f64, loops: u32| {
+        unsafe { lua.exec_raw::<()>((), |l| gmod::native::lj::lua_lemni_jitbudget(l as _, budget, clock)) }.unwrap();
+        lua.load(format!("return traces_after({loops})")).eval::<u32>().unwrap()
+    };
+    // Each trace takes a second of this clock, and so does each question about the time left.
+    assert_eq!([tick(1.0, 4), tick(2.5, 4), tick(100.0, 4)], [1, 4, 8]);
+    let more = tick(1.0, 300) - 8;
+    assert!((100..300).contains(&more), "{more} traces in a long tick");
 }

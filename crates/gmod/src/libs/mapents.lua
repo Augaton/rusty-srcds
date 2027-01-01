@@ -478,32 +478,44 @@ end
 EntityMeta.Input = function(self, input, activator, caller, param) return accept(self, tostring(input or ""), tostring(param or ""), activator or NULL, caller or NULL, type(param) == "number" and param or nil) end
 
 local IOCTL = { paused = false, step = 0 }
+-- `done` also reaches an event that service_queue already took out for this pass.
+local function drop_events(gone)
+	local n = 0
+	for i = 1, #QUEUE do
+		local ev = QUEUE[i]
+		QUEUE[i] = nil
+		if gone(ev) then ev.done = true else n = n + 1 QUEUE[n] = ev end
+	end
+end
+local function sooner(a, b) if a.t ~= b.t then return a.t < b.t end return a.seq < b.seq end
 local function service_queue()
 	local t = now()
-	local guard = 0
-	while #QUEUE > 0 and guard < 20000 do
-		if IOCTL.paused then
-			if IOCTL.step <= 0 then break end
-			IOCTL.step = IOCTL.step - 1
+	local left, held = 20000, false
+	-- An event added while others run is due after all of them, so each pass can sort what is due only once.
+	while #QUEUE > 0 and left > 0 and not held do
+		local due = {}
+		for i = 1, #QUEUE do if QUEUE[i].t <= t then due[#due + 1] = QUEUE[i] end end
+		if #due == 0 then return end
+		table.sort(due, sooner)
+		for _, ev in ipairs(due) do
+			if not ev.done then
+				held = IOCTL.paused and IOCTL.step <= 0
+				if held or left <= 0 then break end
+				if IOCTL.paused then IOCTL.step = IOCTL.step - 1 end
+				left = left - 1
+				ev.done = true
+				local targets = resolve(ev.target, ev.activator, ev.caller, ev.self_ent)
+				for _, tg in ipairs(targets) do
+					local ok, err = pcall(accept, tg, ev.input, ev.param, ev.activator, ev.caller, ev.raw)
+					if not ok then ErrorNoHalt("map I/O " .. tostring(ev.input) .. ": " .. tostring(err) .. "\n") end
+				end
+			end
 		end
-		local best, bi = nil, nil
-		for i, ev in ipairs(QUEUE) do
-			if ev.t <= t and (not best or ev.t < best.t or (ev.t == best.t and ev.seq < best.seq)) then best, bi = ev, i end
-		end
-		if not best then break end
-		table.remove(QUEUE, bi)
-		guard = guard + 1
-		local targets = resolve(best.target, best.activator, best.caller, best.self_ent)
-		for _, tg in ipairs(targets) do
-			local ok, err = pcall(accept, tg, best.input, best.param, best.activator, best.caller, best.raw)
-			if not ok then ErrorNoHalt("map I/O " .. tostring(best.input) .. ": " .. tostring(err) .. "\n") end
-		end
+		drop_events(function(ev) return ev.done end)
 	end
 end
 
-local function cancel_pending(e)
-	for i = #QUEUE, 1, -1 do if QUEUE[i].caller == e then table.remove(QUEUE, i) end end
-end
+local function cancel_pending(e) drop_events(function(ev) return ev.caller == e end) end
 
 local function def_for(cls)
 	local d = MC[cls]
@@ -786,7 +798,7 @@ local function end_batch()
 		end
 	end
 end
-local function clear_queue() for i = #QUEUE, 1, -1 do QUEUE[i] = nil end end
+local function clear_queue() drop_events(function() return true end) end
 function __lemni_map_created_ids(t)
 	local M2 = E.MCID
 	for idx, id in pairs(t) do
@@ -819,7 +831,7 @@ local M = {
 	find_by_name = find_by_name, resolve = resolve, fire_output = fire_output, add_output = add_output, max_delay = max_delay, qpush = qpush,
 	set_think = set_think, esound = esound, estop = estop, move_linear = move_linear, move_angular = move_angular, stop_move = stop_move, push_to = push_to,
 	lock_sound = lock_sound, passes_filter = passes_filter, hurt = hurt, all_player_idx = all_player_idx, ent_use = ent_use, accept = accept,
-	cancel_pending = cancel_pending, map_init = map_init, valid = valid, isvalid = isvalid, now = now, valstr = valstr, serialize_kv = serialize_kv,
+	cancel_pending = cancel_pending, drop_events = drop_events, map_init = map_init, valid = valid, isvalid = isvalid, now = now, valstr = valstr, serialize_kv = serialize_kv,
 	looks_output = looks_output, parse_output = parse_output, index_name = index_name, def_for = def_for, touch_dispatch = touch_dispatch, apply_basetoggle = apply_basetoggle,
 }
 __lemni_mapapi = M

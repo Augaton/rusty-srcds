@@ -222,6 +222,11 @@ extern "C" fn find_cone(px: f64, py: f64, pz: f64, r2: f64, dx: f64, dy: f64, dz
     n as i32
 }
 
+#[allow(clippy::too_many_arguments)]
+extern "C" fn pvs(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, pas: i32) -> i32 {
+    with(true, |e| e.pvs_test([ax, ay, az], [bx, by, bz], pas != 0)) as i32
+}
+
 struct TexIntern {
     map: std::collections::HashMap<String, u32>,
     names: Vec<String>,
@@ -551,6 +556,7 @@ pub(crate) fn table(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
     t.set("pointcontents", point_contents as extern "C" fn(f32, f32, f32) -> i32 as usize as f64)?;
     t.set("inworld", in_world as extern "C" fn(f32, f32, f32) -> i32 as usize as f64)?;
     t.set("uigen", USERINFO_GEN.as_ptr() as usize as f64)?;
+    t.set("pvs", pvs as extern "C" fn(f32, f32, f32, f32, f32, f32, i32) -> i32 as usize as f64)?;
     t.set("findcone", find_cone as extern "C" fn(f64, f64, f64, f64, f64, f64, f64, f64, *mut u32, i32) -> i32 as usize as f64)?;
     t.set("trace", trace_ffi as extern "C" fn(*mut f64, *const u32, i32, i32, i32) -> i32 as usize as f64)?;
     t.set("texname", tex_name as extern "C" fn(u32, *mut *const u8) -> i32 as usize as f64)?;

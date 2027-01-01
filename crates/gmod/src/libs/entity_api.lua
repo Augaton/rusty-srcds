@@ -636,15 +636,15 @@ function EntityMeta:GetSubModels()
 	return out
 end
 
+local order = OrderVectors
 local function rot_aabb(mn, mx, ang)
-	local f, r, u = ang:Forward(), ang:Right() * -1, ang:Up()
-	local omin, omax = V(math.huge, math.huge, math.huge), V(-math.huge, -math.huge, -math.huge)
-	for _, x in ipairs({ mn.x, mx.x }) do for _, y in ipairs({ mn.y, mx.y }) do for _, z in ipairs({ mn.z, mx.z }) do
-		local p = f * x + r * y + u * z
-		omin.x, omin.y, omin.z = min(omin.x, p.x), min(omin.y, p.y), min(omin.z, p.z)
-		omax.x, omax.y, omax.z = max(omax.x, p.x), max(omax.y, p.y), max(omax.z, p.z)
-	end end end
-	return omin, omax
+	-- The lowest corner is made of the lowest part along each axis of the box, and the highest corner of the highest.
+	local f, r, u = ang:Forward(), ang:Right(), ang:Up()
+	local fl, fh, rl, rh, ul, uh = f * mn.x, f * mx.x, r * -mn.y, r * -mx.y, u * mn.z, u * mx.z
+	order(fl, fh)
+	order(rl, rh)
+	order(ul, uh)
+	return fl + rl + ul, fh + rh + uh
 end
 function EntityMeta:GetRotatedAABB(mn, mx) return rot_aabb(mn, mx, self:GetAngles()) end
 function EntityMeta:GetSurroundingBounds()
@@ -679,18 +679,15 @@ function EntityMeta:TestPVS(x)
 	local p = isvector(x) and x or (IsValid(x) and x:GetPos()) or nil
 	if not p then return false end
 	local a = self:IsPlayer() and self:EyePos() or self:GetPos()
-	return E.pvs({ a.x, a.y, a.z }, { p.x, p.y, p.z }, false)
-end
-local function los(a, b, filter)
-	local tr = util.TraceLine({ start = a, endpos = b, filter = filter, mask = MASK_BLOCKLOS or 16449 })
-	return tr.Fraction >= 1, tr
+	return E.pvs(a, p, false)
 end
 function EntityMeta:IsLineOfSightClear(x)
 	local p = isvector(x) and x or (IsEntity(x) and IsValid(x) and x:WorldSpaceCenter()) or nil
 	if not p then return false end
-	local ok, tr = los(self:EyePos(), p, { self })
-	if ok then return true end
-	return IsEntity(x) and tr.Entity == x
+	local a, f = self:EyePos(), E.LINE_FILTER
+	f[1], f[2] = IDX[self] or -1, -1
+	local frac, on = (E.trace_fill or E.slow_fill)(a.x, a.y, a.z, p.x, p.y, p.z, 0, 0, 0, 0, 0, 0, MASK_BLOCKLOS or 16449, f, 0)
+	return frac >= 1 or IsEntity(x) and IDX[x] == on
 end
 function EntityMeta:BodyTarget(_, noisy) return E.body_target(self, noisy) end
 -- Zombies are aimed at where their headcrab sits.
@@ -890,14 +887,14 @@ local function ent_m34(e)
 	return { cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, p.x, cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, p.y, -sp, sr * cp, cr * cp, p.z }
 end
 local RAD2DEG = 180 / math.pi
-local function m34_angles(m)
-	local fx, fy, fz = m[1], m[5], m[9]
+local function angles_from(fx, lx, fy, ly, fz, lz, uz)
 	local xy = msqrt(fx * fx + fy * fy)
 	if xy > 0.001 then
-		return A(matan2(-fz, xy) * RAD2DEG, matan2(fy, fx) * RAD2DEG, matan2(m[10], m[11]) * RAD2DEG)
+		return (A(matan2(-fz, xy) * RAD2DEG, matan2(fy, fx) * RAD2DEG, matan2(lz, uz) * RAD2DEG))
 	end
-	return A(matan2(-fz, xy) * RAD2DEG, matan2(-m[2], m[6]) * RAD2DEG, 0)
+	return (A(matan2(-fz, xy) * RAD2DEG, matan2(-lx, ly) * RAD2DEG, 0))
 end
+local function m34_angles(m) return (angles_from(m[1], m[2], m[5], m[6], m[9], m[10], m[11])) end
 local function m34_to_vm(m)
 	return Matrix({ { m[1], m[2], m[3], m[4] }, { m[5], m[6], m[7], m[8] }, { m[9], m[10], m[11], m[12] }, { 0, 0, 0, 1 } })
 end
@@ -1113,9 +1110,9 @@ function EntityMeta:CopyBoneMatrix(b, out)
 end
 function EntityMeta:SetBoneMatrix() end
 function EntityMeta:GetBonePosition(b)
-	local w = bone_world(self, floor(tonumber(b) or -1))
-	if not w then return self:GetPos(), self:GetAngles() end
-	return V(w[4], w[8], w[12]), m34_angles(w)
+	local i, o = IDX[self], E.cfbuf
+	if not i or E.c_bonematrix(i, floor(tonumber(b) or -1), o) == 0 then return self:GetPos(), self:GetAngles() end
+	return V(o[3], o[7], o[11]), angles_from(o[0], o[1], o[4], o[5], o[8], o[9], o[10])
 end
 function EntityMeta:BoneLength(b)
 	local bn = mbone(self, b)

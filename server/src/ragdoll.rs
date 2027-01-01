@@ -248,7 +248,7 @@ impl Game {
         // The pose of the entity that it comes from, or its own, which on stock leaves out the sequences that always play.
         let source = source.filter(|&source| self.model_name(source).as_deref() == Some(model.as_str()));
         let posed = source.unwrap_or(idx);
-        let mut pose = self.compute_bones(posed, &studio, self.anim_curtime(), BONE_USED_BY_ANYTHING, source.is_some());
+        let mut pose = self.compute_bones(posed, &studio, &self.bone_inputs(posed, &studio), self.anim_curtime(), BONE_USED_BY_ANYTHING, source.is_some());
         let scale = self.anim_model_scale(posed);
         for element in pose.iter_mut().flatten().flat_map(|row| &mut row[..3]) {
             *element /= scale;

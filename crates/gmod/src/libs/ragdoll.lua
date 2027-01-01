@@ -17,7 +17,17 @@ local function pinfo(p)
 	if b <= 0 and not israg_i(i) then return nil end
 	return e, i, b
 end
-local function key(b, op) if b > 0 then return "physb" .. b .. "_" .. op end return "phys_" .. op end
+local KEYS = {}
+local function key(b, op)
+	local t = KEYS[b]
+	if not t then t = {} KEYS[b] = t end
+	local k = t[op]
+	if not k then
+		k = (b > 0 and "physb" .. b .. "_" or "phys_") .. op
+		t[op] = k
+	end
+	return k
+end
 local function vget(i, k) local x, y, z = E.get(i, k) return Vector(x or 0, y or 0, z or 0) end
 local function aget(i, k) local x, y, z = E.get(i, k) return Angle(x or 0, y or 0, z or 0) end
 
@@ -52,10 +62,10 @@ override("GetAABB", function(self, e, i, b)
 	local p = vget(i, key(b, "pos"))
 	return mn - p, mx - p
 end)
-override("LocalToWorld", function(self, e, i, b, v) local p, a = vget(i, key(b, "pos")), aget(i, key(b, "ang")) local w = LocalToWorld(v, Angle(0, 0, 0), p, a) return w end)
-override("WorldToLocal", function(self, e, i, b, v) local p, a = vget(i, key(b, "pos")), aget(i, key(b, "ang")) local l = WorldToLocal(v, Angle(0, 0, 0), p, a) return l end)
+override("LocalToWorld", function(self, e, i, b, v) local p, a = vget(i, key(b, "pos")), aget(i, key(b, "ang")) return (E.l2w(v, p, a)) end)
+override("WorldToLocal", function(self, e, i, b, v) local p, a = vget(i, key(b, "pos")), aget(i, key(b, "ang")) return (E.w2l(v, p, a)) end)
 override("LocalToWorldVector", function(self, e, i, b, v) local r = Vector(v.x, v.y, v.z) r:Rotate(aget(i, key(b, "ang"))) return r end)
-override("WorldToLocalVector", function(self, e, i, b, v) local l = WorldToLocal(v, Angle(0, 0, 0), Vector(0, 0, 0), aget(i, key(b, "ang"))) return l end)
+override("WorldToLocalVector", function(self, e, i, b, v) return (E.w2l(v, Vector(0, 0, 0), aget(i, key(b, "ang")))) end)
 override("GetShadowPos", function(self, e, i, b) return vget(i, key(b, "pos")) end)
 override("GetShadowAngles", function(self, e, i, b) return aget(i, key(b, "ang")) end)
 override("GetPositionMatrix", function(self, e, i, b) local m = Matrix() m:SetTranslation(vget(i, key(b, "pos"))) m:SetAngles(aget(i, key(b, "ang"))) return m end)
@@ -73,18 +83,25 @@ function EntityMeta:TranslatePhysBoneToBone(n)
 	return 0
 end
 local base_b2tp = EntityMeta.TranslateBoneToPhysBone
+-- The solid of each bone, by model.
+local SOLID_OF = {}
 function EntityMeta:TranslateBoneToPhysBone(bone)
 	local i = IDX[self]
 	if israg_i(i) then
-		local cur = math.floor(tonumber(bone) or 0)
-		local guard = 0
+		bone = math.floor(tonumber(bone) or 0)
+		local model = self:GetModel() or ""
+		local known = SOLID_OF[model]
+		if not known then known = {} SOLID_OF[model] = known end
+		if known[bone] then return known[bone] end
+		local cur, guard, solid = bone, 0, -1
 		while cur >= 0 and guard < 256 do
 			local p = E.get(i, "physrag_tophys_" .. cur)
-			if p and p >= 0 then return p end
+			if p and p >= 0 then solid = p break end
 			cur = self.GetBoneParent and self:GetBoneParent(cur) or -1
 			guard = guard + 1
 		end
-		return -1
+		known[bone] = solid
+		return solid
 	end
 	if base_b2tp then return base_b2tp(self, bone) end
 	return 0

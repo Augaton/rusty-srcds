@@ -645,6 +645,22 @@ LUA_API void *lua_lemni_getluabase(lua_State *L)
   return L->luabase;
 }
 
+/* A new tick: the traces that start before the next call may take `budget`
+** seconds of `clock` in all. The one that goes past it still ends.
+*/
+LUA_API void lua_lemni_jitbudget(lua_State *L, double budget, double (*clock)(void))
+{
+#if LJ_HASJIT
+  jit_State *J = L2J(L);
+  J->clock = clock;
+  J->budget = budget;
+  J->spent = 0;
+  J->since = J->start = clock();
+#else
+  UNUSED(L); UNUSED(budget); UNUSED(clock);
+#endif
+}
+
 LUA_API unsigned int lua_lemni_cdatatype(lua_State *L, int idx)
 {
 #if LJ_HASFFI

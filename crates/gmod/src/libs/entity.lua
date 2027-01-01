@@ -187,6 +187,8 @@ if __lemni_cfunc and E.ffifn then
 		E.EFTHOLD = th
 		E.EFT = ta and cf(ta, "uint32_t*")
 	end
+	local cpvs = cf(ft.pvs, "int(*)(float, float, float, float, float, float, int)")
+	function E.pvs(a, b, pas) return cpvs(a.x, a.y, a.z, b.x, b.y, b.z, pas and 1 or 0) ~= 0 end
 	E.c_findcone = ft.findcone and cf(ft.findcone, "int(*)(double, double, double, double, double, double, double, double, uint32_t*, int)") or nil
 	E.c_physvel = cf(ft.physvel, "void(*)(int, int, float*)")
 	E.c_bonematrix = cf(ft.bonematrix, "int(*)(int, int, float*)")
@@ -396,10 +398,7 @@ end
 
 function Player(userid)
 	userid = tonumber(userid)
-	for _, i in ipairs(E.players()) do
-		local _, _, uid = E.pinfo(i)
-		if uid == userid then return wrap(i) end
-	end
+	for _, p in ipairs(player.GetAll()) do if p:UserID() == userid then return p end end
 	return NULL
 end
 
@@ -1557,6 +1556,9 @@ function EntityMeta:Remove()
 	local s = state(self)
 	if s.removing then return end
 	s.removing = true
+	-- As on stock, the physics step of this tick no longer sees it: a thousand crates removed where they were
+	-- created would otherwise all push each other apart first.
+	if E.c_physvalid and E.c_physvalid(i) ~= 0 then E.setint(i, "phys_detach", 1) end
 	local p = E.RMPEND
 	p[#p + 1] = self
 end
@@ -1565,6 +1567,7 @@ function __lemni_remove_now(self)
 	if not i or i <= 0 or not valid(self) then return end
 	local s = state(self)
 	if s.removed then return end
+	local detached = s.removing
 	s.removing = true
 	s.removed = true
 	call_ent(self, "OnRemove")
@@ -1580,7 +1583,7 @@ function __lemni_remove_now(self)
 	q[#q + 1] = i
 	q[#q + 1] = SERIAL[self]
 	q[#q + 1] = self
-	if E.c_physvalid and E.c_physvalid(i) ~= 0 then E.setint(i, "phys_detach", 1) end
+	if not detached and E.c_physvalid and E.c_physvalid(i) ~= 0 then E.setint(i, "phys_detach", 1) end
 	local kids = E.CHILDREN[i]
 	if kids then
 		E.CHILDREN[i] = nil
@@ -2180,8 +2183,11 @@ function EntityMeta:GetChildren()
 	local out = {}
 	local me = eidx(self)
 	if not me then return out end
-	for _, e in ipairs(ents.GetAll()) do
-		if eidx(e) ~= me and E.get(eidx(e), "parent") == me then out[#out + 1] = e end
+	local buf, hid = E.entbuf, E.HIDDEN
+	-- The last one attached comes first, as on stock.
+	for k = E.c_findents(4, me, 0, 0, 0, 0, 0, buf, 32768) - 1, 0, -1 do
+		local e = wrap(buf[k])
+		if not rawequal(e, NULL) and not (hid and hid[buf[k]] == SERIAL[e]) then out[#out + 1] = e end
 	end
 	return out
 end
@@ -3361,11 +3367,13 @@ function EntityMeta:TakeDamageInfo(dmg)
 	return true
 end
 
+local function ent_or_world(e)
+	if isentity(e) and IsValid(e) then return e end
+	return game.GetWorld()
+end
 function EntityMeta:TakeDamage(amount, attacker, inflictor)
 	local d = __lemni_newdmg()
 	d:SetDamage(tonumber(amount) or 0)
-	local world = game.GetWorld()
-	local function ent_or_world(e) if isentity(e) and (IsValid(e) or e == world) then return e end return world end
 	d:SetAttacker(ent_or_world(attacker))
 	d:SetInflictor(ent_or_world(isentity(inflictor) and inflictor ~= NULL and inflictor or attacker))
 	d:SetDamageType(DMG_GENERIC or 0)
@@ -3929,10 +3937,10 @@ function PhysMeta:IsPenetrating()
 	return E.get(i, b > 0 and ("physb" .. b .. "_penetrating") or "phys_penetrating") == true
 end
 function PhysMeta:GetAABB() local e = pent(self) if not IsValid(e) then return Vector(0, 0, 0), Vector(0, 0, 0) end return e:OBBMins(), e:OBBMaxs() end
-function PhysMeta:LocalToWorld(v) local e = pent(self) if not IsValid(e) then return v end local p = LocalToWorld(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) return p end
-function PhysMeta:WorldToLocal(v) local e = pent(self) if not IsValid(e) then return v end local p = WorldToLocal(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) return p end
+function PhysMeta:LocalToWorld(v) local e = pent(self) if not IsValid(e) then return v end return (E.l2w(v, self:GetPos(), self:GetAngles())) end
+function PhysMeta:WorldToLocal(v) local e = pent(self) if not IsValid(e) then return v end return (E.w2l(v, self:GetPos(), self:GetAngles())) end
 function PhysMeta:LocalToWorldVector(v) local e = pent(self) if not IsValid(e) then return v end local r = Vector(v.x, v.y, v.z) r:Rotate(self:GetAngles()) return r end
-function PhysMeta:WorldToLocalVector(v) local e = pent(self) if not IsValid(e) then return v end local p = WorldToLocal(Vector(v.x, v.y, v.z), Angle(0, 0, 0), Vector(0, 0, 0), self:GetAngles()) return p end
+function PhysMeta:WorldToLocalVector(v) local e = pent(self) if not IsValid(e) then return v end return (E.w2l(v, Vector(0, 0, 0), self:GetAngles())) end
 function PhysMeta:GetMassCenter() return Vector(0, 0, 0) end
 function PhysMeta:GetEnergy() local v = self:GetVelocity() return 0.5 * self:GetMass() * v:LengthSqr() end
 function PhysMeta:GetSpeedDamping() return 0 end
@@ -4746,23 +4754,31 @@ end
 local RAD = math.pi / 180
 local function pi_(self) local e = self:GetEntity() if IsValid(e) and IDX[e] then return __lemni_bi(self, e) end end
 do
+-- The numbers of each convex, by model then by solid: the engine reads the whole file of the model again each time.
+local CONVEXES = {}
 local function phys_convexes(self)
 	local i = pi_(self)
 	if not i then return nil end
-	local str = E.get(i, K("convexes"))
-	if type(str) ~= "string" or str == "" then return nil end
-	local out = {}
-	for chunk in string.gmatch(str, "([^;]+);") do
-		local verts = {}
-		local n = {}
-		for num in string.gmatch(chunk, "%S+") do
-			n[#n + 1] = tonumber(num) or 0
-			if #n == 3 then
-				verts[#verts + 1] = { pos = Vector(n[1], n[2], n[3]) }
-				n = {}
-			end
+	local key, model = K("convexes"), string.lower(self:GetEntity():GetModel() or "")
+	local known = CONVEXES[model]
+	if not known then known = {} CONVEXES[model] = known end
+	local lists = known[key]
+	if not lists then
+		local str = E.get(i, key)
+		if type(str) ~= "string" or str == "" then return nil end
+		lists = {}
+		for chunk in string.gmatch(str, "([^;]+);") do
+			local n = {}
+			for num in string.gmatch(chunk, "%S+") do n[#n + 1] = tonumber(num) or 0 end
+			if #n >= 3 then lists[#lists + 1] = n end
 		end
-		if #verts > 0 then out[#out + 1] = verts end
+		known[key] = lists
+	end
+	local out = {}
+	for k = 1, #lists do
+		local n, verts = lists[k], {}
+		for v = 1, #n - 2, 3 do verts[(v + 2) / 3] = { pos = Vector(n[v], n[v + 1], n[v + 2]) } end
+		out[k] = verts
 	end
 	return out
 end
@@ -5908,11 +5924,18 @@ if util then
 	function util.GetSurfaceIndex(name) return E.get(0, "phys_sp_idx:" .. tostring(name or "")) or -1 end
 	function util.GetSurfacePropName(id) return E.get(0, "phys_sp_name:" .. tostring(math.floor(tonumber(id) or -1))) or "" end
 	local SURF_FIELDS = { "friction", "elasticity", "density", "thickness", "dampening", "reflectivity", "hardnessFactor", "roughnessFactor", "roughThreshold", "hardThreshold", "hardVelocityThreshold", "jumpFactor", "maxSpeedFactor", "climbable", "material", "stepLeftSound", "stepRightSound", "impactSoftSound", "impactHardSound", "scrapeSmoothSound", "scrapeRoughSound", "bulletImpactSound", "rollingSound", "breakSound", "strainSound" }
+	local SURFACES = {}
 	function util.GetSurfaceData(id)
 		id = math.floor(tonumber(id) or -1)
-		if E.get(0, "phys_sp_data:" .. id .. ":friction") == nil then return nil end
+		local known = SURFACES[id]
+		if not known then
+			if E.get(0, "phys_sp_data:" .. id .. ":friction") == nil then return nil end
+			known = {}
+			for _, f in ipairs(SURF_FIELDS) do known[f] = E.get(0, "phys_sp_data:" .. id .. ":" .. f) end
+			SURFACES[id] = known
+		end
 		local t = {}
-		for _, f in ipairs(SURF_FIELDS) do t[f] = E.get(0, "phys_sp_data:" .. id .. ":" .. f) end
+		for k, v in pairs(known) do t[k] = v end
 		return t
 	end
 end

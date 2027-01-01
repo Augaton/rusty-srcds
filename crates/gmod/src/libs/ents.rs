@@ -739,13 +739,6 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
-    e.set(
-        "pvs",
-        lua.create_function(|lua, (a, b, pas): (Table, Table, Option<bool>)| {
-            let v = |t: &Table| [t.raw_get::<f64>(1).unwrap_or(0.0) as f32, t.raw_get::<f64>(2).unwrap_or(0.0) as f32, t.raw_get::<f64>(3).unwrap_or(0.0) as f32];
-            Ok(ctx(lua).engine.lock().pvs_test(v(&a), v(&b), pas.unwrap_or(false)))
-        })?,
-    )?;
     e.set("voice_last", lua.create_function(|lua, idx: u32| Ok(ctx(lua).shared.lock().ext.voice_last.get(&idx).copied()))?)?;
     e.set(
         "netstats",

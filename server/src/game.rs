@@ -127,8 +127,7 @@ pub struct Game {
     pub prevent_transmit: rustc_hash::FxHashMap<usize, Vec<usize>>,
     /// The entities other than players that hide nothing from NPCs.
     pub see_past: rustc_hash::FxHashSet<u32>,
-    pub find_cache: (u64, Vec<(u32, bool, [f64; 3], [f64; 3])>),
-    pub find_grid: (rustc_hash::FxHashMap<(i32, i32), Vec<u32>>, Vec<u32>),
+    pub find: crate::find::FindIndex,
     pub human_cache: (u32, bool),
     pslots: Vec<Option<std::sync::Arc<Vec<Vec<usize>>>>>,
     pub player_template: Option<world::Ent>,
@@ -215,8 +214,7 @@ impl Game {
             transmit_override: Default::default(),
             prevent_transmit: Default::default(),
             see_past: Default::default(),
-            find_cache: (0, Vec::new()),
-            find_grid: (Default::default(), Vec::new()),
+            find: Default::default(),
             human_cache: (u32::MAX, true),
             pslots: Vec::new(),
             player_template: None,
@@ -1628,157 +1626,7 @@ impl Engine for GameEngine {
     }
 
     fn find_ents(&self, kind: u32, a: &[f64]) -> Vec<u32> {
-        let mut g = self.0.lock();
-        let arg = |i: usize| a.get(i).copied().unwrap_or(0.0);
-        if g.find_cache.0 != g.world.spatial_gen {
-            let mut list = Vec::new();
-            for idx in 1..g.world.high_water {
-                let Some(e) = g.world.ents[idx].as_ref() else { continue };
-                let is_player = idx >= 1 && idx <= g.players.len() && g.world.reg.classes[e.class].name == "CGMOD_Player";
-                if is_player {
-                    list.push((idx as u32, true, [0.0; 3], [0.0; 3]));
-                    continue;
-                }
-                let Some(origin) = g.world.origin_raw(idx) else { continue };
-                let o = [origin[0] as f64, origin[1] as f64, origin[2] as f64];
-                let (wmn, wmx, wang) = g.world.mins_maxs_ang(idx);
-                let (lo, hi) = match (wmn, wmx) {
-                    (Some(mn), Some(mx)) => {
-                        let ang = match wang {
-                            Some(a) => a,
-                            None => g.get_angles(idx),
-                        };
-                        let (mn, mx) = ([mn[0] as f64, mn[1] as f64, mn[2] as f64], [mx[0] as f64, mx[1] as f64, mx[2] as f64]);
-                        rotated_aabb(o, mn, mx, ang)
-                    }
-                    _ => (o, o),
-                };
-                list.push((idx as u32, false, lo, hi));
-            }
-            let gen = g.world.spatial_gen;
-            let mut cells: rustc_hash::FxHashMap<(i32, i32), Vec<u32>> = Default::default();
-            let mut always: Vec<u32> = Vec::new();
-            for (pos, &(_, is_player, lo, hi)) in list.iter().enumerate() {
-                let finite = lo.iter().chain(hi.iter()).all(|v| v.is_finite() && v.abs() < 1.0e7);
-                if is_player || !finite {
-                    always.push(pos as u32);
-                    continue;
-                }
-                let (x0, x1) = ((lo[0] / FIND_CELL).floor() as i32, (hi[0] / FIND_CELL).floor() as i32);
-                let (y0, y1) = ((lo[1] / FIND_CELL).floor() as i32, (hi[1] / FIND_CELL).floor() as i32);
-                if x1 - x0 > 16 || y1 - y0 > 16 {
-                    always.push(pos as u32);
-                    continue;
-                }
-                for x in x0..=x1 {
-                    for y in y0..=y1 {
-                        cells.entry((x, y)).or_default().push(pos as u32);
-                    }
-                }
-            }
-            g.find_cache = (gen, list);
-            g.find_grid = (cells, always);
-        }
-        let (qlo, qhi) = match kind {
-            0 => ([arg(0), arg(1)], [arg(3), arg(4)]),
-            _ => {
-                let r = arg(3).max(0.0).sqrt();
-                ([arg(0) - r, arg(1) - r], [arg(0) + r, arg(1) + r])
-            }
-        };
-        let qfinite = qlo.iter().chain(qhi.iter()).all(|v| v.is_finite() && v.abs() < 1.0e7);
-        let span = if qfinite { (((qhi[0] / FIND_CELL).floor() - (qlo[0] / FIND_CELL).floor() + 1.0) * ((qhi[1] / FIND_CELL).floor() - (qlo[1] / FIND_CELL).floor() + 1.0)).max(0.0) } else { f64::INFINITY };
-        let total = g.find_cache.1.len();
-        let cand: Vec<u32> = if span <= 256.0 {
-            FIND_BITS.with(|b| {
-                let mut bits = b.borrow_mut();
-                let words = total.div_ceil(64);
-                bits.clear();
-                bits.resize(words, 0u64);
-                let mut set = |p: u32| bits[(p >> 6) as usize] |= 1u64 << (p & 63);
-                for &p in &g.find_grid.1 {
-                    set(p);
-                }
-                for x in (qlo[0] / FIND_CELL).floor() as i32..=(qhi[0] / FIND_CELL).floor() as i32 {
-                    for y in (qlo[1] / FIND_CELL).floor() as i32..=(qhi[1] / FIND_CELL).floor() as i32 {
-                        if let Some(v) = g.find_grid.0.get(&(x, y)) {
-                            for &p in v {
-                                set(p);
-                            }
-                        }
-                    }
-                }
-                let mut c = Vec::with_capacity(64);
-                for (w, &word) in bits.iter().enumerate() {
-                    let mut m = word;
-                    while m != 0 {
-                        let t = m.trailing_zeros();
-                        c.push((w as u32) * 64 + t);
-                        m &= m - 1;
-                    }
-                }
-                c
-            })
-        } else {
-            (0..total as u32).collect()
-        };
-        let mut out = Vec::with_capacity(cand.len());
-        for &pos in cand.iter() {
-            let (idx, is_player, clo, chi) = g.find_cache.1[pos as usize];
-            let (lo, hi) = if is_player {
-                let i = idx as usize;
-                let origin = match g.players.get(i - 1).and_then(|p| p.as_ref()) {
-                    Some(p) => p.mv.origin,
-                    None => match g.world.get(i, "m_vecOrigin") {
-                        Some(Value::Vector(v)) => *v,
-                        _ => continue,
-                    },
-                };
-                let o = [origin[0] as f64, origin[1] as f64, origin[2] as f64];
-                let (wmn, wmx, wang) = g.world.mins_maxs_ang(i);
-                match (wmn, wmx) {
-                    (Some(mn), Some(mx)) => {
-                        let ang = wang.unwrap_or([0.0; 3]);
-                        let (mn, mx) = ([mn[0] as f64, mn[1] as f64, mn[2] as f64], [mx[0] as f64, mx[1] as f64, mx[2] as f64]);
-                        rotated_aabb(o, mn, mx, ang)
-                    }
-                    _ => (o, o),
-                }
-            } else {
-                (clo, chi)
-            };
-            let hit = match kind {
-                0 => hi[0] >= arg(0) && lo[0] <= arg(3) && hi[1] >= arg(1) && lo[1] <= arg(4) && hi[2] >= arg(2) && lo[2] <= arg(5),
-                _ => {
-                    let c = [arg(0), arg(1), arg(2)];
-                    let mut d2 = 0.0;
-                    for k in 0..3 {
-                        let d = if c[k] < lo[k] { lo[k] - c[k] } else if c[k] > hi[k] { c[k] - hi[k] } else { 0.0 };
-                        d2 += d * d;
-                    }
-                    d2 <= arg(3)
-                }
-            };
-            if !hit {
-                continue;
-            }
-            if kind == 2 {
-                match cone_center(&g, idx as usize) {
-                    Some(c) => {
-                        let f = |x: f64| x as f32 as f64;
-                        let (dx, dy, dz) = (f(c[0] as f64 - arg(0)), f(c[1] as f64 - arg(1)), f(c[2] as f64 - arg(2)));
-                        let l = (dx * dx + dy * dy + dz * dz).sqrt();
-                        if l == 0.0 || (dx * arg(4) + dy * arg(5) + dz * arg(6)) / l >= arg(7) {
-                            out.push(idx);
-                        }
-                    }
-                    None => out.push(idx | 0x8000_0000),
-                }
-                continue;
-            }
-            out.push(idx);
-        }
-        out
+        self.0.lock().find_ents(kind, a)
     }
 
     fn anim_op(&mut self, index: u32, op: u32, input: &[f64]) -> Vec<f64> {
@@ -2071,10 +1919,7 @@ fn player_get(g: &Game, idx: usize, key: &str) -> EVal {
         "activeweapon" => EVal::Int(pl.and_then(|p| p.active).map(|i| i as i64).unwrap_or(-1)),
         "hands" => EVal::Int(pl.and_then(|p| p.hands).map(|i| i as i64).unwrap_or(-1)),
         "weapons" => EVal::Str(pl.map(|p| p.weapons.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(",")).unwrap_or_default()),
-        "parent" => match g.world.get(idx, "moveparent") {
-            Some(Value::Int(h)) if *h != 0 => EVal::Int(idx_of_handle(*h).map(|i| i as i64).unwrap_or(-1)),
-            _ => EVal::Int(-1),
-        },
+        "parent" => EVal::Int(crate::find::parent_index(g, idx).map(|i| i as i64).unwrap_or(-1)),
         k => {
             if let Some(n) = k.strip_prefix("viewmodel:").and_then(|n| n.parse::<usize>().ok()) {
                 return EVal::Int(pl.and_then(|p| p.viewmodels.get(n).copied()).filter(|&i| i > 0).map(|i| i as i64).unwrap_or(-1));
@@ -2600,62 +2445,6 @@ impl Game {
         let v = self.animtime_value(idx);
         self.world.set(idx, "m_flAnimTime", Value::Int(v));
     }
-}
-
-const FIND_CELL: f64 = 256.0;
-
-thread_local! {
-    static FIND_BITS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-fn cone_center(g: &Game, idx: usize) -> Option<[f32; 3]> {
-    if idx == 0 || idx <= g.players.len() {
-        return None;
-    }
-    let (o, parent) = g.world.origin_and_parent(idx)?;
-    if parent.is_some() {
-        return None;
-    }
-    let (mn, mx, ang) = g.world.mins_maxs_ang(idx);
-    let (mn, mx, ang) = (mn?, mx?, ang?);
-    let f = |x: f64| x as f32 as f64;
-    let lx = f(mn[0] as f64 + mx[0] as f64) * 0.5;
-    let ly = f(mn[1] as f64 + mx[1] as f64) * 0.5;
-    let lz = f(mn[2] as f64 + mx[2] as f64) * 0.5;
-    if lx == 0.0 && ly == 0.0 && lz == 0.0 {
-        return Some(o);
-    }
-    const RAD: f64 = std::f64::consts::PI / 180.0;
-    let (pa, ya, ra) = (ang[0] as f64 * RAD, ang[1] as f64 * RAD, ang[2] as f64 * RAD);
-    let (sp, cp, sy, cy, sr, cr) = (pa.sin(), pa.cos(), ya.sin(), ya.cos(), ra.sin(), ra.cos());
-    let c = [cp * cy, sp * sr * cy - cr * sy, sp * cr * cy + sr * sy, cp * sy, sp * sr * sy + cr * cy, sp * cr * sy - sr * cy, -sp, sr * cp, cr * cp];
-    let (px, py, pz) = (o[0] as f64, o[1] as f64, o[2] as f64);
-    Some([(px + c[0] * lx + c[1] * ly + c[2] * lz) as f32, (py + c[3] * lx + c[4] * ly + c[5] * lz) as f32, (pz + c[6] * lx + c[7] * ly + c[8] * lz) as f32])
-}
-
-fn rotated_aabb(o: [f64; 3], mn: [f64; 3], mx: [f64; 3], ang: [f32; 3]) -> ([f64; 3], [f64; 3]) {
-    if ang == [0.0; 3] {
-        return ([o[0] + mn[0], o[1] + mn[1], o[2] + mn[2]], [o[0] + mx[0], o[1] + mx[1], o[2] + mx[2]]);
-    }
-    let (sp, cp) = (ang[0] as f64).to_radians().sin_cos();
-    let (sy, cy) = (ang[1] as f64).to_radians().sin_cos();
-    let (sr, cr) = (ang[2] as f64).to_radians().sin_cos();
-    let m = [
-        [cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy],
-        [cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy],
-        [-sp, sr * cp, cr * cp],
-    ];
-    let c = [(mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5, (mn[2] + mx[2]) * 0.5];
-    let e = [(mx[0] - mn[0]) * 0.5, (mx[1] - mn[1]) * 0.5, (mx[2] - mn[2]) * 0.5];
-    let mut lo = [0.0; 3];
-    let mut hi = [0.0; 3];
-    for i in 0..3 {
-        let wc = o[i] + m[i][0] * c[0] + m[i][1] * c[1] + m[i][2] * c[2];
-        let we = m[i][0].abs() * e[0] + m[i][1].abs() * e[1] + m[i][2].abs() * e[2];
-        lo[i] = wc - we;
-        hi[i] = wc + we;
-    }
-    (lo, hi)
 }
 
 fn ammo_prop(n: usize) -> Option<&'static str> {

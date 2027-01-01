@@ -73,8 +73,9 @@ if os then
 	os.execute, os.exit, os.getenv, os.remove, os.rename, os.tmpname, os.setlocale = nil, nil, nil, nil, nil, nil, nil
 	local raw_date = os.date
 	local valid = "aAbBcdHIjmMpSUwWxXyYzZ%"
+	local good, ngood = {}, 0 -- the formats already found right
 	os.date = function(fmt, t)
-		if fmt ~= nil then
+		if fmt ~= nil and not (t == nil and good[fmt]) then
 			if rawtype(fmt) == "number" then fmt = tostring(fmt) end
 			if rawtype(fmt) ~= "string" then __lemni_argerr(1, "string", fmt, true, 2) end
 			if t ~= nil and not tonumber(t) then __lemni_argerr(2, "number", t, true, 2) end
@@ -92,6 +93,7 @@ if os then
 					i = p + 2
 				end
 			end
+			if ngood < 256 and not good[fmt] then good[fmt] = true ngood = ngood + 1 end
 		end
 		if t ~= nil then
 			t = tonumber(t)
@@ -520,12 +522,6 @@ do
 			local px, py, pz, c = xform(self)
 			return MV(px + c[1] * x + c[2] * y + c[3] * z, py + c[4] * x + c[5] * y + c[6] * z, pz + c[7] * x + c[8] * y + c[9] * z)
 		end
-		E.wscn = function(e)
-			local x, y, z = center(e)
-			if x == 0 and y == 0 and z == 0 then local p = e:GetPos() return p.x, p.y, p.z end
-			local px, py, pz, c = xform(e)
-			return f32(px + c[1] * x + c[2] * y + c[3] * z), f32(py + c[4] * x + c[5] * y + c[6] * z), f32(pz + c[7] * x + c[8] * y + c[9] * z)
-		end
 	end
 end
 
@@ -547,6 +543,21 @@ function LocalToWorld(lpos, lang, opos, oang)
 	local wp = Vector(opos.x + o1 * x + o2 * y + o3 * z, opos.y + o4 * x + o5 * y + o6 * z, opos.z + o7 * x + o8 * y + o9 * z)
 	local p, yw, r = angles9(o1 * l1 + o2 * l4 + o3 * l7, o4 * l1 + o5 * l4 + o6 * l7, o7 * l1 + o8 * l4 + o9 * l7, o1 * l2 + o2 * l5 + o3 * l8, o4 * l2 + o5 * l5 + o6 * l8, o7 * l2 + o8 * l5 + o9 * l8, o7 * l3 + o8 * l6 + o9 * l9)
 	return wp, Angle(p, yw, r)
+end
+
+-- The position alone, without the three arctangents that the angle takes.
+do
+	local E = __lemni_int and __lemni_int.E or {}
+	function E.l2w(v, o, a)
+		local o1, o2, o3, o4, o5, o6, o7, o8, o9 = anglemat(a.p, a.y, a.r)
+		local x, y, z = v.x, v.y, v.z
+		return (Vector(o.x + o1 * x + o2 * y + o3 * z, o.y + o4 * x + o5 * y + o6 * z, o.z + o7 * x + o8 * y + o9 * z))
+	end
+	function E.w2l(v, o, a)
+		local n1, n2, n3, n4, n5, n6, n7, n8, n9 = anglemat(a.p, a.y, a.r)
+		local x, y, z = v.x - o.x, v.y - o.y, v.z - o.z
+		return (Vector(n1 * x + n4 * y + n7 * z, n2 * x + n5 * y + n8 * z, n3 * x + n6 * y + n9 * z))
+	end
 end
 
 function WorldToLocal(pos, ang, npos, nang)

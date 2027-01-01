@@ -292,7 +292,7 @@ local function set_seq(st, seq, reset)
 		st.seq = seq
 		st.si = st.m.sequences[seq + 1]
 		st.loops = st.si and st.si.looping and true or false
-		st.cycle = 0
+		st.cycle, st.anim_dt = 0, 0
 		st.evc = -1
 		st.seqdone = false
 		st.par = (st.par + 1) % 8
@@ -664,7 +664,9 @@ end
 -- Vectors put in this table are pointers for the JIT compiler. Those that only live in variables are three numbers each, which
 -- it carries over at every branch (see E.trace_result): the walk of an NPC has more of them than there are registers.
 E.HELD = {}
-local function step_move(st, pos, dir, dist)
+-- `way`: how far its waypoint is in that direction. It slides along an obstacle no further than in front of that point: with
+-- somebody on its goal, it would go past on one side, then on the other, for ever.
+local function step_move(st, pos, dir, dist, way)
 	local sh = st.step or 18
 	local up = V(0, 0, sh)
 	local start = pos + up
@@ -697,7 +699,9 @@ local function step_move(st, pos, dir, dist)
 		local l = d2:Length()
 		if l > 0.1 then
 			d2 = d2 / l
-			local tr2 = trace_hull(st, endp, endp + d2 * (dist * (1 - tr.Fraction)))
+			local side = dist * (1 - tr.Fraction)
+			if way then side = min(side, way * l) end
+			local tr2 = trace_hull(st, endp, endp + d2 * side)
 			if not tr2.StartSolid then endp = tr2.HitPos end
 		end
 	end
@@ -1565,7 +1569,60 @@ function E.move_facing(st, now, w, dir, dist)
 	return st.own_facing
 end
 
-local function ground_tick(st, now, dt)
+-- On stock an NPC moves when it thinks, by a step of a tenth of a second, and the server sends the places in between at each
+-- tick. So does this one: it goes from `a` to `b` in `n` ticks. `done`: it arrives at the end.
+function E.glide(st, a, b, n, done)
+	local g = st.glider
+	if not g then g = {} st.glider = g end
+	g.x, g.y, g.z, g.dx, g.dy, g.dz = a.x, a.y, a.z, (b.x - a.x) / n, (b.y - a.y) / n, (b.z - a.z) / n
+	g.k, g.n, g.done, st.glide = 0, n, done, g
+	E.glide_tick(st)
+end
+function E.glide_tick(st)
+	local g = st.glide
+	local k = g.k
+	if k > 0 then
+		local p = st.e:GetPos()
+		-- It was put elsewhere, or stopped on its way.
+		if not st.moving or abs(p.x - g.x - g.dx * k) > 0.05 or abs(p.y - g.y - g.dy * k) > 0.05 or abs(p.z - g.z - g.dz * k) > 0.05 then st.glide = nil return end
+	end
+	k = k + 1
+	g.k = k
+	E.setvec(st.idx, "origin", g.x + g.dx * k, g.y + g.dy * k, g.z + g.dz * k)
+	if k >= g.n then
+		st.glide = nil
+		if g.done then arrive(st) end
+	end
+end
+-- In how many ticks it covers its next step: those left before it thinks again. Nil when it does not walk on the ground.
+function E.glide_ticks(st, now)
+	local w = st.route and st.route[1]
+	if not (st.moving and w and w.nav == NAV_GROUND and st.onground) or st.pvel or st.climbing or st.navjump then return nil end
+	local tick = E.TICK or engine.TickInterval()
+	E.TICK = tick
+	return max(1, min(math.ceil((st.next_think - now) / tick - 0.01), math.ceil(0.1 / tick - 0.01)))
+end
+-- A long step goes by pieces, as on stock (LOCAL_STEP_SIZE): over stairs, each piece climbs its own.
+local function walk(st, pos, dir, dist, way)
+	local n = math.ceil(dist / 16)
+	if n <= 1 then return step_move(st, pos, dir, dist, way) end
+	local x, y = pos.x + dir.x * way, pos.y + dir.y * way
+	local part, at, on, gone = dist / n, nil, nil, 0
+	for _ = 1, n do
+		local np, ground, moved = step_move(st, at or pos, dir, part, way)
+		if not np then break end
+		at, on, gone = np, ground, gone + (moved or part)
+		local dx, dy = x - np.x, y - np.y
+		way = sqrt(dx * dx + dy * dy)
+		if way < 0.1 then break end
+		dir = V(dx / way, dy / way, 0)
+		if not ground or moved and moved < part * 0.5 then break end
+	end
+	return at, on, gone
+end
+
+-- With `n`, it covers the way of `dt` in that many ticks.
+local function ground_tick(st, now, dt, n)
 	local e = st.e
 	local pos = e:GetPos()
 	if st.navjump then NAV.jump_tick(st, now, dt) return end
@@ -1601,63 +1658,74 @@ local function ground_tick(st, now, dt)
 			if st.onground and not NAV.start_jump(st, w, pos) then NAV.refind(st) end
 			return
 		end
-		local wpos = NAV.wp_pos(w)
-		local to = wpos - pos
-		to.z = 0
-		local dist = to:Length()
-		local last = #st.route == 1
-		local gtol = last and not st.exact and (st.goal_tol or 24) or 0.1
-		local gd = st.goal and dist2d(st.goal, pos) or dist
-		if last and not st.exact and gd <= (st.goal_tol or 24) and st.nav_target == nil then arrive(st) return end
-		if dist <= gtol then
-			st.last_node = w.node
-			table.remove(st.route, 1)
-			if #st.route == 0 then arrive(st) end
-			return
-		end
-		if gd < (st.prog_d or 1e9) - 24 then st.prog_d = gd st.prog_t = now end
-		local dir = to / dist
-		local held = E.HELD
-		held[1], held[2], held[3], held[4] = pos, wpos, to, dir
-		local aim = st.aimmove and IsValid(st.enemy)
-		if not st.attack and (aim or not st.firing) and st.brain ~= "lua" and st.npcstate ~= 4 and not (st.land_until and now < st.land_until) then play(st, st.flee and "flee" or aim and (st.run and "run_aim" or "walk_aim") or (st.run and "run" or "walk"), false, st.moverate) end
-		local adv = min(E.pace(st, pos, dir, dist, dt, now), dist)
-		local np, ground, moved = step_move(st, pos, dir, adv)
-		if np and (moved == nil or moved >= adv * 0.5) then
-			set_pos(st, np)
-			pos = np
-			if ground then st.onground = true end
-			st.blocked = 0
-			st.npc_wait = nil
-			local yaw = deg(atan2(dir.y, dir.x))
-			if E.looks_at_enemy(st, pos, now, aim) then
-				-- The body faces the enemy, and the legs follow the path.
-				local m = st.mem[st.enemy]
-				st.ideal_yaw = yawto(pos, m and m.pos or st.enemy:GetPos())
-				st.moveyaw = normyaw(yaw - st.yaw)
-			else
-				if not st.face_target and not (st.scripted and E.move_facing(st, now, w, dir, dist)) then st.ideal_yaw = yaw end
-				st.moveyaw = aim and normyaw(yaw - st.yaw) or nil
-			end
-			st.vel = dir * (adv / dt)
-			E.setint(st.idx, "prop:m_bIsMoving", 1)
-			if adv >= dist - 0.01 then
+		local from, left, went, done = pos, dt, false, false
+		-- It goes on to the next waypoint with what is left of its step.
+		for _ = 1, 8 do
+			w = st.route[1]
+			if w.nav ~= NAV_GROUND then break end
+			local wpos = NAV.wp_pos(w)
+			local to = wpos - pos
+			to.z = 0
+			local dist = to:Length()
+			local last = #st.route == 1
+			local gtol = last and not st.exact and (st.goal_tol or 24) or 0.1
+			local gd = st.goal and dist2d(st.goal, pos) or dist
+			if last and not st.exact and gd <= (st.goal_tol or 24) and st.nav_target == nil then done = true break end
+			if dist <= gtol then
 				st.last_node = w.node
-				if last then
-					if st.nav_target == nil or gd <= (st.goal_tol or 24) then arrive(st) end
+				table.remove(st.route, 1)
+				if #st.route == 0 then done = true break end
+			else
+				if gd < (st.prog_d or 1e9) - 24 then st.prog_d = gd st.prog_t = now end
+				local dir = to / dist
+				local held = E.HELD
+				held[1], held[2], held[3], held[4] = pos, wpos, to, dir
+				local aim = st.aimmove and IsValid(st.enemy)
+				if not st.attack and (aim or not st.firing) and st.brain ~= "lua" and st.npcstate ~= 4 and not (st.land_until and now < st.land_until) then play(st, st.flee and "flee" or aim and (st.run and "run_aim" or "walk_aim") or (st.run and "run" or "walk"), false, st.moverate) end
+				local go = E.pace(st, pos, dir, dist, left, now)
+				local adv = min(go, dist)
+				local np, ground, moved = walk(st, pos, dir, adv, dist)
+				if not np or moved and moved < adv * 0.5 then
+					st.blocked = (st.blocked or 0) + dt
+					E.setint(st.idx, "prop:m_bIsMoving", 0)
+					if not NAV.avoid(st, w, pos) then
+						NAV.refind(st)
+					elseif st.blocked > 4 then
+						NAV.refind(st)
+					end
+					break
+				end
+				pos, went = np, true
+				if ground then st.onground = true end
+				st.blocked = 0
+				st.npc_wait = nil
+				local yaw = deg(atan2(dir.y, dir.x))
+				if E.looks_at_enemy(st, pos, now, aim) then
+					-- The body faces the enemy, and the legs follow the path.
+					local m = st.mem[st.enemy]
+					st.ideal_yaw = yawto(pos, m and m.pos or st.enemy:GetPos())
+					st.moveyaw = normyaw(yaw - st.yaw)
 				else
+					if not st.face_target and not (st.scripted and E.move_facing(st, now, w, dir, dist)) then st.ideal_yaw = yaw end
+					st.moveyaw = aim and normyaw(yaw - st.yaw) or nil
+				end
+				st.vel = dir * (go / left)
+				E.setint(st.idx, "prop:m_bIsMoving", 1)
+				if adv >= dist - 0.01 then
+					st.last_node = w.node
+					if last then
+						done = st.nav_target == nil or gd <= (st.goal_tol or 24)
+						break
+					end
 					table.remove(st.route, 1)
 				end
-			end
-		else
-			st.blocked = (st.blocked or 0) + dt
-			E.setint(st.idx, "prop:m_bIsMoving", 0)
-			if not NAV.avoid(st, w, pos) then
-				NAV.refind(st)
-			elseif st.blocked > 4 then
-				NAV.refind(st)
+				left = left * (1 - adv / go)
+				if not ground or left < 0.002 then break end
 			end
 		end
+		if went and n then return E.glide(st, from, pos, n, done) end
+		if went then set_pos(st, pos) end
+		if done then arrive(st) end
 	end
 	if st.onground and not st.moving and not st.def.nogravity and not st.climbing and not st.navjump then
 		local tr = trace_hull(st, pos, pos - V(0, 0, 2))
@@ -3807,12 +3875,16 @@ local function npc_tick(st, now, dt)
 		end
 	else
 		st.step_last = now
-		st.macc = (st.macc or (st.idx % 3) * dt) + dt
-		local need = (st.moving or not st.onground or st.pvel) and 0 or 0.2
-		if st.macc >= need then
-			local mdt = min(st.macc, 0.25)
-			st.macc = 0
-			if st.fly then fly_tick(st, now, mdt) else ground_tick(st, now, mdt) end
+		if st.glide then E.glide_tick(st)
+		else
+			st.macc = (st.macc or (st.idx % 3) * dt) + dt
+			local need = (st.moving or not st.onground or st.pvel) and 0 or 0.2
+			if st.macc >= need then
+				local mdt = min(st.macc, 0.25)
+				st.macc = 0
+				local n = not st.fly and E.glide_ticks(st, now)
+				if st.fly then fly_tick(st, now, mdt) elseif n then ground_tick(st, now, n * E.TICK, n) else ground_tick(st, now, mdt) end
+			end
 		end
 	end
 	local og = (st.onground and st.groundflag) and true or false
@@ -3887,6 +3959,9 @@ local function npc_frame(now)
 				if st.rest_from then step, st.rest_from = now - st.rest_from, nil end
 				if now >= st.next_think and turns > 0 then
 					turns = turns - 1
+					-- Its animation goes on when it thinks, as on stock, and the clients fill in what is between.
+					anim_tick(st, st.anim_dt or 0)
+					st.anim_dt = 0
 					st.next_think = now + 0.1
 					st.think_dt, st.last_think = now - (st.last_think or now - 0.1), now
 					-- Without its AI, an NPC still moves on the spot.
@@ -3901,7 +3976,7 @@ local function npc_frame(now)
 					local ok, err = pcall(npc_tick, st, now, min(step, 0.1))
 					if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
 				end
-				anim_tick(st, step)
+				st.anim_dt = (st.anim_dt or 0) + step
 			end
 		elseif auto_advance(st, dt) then
 			if st.autoadv then anim_tick(st, dt) else st.autoadv = true end
@@ -4526,7 +4601,7 @@ function EntityMeta:ResetSequence(seq)
 	st.actkey = nil
 	local loops = st.loops
 	if not loops then
-		st.cycle = 0
+		st.cycle, st.anim_dt = 0, 0
 		setprop(st.idx, "m_flCycle", 0)
 		E.setint(st.idx, "animtime", 0)
 	end
@@ -4568,7 +4643,7 @@ function EntityMeta:SetCycle(c)
 	c = tonumber(c) or 0
 	if c - c ~= 0 then c = 0 end -- neither infinite nor NaN
 	local st = anim_of(self)
-	if st then st.cycle = c st.seqdone = false end
+	if st then st.cycle, st.anim_dt, st.seqdone = c, 0, false end
 	setprop(i, "m_flCycle", c)
 	E.setint(i, "animtime", 0)
 end

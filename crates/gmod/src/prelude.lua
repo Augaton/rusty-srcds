@@ -682,6 +682,11 @@ end
 
 __lemni_isvec = isvec
 __lemni_isang = isang
+-- What util.TableToJSON writes for a vector (true) or an angle (false); nothing for any other value.
+function __lemni_vecparts(v)
+	if isvec(v) then return true, v.x, v.y, v.z end
+	if isang(v) then return false, v.p, v.y, v.r end
+end
 __lemni_vec = V
 __lemni_ang = A
 
@@ -747,20 +752,5 @@ do
 		run(ev, ...)
 		local ok, a, b, c, d, e, f = xpcall(hook.Call, __lemni_errhandler, ev, gmod and gmod.GetGamemode and gmod.GetGamemode() or GAMEMODE, ...)
 		if ok then return a, b, c, d, e, f end
-	end
-end
-do
-	local tremove = table.remove
-	function table.remove(t, pos)
-		if pos == nil and rawtype(t) == "table" then
-			local len = #t
-			if len ~= 0 then
-				local old = t[len]
-				t[len] = nil
-				return old
-			end
-			return
-		end
-		return tremove(t, pos)
 	end
 end
