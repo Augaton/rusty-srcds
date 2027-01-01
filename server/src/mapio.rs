@@ -194,6 +194,7 @@ impl Server {
             tracing::warn!("player template decode failed: {e}");
             return;
         }
+        crate::game::first_player_values(&mut w, 1);
         let Some(mut t) = w.ents[1].take() else { return };
         let flat = &g.world.reg.classes[t.class].flat;
         for (i, p) in flat.iter().enumerate() {

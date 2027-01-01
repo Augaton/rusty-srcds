@@ -1689,6 +1689,11 @@ E.CHILDREN = {}
 E.BORN = {}
 __lemni_born = E.BORN
 function __lemni_remove_pending()
+	local c = E.CLEANUP
+	if c then
+		E.CLEANUP = nil
+		xpcall(E.clean_up, __lemni_errhandler, c[1], c[2], c[3])
+	end
 	local rounds = 0
 	while #E.RMPEND > 0 and rounds < 64 do
 		rounds = rounds + 1
@@ -2145,7 +2150,7 @@ local function first_ammo(w, ply, noAmmo)
 					if slot == 1 then w:SetClip1(clip) else w:SetClip2(clip) end
 					reserve = default - clip
 				end
-				if id > 0 and reserve > 0 and ply:IsPlayer() then ply:GiveAmmo(reserve, id, true) end
+				if id > 0 and reserve > 0 and ply:IsPlayer() then ply:GiveAmmo(reserve, id) end
 			end
 		end
 	end
@@ -3419,11 +3424,12 @@ local function player_die(ply, dmg)
 	local inflictor = dmg:GetInflictor()
 	if not IsValid(attacker) and attacker ~= game.GetWorld() then attacker = ply end
 	if not IsValid(inflictor) and inflictor ~= game.GetWorld() then inflictor = attacker end
-	local active = ply:GetActiveWeapon()
 	E.setint(i, "die", 1)
 	state(ply).poison = nil
 	if __lemni_physgun_drop then __lemni_physgun_drop(ply, false) end
 	__lemni_prun("DoPlayerDeath", ply, attacker, dmg)
+	-- Only now: a game mode such as TTT drops the weapon in that hook, and it stays on the ground.
+	local active = ply:GetActiveWeapon()
 	if bit.band(dmg:GetDamageType(), 67108864) ~= 0 then -- DMG_DISSOLVE
 		local body = ply:GetRagdollEntity()
 		if IsValid(body) then body:Dissolve(0, 0, Vector(0, 0, 0)) end
@@ -3978,7 +3984,7 @@ function PlayerMeta:GetWeaponColor() local a, b, c = E.get(IDX[self] or 0, "prop
 function PlayerMeta:IsDrivingEntity() return false end
 function PlayerMeta:GetDrivingEntity() return NULL end
 function PlayerMeta:SetAvoidPlayers(b) state(self).avoid = b end
-function PlayerMeta:GetAvoidPlayers() local s = STATE[self] return s == nil or s.avoid ~= false end
+function PlayerMeta:GetAvoidPlayers() local s = STATE[self] return s ~= nil and s.avoid == true end
 function PlayerMeta:SetNoCollideWithTeammates(b) state(self).nocollideteam = b end
 function PlayerMeta:GetNoCollideWithTeammates() local s = STATE[self] return s ~= nil and s.nocollideteam == true end
 function PlayerMeta:ShouldDropWeapon(b) self.m_bDropWeapon = b and true or false end
@@ -4201,6 +4207,17 @@ function __lemni_cleanup_map(dontSend, filters)
 		end
 	end
 end
+function E.clean_up(dontSend, filters, callback)
+	__lemni_prun("PreCleanupMap")
+	__lemni_cleanup_map(dontSend, filters)
+	__lemni_prun("PostCleanupMap")
+	if callback then callback() end
+end
+-- `game.CleanUpMap`. With a callback, the cleanup waits for the end of the timers; until then no other call counts.
+function __lemni_cleanup(dontSend, filters, callback)
+	if E.CLEANUP then return end
+	if callback then E.CLEANUP = { dontSend, filters, callback } else E.clean_up(dontSend, filters) end
+end
 
 local function v3(v) if not v then return nil end return { v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0 } end
 local function a3(a) if not a then return nil end return { a.p or a[1] or 0, a.y or a[2] or 0, a.r or a[3] or 0 } end
@@ -4227,9 +4244,11 @@ function E.resolve_sound(ent, name, level, pitch, volume, channel)
 	end
 	return wave, ch, vol, pit, lvl
 end
-function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flags, dsp, targets)
+-- `given` holds the channel, the volume, the level and the pitch that replace those of a sound script.
+function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flags, dsp, targets, given)
 	local w, ch, vol, pit, lvl = E.resolve_sound(eobj, name, level, pitch, volume, channel)
 	if not w then return end
+	if given then ch, vol, lvl, pit = given[1] or ch, given[2] or vol, given[3] or lvl, given[4] or pit end
 	local t = { Ambient = false, Channel = ch, DSP = dsp, Entity = eobj, Flags = flags, OriginalSoundName = name, Pitch = pit, SoundLevel = lvl, SoundName = w, SoundTime = 0, Volume = vol }
 	if pos then t.Pos = Vector(pos[1], pos[2], pos[3]) end
 	local r = __lemni_prun("EntityEmitSound", t)
@@ -4244,22 +4263,29 @@ function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flag
 	end
 	E.sound({ name = w, entity = ent, origin = pos, level = lvl, pitch = pit, volume = vol, channel = ch, flags = flags, dsp = dsp, targets = targets })
 end
+-- The sounds of a weapon come from whoever carries it, on the channel of weapons (1).
+local function sounds_from(w)
+	local owner = w:GetOwner()
+	return IsValid(owner) and owner or w
+end
 function EntityMeta:EmitSound(name, level, pitch, volume, channel, flags, dsp, filter)
 	local i = IDX[self]
 	if not i or i < 0 then return end
-	local c = self:GetClass()
-	E.SNDPRED = self:IsWeapon() or c == "predicted_viewmodel" or c == "viewmodel"
-	E.emit_hooked(tostring(name or ""), i, self, nil, tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or -1, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter))
+	local c, weapon, from = self:GetClass(), self:IsWeapon(), self
+	if weapon then from = sounds_from(self) end
+	E.SNDPRED = weapon or c == "predicted_viewmodel" or c == "viewmodel"
+	E.emit_hooked(tostring(name or ""), IDX[from], from, nil, tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or weapon and 1 or -1, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter))
 	E.SNDPRED = nil
 end
 function EntityMeta:StopSound(name)
 	local i = IDX[self]
 	if not i or i < 0 then return end
 	E.sound({ name = tostring(name or ""), entity = i, flags = 4, volume = 0, level = 0, channel = -1 })
+	if self:IsWeapon() then E.sound({ name = tostring(name or ""), entity = IDX[sounds_from(self)], flags = 4, volume = 0, level = 0, channel = 1 }) end
 end
 function EmitSound(name, pos, ent, channel, volume, level, flags, pitch, dsp, filter)
 	local ei = tonumber(ent) or 0
-	E.emit_hooked(tostring(name or ""), ei, ei == 0 and game.GetWorld() or Entity(ei), v3(pos), tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or 0, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter))
+	E.emit_hooked(tostring(name or ""), ei, ei == 0 and game.GetWorld() or Entity(ei), v3(pos), tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or 0, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter), { tonumber(channel), tonumber(volume), tonumber(level), tonumber(pitch) })
 end
 function EmitSentence() end
 sound = sound or {}
@@ -5290,19 +5316,19 @@ end
 local function mvset(key) return function(self, v) local i = IDX[self] if i and i > 0 then E.MVGEN = E.MVGEN + 1 E.PSG = E.PSG + 1 E.setnum(i, key, tonumber(v) or 0) end end end
 local function mvget(key, d) return function(self) local i = IDX[self] if not i or i <= 0 then return d end return E.pstat(self, key, d) end end
 PlayerMeta.SetWalkSpeed, PlayerMeta.GetWalkSpeed = mvset("speed_walk"), mvget("speed_walk", 200)
-PlayerMeta.SetRunSpeed, PlayerMeta.GetRunSpeed = mvset("speed_run"), mvget("speed_run", 400)
+PlayerMeta.SetRunSpeed, PlayerMeta.GetRunSpeed = mvset("speed_run"), mvget("speed_run", 320)
 PlayerMeta.SetSlowWalkSpeed, PlayerMeta.GetSlowWalkSpeed = mvset("speed_slowwalk"), mvget("speed_slowwalk", 100)
-PlayerMeta.SetCrouchedWalkSpeed, PlayerMeta.GetCrouchedWalkSpeed = mvset("speed_crouch"), mvget("speed_crouch", 0.3)
-PlayerMeta.SetJumpPower, PlayerMeta.GetJumpPower = mvset("jumppower"), mvget("jumppower", 200)
+PlayerMeta.SetCrouchedWalkSpeed, PlayerMeta.GetCrouchedWalkSpeed = mvset("speed_crouch"), mvget("speed_crouch", 0.6)
+PlayerMeta.SetJumpPower, PlayerMeta.GetJumpPower = mvset("jumppower"), mvget("jumppower", 160)
 PlayerMeta.SetLaggedMovementValue, PlayerMeta.GetLaggedMovementValue = mvset("laggedmove"), mvget("laggedmove", 1)
 function PlayerMeta:SetMaxSpeed(v) self:SetRunSpeed(v) end
 function PlayerMeta:GetMaxSpeed() local i = IDX[self] local v = i and E.get(i, "prop:m_flMaxspeed") return tonumber(v) or self:GetWalkSpeed() end
 function PlayerMeta:SetLadderClimbSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fLadderSpeed", tonumber(v) or 200) end end
 function PlayerMeta:GetLadderClimbSpeed() return num(self, "prop:m_fLadderSpeed", 200) end
 function PlayerMeta:SetDuckSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fDuckSpeed", tonumber(v) or 0.1) end end
-function PlayerMeta:GetDuckSpeed() return num(self, "prop:m_fDuckSpeed", 0.1) end
+function PlayerMeta:GetDuckSpeed() return num(self, "prop:m_fDuckSpeed", 0.3) end
 function PlayerMeta:SetUnDuckSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fUnDuckSpeed", tonumber(v) or 0.1) end end
-function PlayerMeta:GetUnDuckSpeed() return num(self, "prop:m_fUnDuckSpeed", 0.1) end
+function PlayerMeta:GetUnDuckSpeed() return num(self, "prop:m_fUnDuckSpeed", 0.2) end
 function PlayerMeta:SetStepSize(v) local i = IDX[self] if i then E.setnum(i, "prop:m_StepSize", tonumber(v) or 18) E.setnum(i, "prop:m_flStepSize", tonumber(v) or 18) end end
 function PlayerMeta:GetStepSize() return num(self, "prop:m_StepSize", 18) end
 function EntityMeta:SetGravity(v) local i = IDX[self] if not i or i < 0 then return end if self:IsPlayer() then E.setnum(i, "gravityscale", tonumber(v) or 1) else state(self).gravity = tonumber(v) or 1 end end

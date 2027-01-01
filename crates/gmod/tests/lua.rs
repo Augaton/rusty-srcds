@@ -5581,3 +5581,203 @@ fn forces_act_on_the_object_that_lua_gives() {
     }
     assert!(e.run::<bool>("return UPRIGHT()"), "keep upright has its object");
 }
+
+/// TTT and DarkRP drop the weapon of a dead player in `DoPlayerDeath`. It stays on the ground, and only what the player
+/// still holds then goes with them.
+#[test]
+fn a_weapon_dropped_by_the_hook_of_a_death_stays() {
+    let _alone = alone();
+    let e = env("dropped_at_death", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, PM = __lemni_int, __lemni_metas.Player
+        local E, active, gone = I.E, NULL, {}
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        E.serial, E.setint, E.alive_i = function() return 1 end, function() return true end, function() return true end
+        E.next_weapon = function() end
+        E.util_remove = function(e) gone[#gone + 1] = e:GetClass() end
+        local ply = __lemni_ent(1, 1, "player")
+        local gun, knife = __lemni_ent(300, 1, "gun"), __lemni_ent(301, 1, "knife")
+        for _, name in ipairs({ "SetMoveType", "RemoveFlags" }) do PM[name] = function() end end
+        PM.GetActiveWeapon, PM.Health, PM.Alive = function() return active end, function() return 0 end, function() return false end
+        PM.IsPlayer, PM.HasGodMode, PM.Armor = function() return true end, function() return false end, function() return 0 end
+        function DIE(next)
+            active, gone = gun, {}
+            hook = { Call = function(event) if event == "DoPlayerDeath" and next then active = next == "knife" and knife or NULL end end }
+            local d = DamageInfo()
+            d:SetDamage(100)
+            ply:TakeDamageInfo(d)
+            return table.concat(gone, " ")
+        end
+        "#,
+    );
+    for (next, gone) in [("nil", "gun"), ("'nothing'", ""), ("'knife'", "knife")] {
+        assert_eq!(e.run::<String>(&format!("return DIE({next})")), gone, "in hand after the hook: {next}");
+    }
+}
+
+/// Recorded on the stock server: with a callback, `game.CleanUpMap` only notes what to do. The cleanup comes after the
+/// timers, and the calls made in the meantime do not count.
+#[test]
+fn a_cleanup_with_a_callback_waits_for_the_end_of_the_timers() {
+    let _alone = alone();
+    let e = env("cleanup_later", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    e.run::<()>(
+        r#"
+        local seen = {}
+        function told(event) seen[#seen + 1] = event end
+        function events() local s = table.concat(seen, ", ") seen = {} return s end
+        hook = { Call = function(event) told(event) end }
+        "#,
+    );
+    ienv.set("__lemni_cleanup_map", e.run::<mlua::Function>("return function(_, filters) told('without ' .. table.concat(filters or { 'filter' }, ' ')) end")).unwrap();
+    let after_timers = || {
+        e.rt.call_global("__lemni_remove_pending", ()).unwrap();
+        e.run::<String>("return events()")
+    };
+    let call = |src: &str| e.run::<String>(&format!("{src} return events()"));
+    assert_eq!(call("game.CleanUpMap()"), "PreCleanupMap, without filter, PostCleanupMap");
+    assert_eq!(after_timers(), "");
+    assert_eq!(call("game.CleanUpMap(false, { 'a' }, function() told('done') end)"), "");
+    assert_eq!(call("game.CleanUpMap(false, { 'b' }, function() told('never') end) game.CleanUpMap()"), "");
+    assert_eq!(after_timers(), "PreCleanupMap, without a, PostCleanupMap, done");
+    assert_eq!(after_timers(), "");
+    assert_eq!(call("game.CleanUpMap(false, {}, function() told('first') game.CleanUpMap(false, {}, function() told('second') end) end)"), "");
+    assert!(after_timers().ends_with("PostCleanupMap, first"));
+    assert!(after_timers().ends_with("PostCleanupMap, second"));
+    assert_eq!(call("game.CleanUpMap(false, {}, function() error('broken') end)"), "");
+    after_timers();
+    assert_eq!(call("game.CleanUpMap()"), "PreCleanupMap, without filter, PostCleanupMap", "a broken callback holds nothing back");
+}
+
+/// Recorded on the stock server with the hook `EntityEmitSound`.
+#[test]
+fn the_sounds_of_a_weapon_come_from_its_owner() {
+    let _alone = alone();
+    let e = env("weapon_sounds", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        local sent, owner = {}, NULL
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        I.E.serial = function() return 1 end
+        -- As for a file: a channel that is not given is 0.
+        I.E.soundres = function(name, level, pitch, volume, channel) return name, math.max(channel, 0), volume, pitch, level end
+        I.E.sound = function(t) sent[#sent + 1] = (t.flags == 4 and "stop " or "") .. t.entity .. " on " .. t.channel end
+        EM.GetOwner = function() return owner end
+        EM.IsWeapon = function(e) return e:GetClass() == "gun" end
+        hook = { Call = function(event, _, t) if event == "EntityEmitSound" then sent[#sent + 1] = t.Entity:GetClass() end end }
+        EM.EmitGlobal = function(e, name) EmitSound(name, Vector(), e:EntIndex()) end
+        local who = { player = __lemni_ent(1, 1, "player"), gun = __lemni_ent(300, 1, "gun"), box = __lemni_ent(301, 1, "box"), nobody = NULL }
+        function SOUND(what, by, method, ...)
+            sent, owner = {}, who[by]
+            who[what][method](who[what], "a.wav", ...)
+            return table.concat(sent, ", ")
+        end
+        "#,
+    );
+    for (call, sent) in [
+        ("'gun', 'player', 'EmitSound'", "player, 1 on 1"),
+        ("'gun', 'player', 'EmitSound', 75, 100, 1, 6", "player, 1 on 6"),
+        ("'gun', 'nobody', 'EmitSound'", "gun, 300 on 1"),
+        ("'box', 'player', 'EmitSound'", "box, 301 on 0"),
+        // Here the channel of the weapon itself: the caller names the entity.
+        ("'gun', 'player', 'EmitGlobal'", "gun, 300 on 0"),
+        // A sound can have begun before somebody took the weapon.
+        ("'gun', 'player', 'StopSound'", "stop 300 on -1, stop 1 on 1"),
+        ("'box', 'player', 'StopSound'", "stop 301 on -1"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return SOUND({call})")), sent, "{call}");
+    }
+    // Each value given to the global function replaces that of a sound script.
+    e.run::<()>(
+        r#"
+        local I, last = __lemni_int
+        I.E.soundres = function() return "a.wav", 4, 0.5, 90, 80 end
+        I.E.sound = function(t) last = t.channel .. " " .. t.volume .. " " .. t.level .. " " .. t.pitch end
+        function SCRIPT(...) EmitSound("script", Vector(), 0, ...) return last end
+        "#,
+    );
+    for (given, sent) in [("", "4 0.5 80 90"), ("0", "0 0.5 80 90"), ("nil, 1", "4 1 80 90"), ("nil, nil, 75", "4 0.5 75 90"), ("nil, nil, nil, 0, 100", "4 0.5 80 100")] {
+        assert_eq!(e.run::<String>(&format!("return SCRIPT({given})")), sent, "{given}");
+    }
+}
+
+/// The reserve that comes with a new weapon is heard, once for each kind of ammunition, as on the stock server.
+#[test]
+fn the_ammunition_of_a_new_weapon_is_heard() {
+    let _alone = alone();
+    let e = env("new_weapon_ammo", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, PM, EM = __lemni_int, __lemni_metas.Player, __lemni_metas.Entity
+        local heard = {}
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        I.E.serial, I.E.setint = function() return 1 end, function() return true end
+        I.E.swep_ammo_type = function(_, slot) return slot end
+        GetConVarNumber = function() return 9999 end -- the most of each kind
+        PM.IsPlayer, PM.GetAmmoCount, PM.SetAmmo = function() return true end, function() return 0 end, function(_, n, id) heard[#heard + 1] = n .. " of " .. id end
+        PM.EmitSound = function(_, name) heard[#heard + 1] = name:match("[^.]+$") end
+        EM.SetClip1, EM.SetClip2 = function() end, function() end
+        local ply, gun = __lemni_ent(1, 1, "player"), __lemni_ent(300, 1, "gun")
+        function TAKE(first, second, without)
+            heard = {}
+            I.TABLES[gun] = { Primary = { ClipSize = 10, DefaultClip = first }, Secondary = { ClipSize = -1, DefaultClip = second } }
+            I.state(gun).load_default_ammo = { true, true }
+            I.E.first_ammo(gun, ply, without)
+            return table.concat(heard, ", ")
+        end
+        "#,
+    );
+    for (take, heard) in [
+        ("30, 2", "AmmoPickup, 20 of 1, AmmoPickup, 2 of 2"),
+        ("30, -1", "AmmoPickup, 20 of 1"),
+        ("10, -1", ""),
+        ("30, 2, true", ""),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return TAKE({take})")), heard, "{take}");
+    }
+}
+
+/// Recorded on the stock server with thirteen ways to lose a weapon: a dead player takes the best weapon again, even the one
+/// that has just been removed. Their hands are empty when it is gone.
+#[test]
+fn a_dead_player_takes_the_best_weapon_even_removed() {
+    let _alone = alone();
+    let e = env("best_weapon_left", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    e.rt.lua.globals().set("E", ienv.get::<mlua::Table>("__lemni_int").unwrap().get::<mlua::Value>("E").unwrap()).unwrap();
+    e.run::<()>(
+        r#"
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        local function gun(name, weight, marked)
+            return FAKE({ name = name, GetWeight = function() return weight end, IsMarkedForDeletion = function() return marked end, HasAmmo = function() return true end, GetOwner = function() return NULL end, IsWeapon = function() return true end })
+        end
+        guns = { light = gun("light", 3), best = gun("best", 5), removed = gun("removed", 5, true), none = gun("none", -1) }
+        function LEFT(...)
+            local list, taken = {}, "nothing"
+            for i, name in ipairs({ ... }) do list[i] = guns[name] end
+            SELECTED = function(w) taken = w.name end
+            E.next_weapon(FAKE({ GetWeapons = function() return list end, GetActiveWeapon = function() return NULL end, IsPlayer = function() return true end }))
+            return taken
+        end
+        "#,
+    );
+    ienv.set("__lemni_select_weapon_raw", e.run::<mlua::Function>("return function(_, w) SELECTED(w) end")).unwrap();
+    for (left, taken) in [("'light', 'best'", "best"), ("'light', 'removed'", "removed"), ("'removed'", "removed"), ("'light', 'none'", "light"), ("'none'", "nothing"), ("", "nothing")] {
+        assert_eq!(e.run::<String>(&format!("return LEFT({left})")), taken, "{left}");
+    }
+}

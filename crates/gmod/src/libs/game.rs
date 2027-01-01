@@ -586,20 +586,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         Ok(())
     })?)?;
     game.set("CleanUpMap", lua.create_function(|lua, (dont_send, filters, callback): (Option<bool>, Option<Table>, Option<Function>)| {
-        let g = lua.globals();
-        let hook: Option<Table> = g.get("hook").ok();
-        let run: Option<Function> = hook.and_then(|h| h.get("Run").ok());
-        if let Some(r) = &run {
-            r.call::<()>("PreCleanupMap")?;
-        }
-        crate::ienv(lua).get::<Function>("__lemni_cleanup_map")?.call::<()>((dont_send.unwrap_or(false), filters))?;
-        if let Some(r) = &run {
-            r.call::<()>("PostCleanupMap")?;
-        }
-        if let Some(cb) = callback {
-            cb.call::<()>(())?;
-        }
-        Ok(())
+        crate::ienv(lua).get::<Function>("__lemni_cleanup")?.call::<()>((dont_send.unwrap_or(false), filters, callback))
     })?)?;
 
     let res = get_or_create(lua, "resource")?;

@@ -242,7 +242,7 @@ pub struct PlayerSpeeds {
 
 impl Default for PlayerSpeeds {
     fn default() -> Self {
-        Self { walk: 200.0, run: 400.0, slow_walk: 100.0, crouched_mul: 0.3, jump_power: 200.0 }
+        Self { walk: 200.0, run: 320.0, slow_walk: 100.0, crouched_mul: 0.6, jump_power: 160.0 }
     }
 }
 
@@ -1603,7 +1603,8 @@ mod tests {
             list.push(Solid { mins, maxs: [mins[0] + 8.0 + rnd(60.0), mins[1] + 8.0 + rnd(60.0), mins[2] + 4.0 + rnd(60.0)], brush: None, id, shape: None, phys: id % 2 == 0 });
         }
         let all = Solids::from(list);
-        let (s, speeds) = (Settings::default(), PlayerSpeeds::default());
+        // The speeds of the sandbox: with more height and way, the players meet more solids.
+        let (s, speeds) = (Settings::default(), PlayerSpeeds { run: 400.0, crouched_mul: 0.3, jump_power: 200.0, ..Default::default() });
         let plain = Mover::new(&cm, s).with_extra(&floor).with_solids(&all, 1);
         let mut touched = 0;
         for player in 0..40 {
@@ -1635,8 +1636,8 @@ mod tests {
     }
 
     fn cm() -> Option<CollisionModel> {
-        let p = "garrysmod/maps/gm_flatgrass.bsp";
-        let b = bsp::Bsp::open(p).ok()?;
+        let game = std::env::var("GMOD_DIR").unwrap_or_else(|_| "garrysmod".into());
+        let b = bsp::Bsp::open(format!("{game}/maps/gm_flatgrass.bsp")).ok()?;
         CollisionModel::from_bsp(&b).ok()
     }
 
@@ -1651,7 +1652,8 @@ mod tests {
             m.run(&mut st, &cmd, &sp, 0.015);
         }
         assert!(st.on_ground(), "{st:?}");
-        assert!((st.origin[2] - -12288.0).abs() < 0.1, "{st:?}");
+        // Who falls stands as soon as the ground is less than 2 units below, as on stock.
+        assert!((-12288.0..-12286.0).contains(&st.origin[2]), "{st:?}");
         cmd.forwardmove = 10000.0;
         for _ in 0..66 {
             m.run(&mut st, &cmd, &sp, 0.015);
@@ -1661,7 +1663,7 @@ mod tests {
         cmd.buttons = IN_JUMP;
         m.run(&mut st, &cmd, &sp, 0.015);
         assert!(!st.on_ground());
-        assert!(st.velocity[2] > 150.0);
+        assert!((st.velocity[2] - 146.5).abs() < 0.1, "the first tick of a jump on stock: {}", st.velocity[2]);
         cmd.buttons = 0;
         for _ in 0..100 {
             m.run(&mut st, &cmd, &sp, 0.015);

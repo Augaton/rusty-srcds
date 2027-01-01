@@ -647,7 +647,7 @@ local function next_best(ply, cur)
 	end
 	local best, bw = nil, -1
 	for _, w in ipairs(ply:GetWeapons()) do
-		if IsValid(w) and not w:IsMarkedForDeletion() and not (IsValid(cur) and not allows_to(w)) then
+		if IsValid(w) and not (IsValid(cur) and not allows_to(w)) then
 			local wt = weight_of(w)
 			if wt > -1 and wt == cw and w ~= cur then
 				if can_switch_to(ply, w) then return w end
@@ -659,6 +659,7 @@ local function next_best(ply, cur)
 	return best
 end
 -- Somebody who lost the weapon in their hands takes the best that is left (CBaseCombatCharacter::SwitchToNextBestWeapon).
+-- As on stock, a dead player can take again the one that has just been removed: their hands are empty when it is gone.
 function E.next_weapon(ply)
 	local best = next_best(ply, nil)
 	if IsValid(best) then __lemni_select_weapon_raw(ply, best) end
@@ -3030,16 +3031,16 @@ function __lemni_engine_equip(w, ply, noammo)
 		return
 	end
 	if D.clip1 == -1 then
-		if D.def1 > 0 and a1 > 0 then ply:GiveAmmo(D.def1, a1, true) end
+		if D.def1 > 0 and a1 > 0 then ply:GiveAmmo(D.def1, a1) end
 	elseif D.def1 > D.clip1 then
 		w:SetClip1(D.clip1)
-		if a1 > 0 then ply:GiveAmmo(D.def1 - D.clip1, a1, true) end
+		if a1 > 0 then ply:GiveAmmo(D.def1 - D.clip1, a1) end
 	end
 	if D.clip2 == -1 then
-		if D.def2 > 0 and a2 > 0 then ply:GiveAmmo(D.def2, a2, true) end
+		if D.def2 > 0 and a2 > 0 then ply:GiveAmmo(D.def2, a2) end
 	elseif D.def2 > D.clip2 then
 		w:SetClip2(D.clip2)
-		if a2 > 0 then ply:GiveAmmo(D.def2 - D.clip2, a2, true) end
+		if a2 > 0 then ply:GiveAmmo(D.def2 - D.clip2, a2) end
 	end
 end
 -- Their default ammunition is in them from the start.

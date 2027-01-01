@@ -1600,10 +1600,8 @@ impl Engine for GameEngine {
             Some(entry) => {
                 let mut rng = soundscript::Rng::new(rand::random::<u32>());
                 let r = entry.resolve(&mut rng)?;
-                let ch = if channel >= 0 && entry.channel == 0 { channel } else { r.channel };
-                let _ = volume;
                 let vol = (r.volume * 2048.0).floor() / 2048.0;
-                Some((r.wave.clone(), ch, vol, r.pitch as f32, r.soundlevel as f32))
+                Some((r.wave.clone(), r.channel, vol, r.pitch as f32, r.soundlevel as f32))
             }
             // Without a file name it is the name of a script, and there is none.
             None => {
@@ -2265,12 +2263,15 @@ impl Game {
     pub fn spawn_player_core(&mut self, slot: usize, t: &world::Ent, _tick: i32) {
         let idx = slot + 1;
         self.world.clone_entity(t, idx);
+        let model = self.precache(TABLE_MODELPRECACHE, "models/player.mdl");
+        self.world.set(idx, "m_nModelIndex", Value::Int(model));
         self.world.set(idx, "m_iMaxHealth", Value::Int(0));
         self.world.set(idx, "m_iHealth", Value::Int(0));
         self.classnames.insert(idx, "player".into());
         let spawn = if self.spawns.is_empty() { ([0.0, 0.0, 64.0], 0.0) } else { self.spawns[(rand::random::<u32>() as usize) % self.spawns.len()] };
         if let Some(Some(p)) = self.players.get_mut(slot) {
             p.mv = movement::MoveState { origin: spawn.0, tick_base: 0, hulls: p.mv.hulls, ..Default::default() };
+            p.speeds = Default::default();
             p.viewangles = [0.0, spawn.1, 0.0];
             p.last_cmd = 0;
         }
@@ -2450,6 +2451,19 @@ impl Game {
     }
 }
 
+/// The player of the recorded connection was in the sandbox. This gives back what a player has before any game mode
+/// touches it: no ammunition, no team, and the speeds of the engine.
+pub fn first_player_values(w: &mut World, idx: usize) {
+    for name in (0..).map_while(ammo_prop) {
+        w.set(idx, name, Value::Int(0));
+    }
+    let speeds = movement::PlayerSpeeds::default();
+    for (name, v) in [("m_fSprintSpeed", speeds.run), ("m_fCrouchedWalkSpeed", speeds.crouched_mul), ("m_JumpPower", speeds.jump_power), ("m_fDuckSpeed", 0.3), ("m_fUnDuckSpeed", 0.2)] {
+        w.set(idx, name, Value::Float(v));
+    }
+    w.set(idx, "m_iTeamNum", Value::Int(0));
+}
+
 fn ammo_prop(n: usize) -> Option<&'static str> {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| (0..=u8::MAX).map(|i| format!("m_iAmmo.{i:03}")).collect()).get(n).map(|s| s.as_str())
@@ -2506,5 +2520,47 @@ mod tests {
         let g = engine.0.lock();
         let now = ["m_nSolidType", "m_usSolidFlags", "m_CollisionGroup"].map(|name| g.world.get(1, name).cloned());
         assert_eq!(now, [2, 16, 5].map(|v| Some(Value::Int(v))));
+    }
+
+    /// Recorded on the stock server: the values that a caller gives are for files only.
+    #[test]
+    fn a_sound_script_keeps_its_own_values() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(World::new(Arc::new(reg)), 1);
+        g.sounds.add(soundscript::SoundEntry::new("test.auto").with_channel(0).with_volume(0.5, 0.5).with_pitch(90.0, 90.0).with_level(80.0, 80.0).with_wave("a.wav"));
+        let engine = GameEngine(Arc::new(Mutex::new(g)));
+        let resolve = |name: &str| engine.sound_resolve(name, 60.0, 110.0, 0.7, 3);
+        assert_eq!(resolve("test.auto"), Some(("a.wav".into(), 0, 0.5, 90.0, 80.0)));
+        assert_eq!(resolve("a.wav"), Some(("a.wav".into(), 3, 0.7, 110.0, 60.0)));
+        assert_eq!(resolve("test.missing"), None);
+    }
+
+    /// The recorded player had the ammunition, the team and the speeds of the sandbox, and every new player got them.
+    #[test]
+    fn a_new_player_has_nothing_of_the_recorded_one() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(World::new(Arc::new(reg)), 1);
+        let class = g.world.class_index("CGMOD_Player").unwrap();
+        g.world.spawn_at(1, class, None);
+        let floats = [("m_fSprintSpeed", 320.0), ("m_fCrouchedWalkSpeed", 0.6), ("m_JumpPower", 160.0), ("m_fDuckSpeed", 0.3), ("m_fUnDuckSpeed", 0.2)];
+        for (name, _) in floats {
+            assert!(g.world.set(1, name, Value::Float(1.0)), "{name}");
+        }
+        for name in ["m_iAmmo.001", "m_iAmmo.255", "m_iTeamNum"] {
+            assert!(g.world.set(1, name, Value::Int(5)), "{name}");
+        }
+        first_player_values(&mut g.world, 1);
+        let template = g.world.ents[1].take().unwrap();
+        let mut slot = PlayerSlot::new(Default::default());
+        slot.speeds.run = 999.0;
+        g.players[0] = Some(slot);
+        g.spawn_player_core(0, &template, 0);
+        for (name, v) in floats {
+            assert_eq!(g.world.get(1, name), Some(&Value::Float(v)), "{name}");
+        }
+        for name in ["m_iAmmo.001", "m_iAmmo.255", "m_iTeamNum"] {
+            assert_eq!(g.world.get(1, name), Some(&Value::Int(0)), "{name}");
+        }
+        assert_eq!(g.players[0].as_ref().unwrap().speeds.run, 320.0, "the speeds of the last map are gone");
     }
 }
