@@ -403,9 +403,8 @@ impl JointConstraint<SimdReal, SIMD_WIDTH> {
         limits: &[[SimdReal; 2]; DIM],
         ang_limits: &[AngularLimitParams<SimdReal>; ANG_DIM],
         softness: crate::dynamics::SpringCoefficients<SimdReal>,
-        // `Some` = emit the (2D) angular motor row. Kept out of 3D until the
-        // wide builder gathers per-axis motors.
-        ang_motor: Option<&MotorParameters<SimdReal>>,
+        // `Some` = emit the motor row of that angular axis.
+        ang_motors: &[Option<MotorParameters<SimdReal>>; ANG_DIM],
         out: &mut [Self],
     ) -> usize {
         let dt = SimdReal::splat(params.dt);
@@ -418,25 +417,27 @@ impl JointConstraint<SimdReal, SIMD_WIDTH> {
             &body1.world_com,
             &body2.world_com,
             locked_axes,
-            ang_motor.is_some() || (locked_axes | limit_axes) & JointAxesMask::ANG_AXES.bits() != 0,
+            ang_motors.iter().any(Option::is_some)
+                || (locked_axes | limit_axes) & JointAxesMask::ANG_AXES.bits() != 0,
         );
 
         let mut len = 0;
 
         // Motor rows come first and are orthogonalized in their own group,
         // exactly like the scalar row emission.
-        if let Some(motor_params) = ang_motor {
+        for (axis, motor_params) in ang_motors.iter().enumerate() {
+            let Some(motor_params) = motor_params else { continue };
             out[len] = builder.motor_angular(
                 joint_id,
                 body1,
                 body2,
-                0,
+                axis,
                 motor_params,
-                WritebackId::Motor(DIM),
+                WritebackId::Motor(DIM + axis),
             );
             len += 1;
-            JointConstraintHelper::finalize_constraints(&mut out[..len]);
         }
+        JointConstraintHelper::finalize_constraints(&mut out[..len]);
         let group_start = len;
 
         for i in 0..DIM {

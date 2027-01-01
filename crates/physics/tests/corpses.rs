@@ -115,6 +115,26 @@ impl Doll {
         }
         bodies
     }
+
+    /// How far the two sides of each joint are from one another.
+    fn gaps(&self, w: &PhysWorld, bodies: &[BodyId]) -> Vec<f32> {
+        let ptb = |solid: usize| {
+            let p = self.phy.solid_params(solid).unwrap();
+            let p = &self.mdl.bones.iter().find(|b| b.name.eq_ignore_ascii_case(&p.name)).unwrap().pose_to_bone;
+            [[p[0], p[1], p[2], p[3]], [p[4], p[5], p[6], p[7]], [p[8], p[9], p[10], p[11]]]
+        };
+        let gap = |rc: &physics::RagdollConstraint| {
+            let (pa, ch) = (rc.parent as usize, rc.child as usize);
+            let c2a = mdl::anim::concat(&ptb(pa), &invert(&ptb(ch)));
+            let (o, [x, y, z, r]) = (w.get_pos(bodies[pa]).unwrap(), w.get_quat(bodies[pa]).unwrap());
+            let v = [c2a[0][3], c2a[1][3], c2a[2][3]];
+            let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];
+            let q = [v[0] + r * t[0] + y * t[2] - z * t[1], v[1] + r * t[1] + z * t[0] - x * t[2], v[2] + r * t[2] + x * t[1] - y * t[0]];
+            let c = w.get_pos(bodies[ch]).unwrap();
+            (0..3).map(|k| (o[k] + q[k] - c[k]).powi(2)).sum::<f32>().sqrt()
+        };
+        self.phy.ragdoll_constraints.iter().map(gap).collect()
+    }
 }
 
 fn world(fs: &vfs::Vfs) -> PhysWorld {
@@ -150,4 +170,113 @@ fn corpses_fall_where_they_are_and_come_to_rest() {
     }
     let awake: Vec<&str> = (0..16).filter(|i| all[*i].iter().any(|b| !w.is_asleep(*b))).map(|i| models[i % 8]).collect();
     assert!(awake.is_empty(), "still awake after 9 s: {awake:?}");
+}
+
+/// Rapier solves the joints by four when there are enough of them: their friction and their limits must not depend on it.
+#[test]
+fn joints_rub_as_much_alone_as_by_four() {
+    let turned = |pairs: usize, friction: [f32; 3], spin: [f32; 3]| -> Vec<[f32; 4]> {
+        let mut w = PhysWorld::new();
+        w.set_gravity([0.0; 3]);
+        let shape = CollisionShape::cuboid([-4.0, -2.0, -1.0], [4.0, 2.0, 1.0]);
+        let all: Vec<[BodyId; 2]> = (0..pairs)
+            .map(|i| {
+                let y = i as f32 * 100.0;
+                let b = [0.0, 10.0].map(|x| w.add_body_ex(&shape, MotionType::Dynamic, 5.0, [x, y, 0.0], [0.0; 3], 1).unwrap());
+                w.add_ragdoll_joint(RagdollJoint { child: b[1], parent: b[0], parent_frame_pos: [10.0, 0.0, 0.0], parent_frame_quat: [0.0, 0.0, 0.0, 1.0], min_deg: [-40.0, -50.0, 0.0], max_deg: [40.0, 50.0, 0.0], friction, user_data: 1 }).unwrap();
+                w.set_angular_velocity(b[1], spin);
+                b
+            })
+            .collect();
+        for _ in 0..40 {
+            w.step(DT);
+        }
+        all.iter().map(|b| w.get_quat(b[1]).unwrap()).collect()
+    };
+    for friction in [[0.0; 3], [30.0, 30.0, 0.0], [300.0, 0.0, 0.0]] {
+        for spin in [[200.0, 0.0, 0.0], [60.0, 150.0, 0.0]] {
+            let alone = turned(1, friction, spin)[0];
+            for q in turned(9, friction, spin) {
+                let same: f32 = (0..4).map(|k| q[k] * alone[k]).sum::<f32>().abs();
+                assert!(same > 0.9999, "friction {friction:?}, spin {spin:?}: {q:?} by four, {alone:?} alone");
+            }
+        }
+    }
+    let (free, rubs) = (turned(9, [0.0; 3], [60.0, 0.0, 0.0])[0], turned(9, [300.0, 0.0, 0.0], [60.0, 0.0, 0.0])[0]);
+    assert!(rubs[0].abs() < free[0].abs() * 0.8, "friction does not slow the joint: {rubs:?} against {free:?} without");
+}
+
+/// Not a test: the time of a step with fifty corpses that something keeps moving, and how far their joints open.
+/// `cargo test --profile fast -p physics --test corpses -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn cost_of_moving_corpses() {
+    let Some(fs) = fs() else { return };
+    let mut w = world(&fs);
+    let models = ["zombie/classic", "combine_soldier", "humans/group03/male_07", "headcrabclassic", "antlion"];
+    let dolls: Vec<Doll> = models.iter().map(|m| Doll::load(&fs, &format!("models/{m}.mdl")).unwrap()).collect();
+    let n: usize = std::env::var("DOLLS").ok().and_then(|v| v.parse().ok()).unwrap_or(50);
+    let mut seed = 7u32;
+    let mut rnd = |r: f32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * r
+    };
+    let all: Vec<Vec<BodyId>> = (0..n).map(|i| dolls[i % 5].spawn(&mut w, [rnd(500.0), rnd(500.0), 10.0 + i as f32 * 2.0], rnd(180.0), i as u32 + 1)).collect();
+    let (mut spent, mut worst, mut sum, mut count) = (std::time::Duration::ZERO, 0.0f32, 0.0f64, 0u32);
+    for step in 0..1000 {
+        if step % 100 == 0 {
+            for b in all.iter().flatten() {
+                w.wake(*b);
+                w.set_velocity(*b, [rnd(120.0), rnd(120.0), 60.0]);
+            }
+        }
+        let t = std::time::Instant::now();
+        w.step(DT);
+        if step >= 200 {
+            spent += t.elapsed();
+            if step % 10 == 0 {
+                for (i, d) in all.iter().enumerate() {
+                    for gap in dolls[i % 5].gaps(&w, d) {
+                        worst = worst.max(gap);
+                        sum += gap as f64;
+                        count += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("{n} corpses, {} bodies: {:.2} ms per step, joints open by {:.3} in on average and {worst:.2} at most", all.iter().flatten().count(), spent.as_secs_f64() * 1000.0 / 800.0, sum / count as f64);
+}
+
+/// Not a test either: how far the joints open on corpses held by one bone that goes round fast, as with a physics gun.
+#[test]
+#[ignore]
+fn gaps_of_held_corpses() {
+    let Some(fs) = fs() else { return };
+    for speed in [0.0, 300.0, 1000.0] {
+        for m in ["combine_soldier", "humans/group03/male_07", "zombie/classic", "antlion"] {
+            let mut w = world(&fs);
+            let doll = Doll::load(&fs, &format!("models/{m}.mdl")).unwrap();
+            let b = doll.spawn(&mut w, [0.0, 0.0, 400.0], 0.0, 1);
+            let held = *b.last().unwrap();
+            let from = w.get_pos(held).unwrap();
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0, 0);
+            for step in 0..400 {
+                let a = step as f32 * DT * speed / 60.0;
+                let to = [from[0] + 60.0 * a.cos() - 60.0, from[1] + 60.0 * a.sin(), from[2]];
+                let at = w.get_pos(held).unwrap();
+                w.wake(held);
+                w.set_velocity(held, [(to[0] - at[0]) / DT, (to[1] - at[1]) / DT, (to[2] - at[2]) / DT]);
+                w.step(DT);
+                if step >= 100 {
+                    for g in doll.gaps(&w, &b) {
+                        worst = worst.max(g);
+                        sum += g;
+                        n += 1;
+                    }
+                }
+            }
+            println!("{m} held at {speed} in/s: joints open by {:.3} in on average and {worst:.2} at most", sum / n as f32);
+        }
+    }
 }

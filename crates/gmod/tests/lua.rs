@@ -269,7 +269,7 @@ fn tables_that_contain_themselves() {
     assert_eq!(e.run::<String>(r#"return util.TableToJSON({ [1] = "a", [3] = "c" })"#), r#"{"1":"a","3":"c"}"#);
     let back: Vec<String> = e.run(
         r#"local t = util.JSONToTable('{"1":"x","v":"[1 2 3]","a":"{4 5 6}","s":"[1 2]","+2":"y"}')
-        return { t[1], tostring(isvector(t.v) and t.v == Vector(1, 2, 3)), tostring(isangle(t.a) and t.a == Angle(4, 5, 6)), t.s, t["+2"], util.JSONToTable('["[1 2 3]"]', false, true)[1] }"#,
+        return { t[1], tostring(isvector(t.v) and t.v == Vector(1, 2, 3)), tostring(isangle(t.a) and t.a == Angle(4, 5, 6)), t.s, t[2], util.JSONToTable('["[1 2 3]"]', false, true)[1] }"#,
     );
     assert_eq!(back, ["x", "true", "true", "[1 2]", "y", "[1 2 3]"]);
 }
