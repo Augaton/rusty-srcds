@@ -113,6 +113,9 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
         let bodies = unsafe { &*ctx.bodies };
         let mut done = 0;
         let mut local_bouncy = false;
+        // The groups share the step, and only cut it into more or fewer substeps.
+        #[cfg(feature = "dim3")]
+        let step_dt = ctx.groups.first().map_or(0.0, |g| g.dt * g.num_substeps as Real);
         while let Some(claimed) = sync.claim(
             stage,
             &all_chunks,
@@ -160,6 +163,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                         manifold_refs,
                         bodies,
                         solver_bodies,
+                        step_dt,
                         builder,
                         constraint,
                     );
@@ -771,6 +775,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                                     unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
                                     solver_bodies,
                                     step_dt,
+                                    num_substeps,
                                     sweep > 0,
                                 );
                             }
@@ -801,6 +806,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                                 unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
                                 solver_bodies,
                                 step_dt,
+                                num_substeps,
                                 sweep > 0,
                             );
                         }

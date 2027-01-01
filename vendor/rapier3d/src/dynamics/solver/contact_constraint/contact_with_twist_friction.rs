@@ -9,7 +9,7 @@ use crate::dynamics::solver::SolverVel;
 use crate::dynamics::solver::solver_body::SolverBodies;
 use crate::dynamics::solver::solver_contact_graph::ContactRef;
 use crate::dynamics::{IntegrationParameters, MultibodyJointSet, RigidBodySet};
-use crate::geometry::{ContactManifold, SimdSolverContact};
+use crate::geometry::{ContactManifold, SimdSolverContact, SolverContact};
 use crate::math::{DIM, MAX_MANIFOLD_POINTS, Real, SIMD_WIDTH, SimdReal, TangentImpulse};
 use crate::utils::{self, AngularInertiaOps, CrossProduct, DotProduct, ScalarType, SimdLength};
 use num::Zero;
@@ -25,6 +25,10 @@ pub struct TwistContactPointInfos<N: ScalarType> {
     pub local_p1: N::Vector,
     pub local_p2: N::Vector,
     pub dist: N,
+    /// What the point bore in the last substep, where a body rolls on it; zero elsewhere.
+    pub bore: N,
+    /// One where the point does not let that body down, zero elsewhere.
+    pub holds: N,
 }
 
 impl<N: ScalarType> Default for TwistContactPointInfos<N> {
@@ -35,7 +39,18 @@ impl<N: ScalarType> Default for TwistContactPointInfos<N> {
             local_p1: Default::default(),
             local_p2: Default::default(),
             dist: N::zero(),
+            bore: N::zero(),
+            holds: N::zero(),
         }
+    }
+}
+
+impl TwistContactPointInfos<SimdReal> {
+    /// The distance left after a move: none where the point holds a body that rolls.
+    #[inline]
+    fn left(&self, moved: SimdReal) -> SimdReal {
+        let dist = self.dist + moved;
+        dist.simd_min(SimdReal::zero()).select(self.holds.simd_gt(SimdReal::zero()), dist)
     }
 }
 
@@ -59,6 +74,8 @@ pub(crate) struct ContactWithTwistFrictionBuilder<N: ScalarType> {
     corner_restitution: N,
     /// One on the lanes where the bodies collide, zero on the others.
     impact: N,
+    /// One on the lanes where a body rolls on the edges of the contact, zero on the others.
+    rolls: N,
 }
 
 /// Approach speed from which a new contact is a collision, in meters per second.
@@ -93,12 +110,35 @@ const IMPACT_LEAVES_SHARE: Real = 0.112;
 /// its center.
 const IMPACT_CENTRAL: Real = 0.95;
 
+// A barrel or a wheel rolls from one edge to the next. Three things keep it going on stock,
+// measured at every tick on ten round objects at 16 speeds. The body moves straight during a tick
+// while it turns, so the edge that bears it climbs a little, and is not let down again. The next
+// edge only pushes once it touches, and where it is at the end of the tick. And until that end the
+// old edge still bears the weight. Without them each edge takes 10 to 30% of the energy, and a
+// barrel stops after a few units instead of rolling on.
+/// The speed from which a body that turns on a contact rolls, in radians per second.
+const ROLL_TURN: Real = 0.5;
+/// How fast the center of a body that rolls goes, as a share of its height times its rotation.
+const ROLL_SLOWEST: Real = 0.7;
+const ROLL_FASTEST: Real = 1.5;
+/// How much of its rotation is across its way: a barrel that staggers on its base turns both ways.
+const ROLL_ACROSS: Real = 0.9;
+/// How far from straight under the center its edges can be, as a share of its height, besides the
+/// way of two steps: 0.2 for a barrel on its side when the next edge touches, 0.6 for one that
+/// rocks on its base.
+const ROLL_UNDER: Real = 0.4;
+/// How high the edge that bears a rolling body can climb, in meters.
+const ROLL_CLIMB: Real = 0.005;
+/// What the old edge bears in the tick where the next one touches, as a share of what it bore.
+const ROLL_BEARS: Real = 1.25;
+
 impl ContactWithTwistFrictionBuilder<SimdReal> {
     pub fn generate(
         manifold_id: [ContactRef; SIMD_WIDTH],
         manifolds: [&ContactManifold; SIMD_WIDTH],
         bodies: &RigidBodySet,
         solver_bodies: &SolverBodies,
+        step_dt: Real,
         out_builder: &mut ContactWithTwistFrictionBuilder<SimdReal>,
         out_constraint: &mut ContactWithTwistFriction<SimdReal>,
     ) {
@@ -209,6 +249,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         let mut tangent_warmstart = Default::default();
         let mut tangent_vel: <SimdReal as ScalarType>::Vector = Default::default();
         let mut impact = SimdReal::zero();
+        let rolls = rolling_lanes(&manifolds, &manifold_points, &force_dir1, &vels1, &vels2, step_dt);
         // The reconstructed world points, reused by the twist-distance loop below.
         let mut points: [<SimdReal as ScalarType>::Vector; MAX_MANIFOLD_POINTS] =
             [Default::default(); MAX_MANIFOLD_POINTS];
@@ -274,6 +315,11 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                 <SimdReal as ScalarType>::Vector::from(gather![|ii| pt_data(ii).solver_dp1.into()]);
             let dp2 =
                 <SimdReal as ScalarType>::Vector::from(gather![|ii| pt_data(ii).solver_dp2.into()]);
+            // The next edge of a body that rolls pushes from where it is at the end of the step.
+            let ahead = SimdReal::splat(step_dt)
+                .select(rolls & is_new.simd_gt(SimdReal::zero()), SimdReal::zero());
+            let dp1 = dp1 + vels1.angular.gcross(dp1) * ahead;
+            let dp2 = dp2 + vels2.angular.gcross(dp2) * ahead;
 
             // Each body's frozen contact point, riding its own rigid motion.
             let point = world_com1 + dp1;
@@ -348,9 +394,16 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             out_builder.infos[k].dist = dist - (point - (world_com2 + dp2)).gdot(force_dir1);
             out_builder.infos[k].restitution_seed = restitution_seed;
             out_builder.infos[k].restitution_toc = restitution_toc;
+            let bore = warmstart_impulse.select(rolls & active, SimdReal::zero());
+            out_builder.infos[k].bore = bore;
+            out_builder.infos[k].holds = SimdReal::splat(1.0).select(
+                bore.simd_gt(SimdReal::zero()) & dist.simd_lt(SimdReal::splat(ROLL_CLIMB)),
+                SimdReal::zero(),
+            );
         }
 
         out_builder.impact = impact;
+        out_builder.rolls = SimdReal::splat(1.0).select(rolls, SimdReal::zero());
 
         /*
          * Tangent/twist part
@@ -528,7 +581,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             // NOTE: the tangent velocity is equivalent to an additional movement of the first body’s surface.
             let p1 = poses1.transform_point(info.local_p1) + tangent_delta;
             let p2 = poses2.transform_point(info.local_p2);
-            let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
+            let dist = info.left((p1 - p2).gdot(constraint.dir1));
 
             // Normal part.
             {
@@ -597,7 +650,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         for (info, normal_part) in all_infos.iter().zip(normal_parts.iter_mut()) {
             let p1 = poses1.transform_point(info.local_p1) + tangent_delta;
             let p2 = poses2.transform_point(info.local_p2);
-            let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
+            let dist = info.left((p1 - p2).gdot(constraint.dir1));
             // See `update`: the restitution seed is applied by `apply_restitution`, not here.
             normal_part.rhs = dist.simd_max(SimdReal::zero()) * inv_dt;
             normal_part.cfm_factor = SimdReal::splat(1.0);
@@ -607,15 +660,43 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         constraint.tangent_part.rhs = constraint.tangent_part.rhs_wo_bias;
     }
 
-    /// Does any lane collide, or any active point of this chunk hold a restitution seed (an
+    /// Does any lane collide or roll, or any active point of this chunk hold a restitution seed (an
     /// approaching bouncy contact captured at prepare time)? Cheap pre-check gating
     /// [`Self::apply_restitution`].
     pub fn has_bouncy_seed(&self, num_contacts: u8) -> bool {
         let num = (num_contacts as usize).min(MAX_MANIFOLD_POINTS);
         self.impact.simd_gt(SimdReal::zero()).any()
+            || self.rolls.simd_gt(SimdReal::zero()).any()
             || self.infos[..num]
                 .iter()
                 .any(|info| info.restitution_seed.simd_lt(SimdReal::zero()).any())
+    }
+
+    /// Where the next edge of a body that rolls has touched, the old one still bears the body until
+    /// the end of the step, as what it bore in the last one, without the hits: a wheel of many edges
+    /// gets one every two or three steps, and would gain speed from them.
+    fn bear_until_the_end(
+        &self,
+        constraint: &mut ContactWithTwistFriction<SimdReal>,
+        num_substeps: usize,
+        solver_vel1: &mut SolverVel<SimdReal>,
+        solver_vel2: &mut SolverVel<SimdReal>,
+    ) {
+        let zero = SimdReal::zero();
+        let bears = SimdReal::splat(ROLL_BEARS * num_substeps as Real);
+        let parts = &mut constraint.normal_part[..constraint.num_contacts as usize];
+        let next = self.infos.iter().zip(parts.iter()).fold(zero, |next, (info, part)| {
+            next.simd_max(part.total_impulse().select(info.bore.simd_le(zero), zero))
+        });
+        let touched = self.rolls.simd_gt(zero) & next.simd_gt(zero);
+        for (info, part) in self.infos.iter().zip(parts) {
+            let mut push = *part;
+            push.impulse = (info.bore * bears - part.total_impulse())
+                .simd_max(zero)
+                .select(touched & info.bore.simd_gt(zero), zero);
+            push.warmstart(&constraint.dir1, &constraint.im1, &constraint.im2, solver_vel1, solver_vel2);
+            part.impulse += push.impulse;
+        }
     }
 
     /// End-of-step restitution pass (box2d-style): after all substeps, drive each bouncy
@@ -627,12 +708,31 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         constraint: &mut ContactWithTwistFriction<SimdReal>,
         bodies: &mut SolverBodies,
         step_dt: Real,
+        num_substeps: usize,
         again: bool,
     ) {
         if !self.has_bouncy_seed(constraint.num_contacts) {
             return;
         }
+        let borne = constraint.normal_part.map(|part| part.impulse);
+        self.strike(constraint, bodies, step_dt, num_substeps, again);
+        // Under a body that rolls, the next step starts from what the edge bore, without the hits.
+        let rolls = self.rolls.simd_gt(SimdReal::zero());
+        for (part, borne) in constraint.normal_part.iter_mut().zip(borne) {
+            let hit = (part.impulse - borne).select(rolls, SimdReal::zero());
+            part.impulse_accumulator += hit;
+            part.impulse -= hit;
+        }
+    }
 
+    fn strike(
+        &self,
+        constraint: &mut ContactWithTwistFriction<SimdReal>,
+        bodies: &mut SolverBodies,
+        step_dt: Real,
+        num_substeps: usize,
+        again: bool,
+    ) {
         let mut solver_vel1 = bodies.gather_vels(constraint.solver_vel1);
         let mut solver_vel2 = bodies.gather_vels(constraint.solver_vel2);
         let touch_dist = SimdReal::splat(super::RESTITUTION_TOUCH_DIST);
@@ -668,6 +768,10 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                 &mut solver_vel2,
             );
         }
+        let rolls = self.rolls.simd_gt(SimdReal::zero());
+        if !again && rolls.any() {
+            self.bear_until_the_end(constraint, num_substeps, &mut solver_vel1, &mut solver_vel2);
+        }
         // The lanes that collide are done.
         let seeds = self
             .infos
@@ -686,10 +790,11 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             let p1 = poses1.transform_point(info.local_p1);
             let p2 = poses2.transform_point(info.local_p2);
             let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
-            *touch = SimdReal::splat(1.0).select(
-                dist.simd_le(touch_dist) | info.restitution_toc.simd_le(step_dt),
-                SimdReal::zero(),
-            );
+            // The next edge of a body that rolls has to be there: held above the ground, it would
+            // fall again and lose what it has.
+            let near = (dist.simd_le(touch_dist) | info.restitution_toc.simd_le(step_dt)) & !rolls;
+            *touch = SimdReal::splat(1.0)
+                .select(near | dist.simd_le(SimdReal::zero()), SimdReal::zero());
         }
         if num > 1 {
             let mut rhs = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
@@ -737,6 +842,62 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         bodies.scatter_vels(constraint.solver_vel1, solver_vel1);
         bodies.scatter_vels(constraint.solver_vel2, solver_vel2);
     }
+}
+
+/// The lanes where a body rolls: it turns across its way and goes as fast as it turns, over an edge
+/// that bore it in the last step, and all that touches is nearly under its center. A can that rocks
+/// on its base stays in place, and a barrel that stands turns around an edge far from its center.
+fn rolling_lanes(
+    manifolds: &[&ContactManifold; SIMD_WIDTH],
+    points: &[&[SolverContact]; SIMD_WIDTH],
+    dir1: &<SimdReal as ScalarType>::Vector,
+    vels1: &SolverVel<SimdReal>,
+    vels2: &SolverVel<SimdReal>,
+    step_dt: Real,
+) -> <SimdReal as SimdValue>::SimdBool {
+    let zero = SimdReal::zero();
+    let square = |x: Real| SimdReal::splat(x * x);
+    let turns = [vels1.angular, vels2.angular].map(|turn| turn.gdot(turn));
+    let fast = turns.map(|turn| turn.simd_gt(square(ROLL_TURN)));
+    if !(fast[0] | fast[1]).any() {
+        return fast[0] | fast[1];
+    }
+    let goes = vels1.linear - vels2.linear;
+    let goes = goes - *dir1 * goes.gdot(*dir1);
+    let speed = goes.gdot(goes);
+    let across = dir1.gcross(goes);
+    let fast = [(vels1, 0), (vels2, 1)].map(|(vels, i)| {
+        let along = vels.angular.gdot(across);
+        fast[i] & (along * along).simd_gt(turns[i] * speed * square(ROLL_ACROSS))
+    });
+    let under = turns.map(|turn| {
+        let under = SimdReal::splat(ROLL_UNDER) + turn.simd_sqrt() * SimdReal::splat(2.0 * step_dt);
+        under * under
+    });
+    let mut bears = zero;
+    let mut rolls = fast;
+    for k in 0..points.iter().map(|points| points.len()).max().unwrap_or(0) {
+        let data = |ii: usize| {
+            let id = points[ii][k.min(points[ii].len() - 1)].contact_id[0]
+                & !crate::geometry::contact_pair::NEW_CONTACT_BIT;
+            &manifolds[ii].points[id as usize].data
+        };
+        bears = bears.simd_max(SimdReal::from(array![|ii| data(ii).impulse]));
+        let arms: [<SimdReal as ScalarType>::Vector; 2] = [
+            gather![|ii| data(ii).solver_dp1.into()].into(),
+            gather![|ii| data(ii).solver_dp2.into()].into(),
+        ];
+        for i in 0..2 {
+            let height = arms[i].gdot(*dir1);
+            let height = height * height;
+            let aside = arms[i].gdot(goes);
+            rolls[i] = rolls[i]
+                & speed.simd_gt(turns[i] * height * square(ROLL_SLOWEST))
+                & speed.simd_lt(turns[i] * height * square(ROLL_FASTEST))
+                & (aside * aside).simd_lt(speed * height * under[i]);
+        }
+    }
+    bears.simd_gt(zero) & (rolls[0] | rolls[1])
 }
 
 /// Solves all the normal constraints of a face at once, on the `lanes` asked for; the lanes
@@ -1476,6 +1637,7 @@ mod test {
             manifolds,
             &bodies,
             &solver_bodies,
+            1.0 / 66.0,
             &mut builder,
             &mut constraint,
         );

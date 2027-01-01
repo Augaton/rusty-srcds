@@ -14,6 +14,11 @@ mod terrain_recovery;
 const DEG: f32 = std::f32::consts::PI / 180.0;
 const MAX_SUBSTEP: f32 = 1.0 / 60.0 + 1e-4;
 const JOINT_EXTRA_ITERATIONS: usize = 4;
+/// How a hinge between two free bodies gives, as on stock, where it makes up for half of its gap at each tick of 15 ms: a plate of
+/// 128 kg hangs half a unit under wheels of 40 kg. With stiff axles, a wheel that meets its next edge has to lift the whole cart at
+/// once, and the cart stops early. A hinge on a fixed or frozen body does not give, there either.
+const HINGE_FREQUENCY: f32 = 15.0;
+const HINGE_DAMPING: f32 = 2.5;
 const WATER_DENSITY: f32 = 1000.0;
 const WATER_LIN_DRAG: f32 = 1.0;
 const WATER_ANG_DRAG: f32 = 2.0;
@@ -1053,6 +1058,7 @@ impl PhysWorld {
             b.set_body_type(t, true);
         }
         self.set_prop_restitution_rule(id, motion);
+        self.update_hinges(id);
     }
 
     pub fn motion_type(&self, id: BodyId) -> Option<MotionType> {
@@ -1436,6 +1442,7 @@ impl PhysWorld {
                 b.set_body_type(RigidBodyType::Fixed, false);
             }
         }
+        self.update_hinges(id);
     }
 
     fn set_prop_restitution_rule(&mut self, id: BodyId, motion: MotionType) {
@@ -1877,7 +1884,21 @@ impl PhysWorld {
             .local_frame1(self.pose_of(a.0).inverse() * frame)
             .local_frame2(self.pose_of(b.0).inverse() * frame)
             .build();
-        self.insert_joint(ConstraintKind::Hinge, a, b, joint, params)
+        let id = self.insert_joint(ConstraintKind::Hinge, a, b, joint, params);
+        self.update_hinges(a);
+        id
+    }
+
+    /// Lets the hinges of a body give where both of their ends are free.
+    fn update_hinges(&mut self, id: BodyId) {
+        let joints = self.world.impulse_joints.attached_joints(id.0);
+        let hinges: Vec<_> = joints.filter(|(_, _, h, _)| self.constraints.get(h).is_some_and(|c| c.info.kind == ConstraintKind::Hinge)).map(|(a, b, h, _)| (a, b, h)).collect();
+        for (a, b, h) in hinges {
+            let free = [a, b].iter().all(|b| self.world.bodies.get(*b).is_some_and(|b| b.is_dynamic()));
+            if let Some(joint) = self.world.impulse_joints.get_mut(h, false) {
+                joint.data.softness = if free { SpringCoefficients::new(HINGE_FREQUENCY, HINGE_DAMPING) } else { SpringCoefficients::joint_defaults() };
+            }
+        }
     }
 
     pub fn add_slider(&mut self, a: BodyId, b: BodyId, world_pos_a: [f32; 3], world_pos_b: [f32; 3], params: ConstraintParams) -> Option<ConstraintId> {
