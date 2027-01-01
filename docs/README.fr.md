@@ -112,7 +112,7 @@ Toutes les options et les commandes sont dans [Configuration et commandes consol
 
 ## Différences avec le serveur d'origine
 
-Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.16 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
+Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.17 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
 
 **Modules binaires**
 

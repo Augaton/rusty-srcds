@@ -1082,6 +1082,31 @@ fn our_code_calls_the_methods_that_a_script_adds() {
     );
 }
 
+/// `game.AddAmmoType` and `game.BuildAmmoTypes` are scripts of the game, which replace ours after we kept a copy of the library.
+#[test]
+fn ammo_types_of_addons_exist() {
+    let _alone = alone();
+    let e = env("ammo", cvar::Registry::new());
+    e.rt.keep_own_functions().unwrap();
+    e.run::<()>(
+        r#"
+        local types = {}
+        function game.AddAmmoType(t) types[#types + 1] = t end
+        function game.BuildAmmoTypes() return types end
+        game.AddAmmoType({ name = "Nuclear_Warhead", dmgtype = DMG_BLAST })
+        game.AddAmmoType({ name = "Few", dmgtype = 2, maxcarry = 7, plydmg = 12 })
+        "#,
+    );
+    gmod::ienv(&e.rt.lua).get::<mlua::Function>("__lemni_build_ammo").unwrap().call::<()>(()).unwrap();
+    e.run::<()>(
+        r#"
+        local a, b = game.GetAmmoID("nuclear_warhead"), game.GetAmmoID("Few")
+        assert(a > 0 and b == a + 1 and game.GetAmmoID("none") == -1, a)
+        assert(game.GetAmmoName(a) == "Nuclear_Warhead" and game.GetAmmoMax(a) == 9999 and game.GetAmmoMax(b) == 7 and game.GetAmmoPlayerDamage(b) == 12)
+        "#,
+    );
+}
+
 /// A variable number of values, returned or passed on by a function that may also make a closure, all arrive once compiled.
 /// They were lost when some other function kept a closure open: the chat of DarkRP stopped, and this test crashed.
 #[test]
