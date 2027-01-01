@@ -349,7 +349,7 @@ local function ok_to_speak(e, priority, responding)
 	if not valid(e) then return false end
 	local st = npc_st(e)
 	if st and st.dead then return false end
-	if e:Health() <= 0 then return false end
+	if e:GetLifeState() ~= 0 then return false end
 	if __lemni_scene_api_running and __lemni_scene_api_running(e, true) and not (__lemni_permit_response and __lemni_permit_response(e, 0)) then return false end
 	if priority then
 		if not can_speak(e) and not responding then return false end

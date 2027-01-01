@@ -583,19 +583,29 @@ function EntityMeta:Health()
 	return num(self, "health")
 end
 function EntityMeta:GetLifeState() return num(self, "prop:m_lifeState") end
+-- Health is a whole number of 32 bits. On the stock server every value outside of it, such as math.huge, becomes the lowest
+-- one, and the first blow then goes round to the highest: addons make what they want immortal with SetHealth(math.huge).
+local function health_number(h)
+	h = floor(tonumber(h) or 0)
+	return h >= -2147483648 and h <= 2147483647 and h or -2147483648
+end
+E.health_after = function(hp, loss)
+	hp = hp - loss
+	return hp < -2147483648 and hp + 4294967296 or hp
+end
 function EntityMeta:SetHealth(h)
 	local i = IDX[self]
 	if not i or i < 0 then return end
-	h = floor(tonumber(h) or 0)
+	h = health_number(h)
 	local hp = E.HOTP
-	if hp and i < 8192 and h >= -2147483648 and h <= 2147483647 then
+	if hp and i < 8192 then
 		local m = hp[i * 32]
 		if m ~= 0 and bit.band(m, 8) ~= 0 and hp[i * 32 + 3] == h then return end
 	end
 	E.setint(i, "health", h)
 end
 function EntityMeta:GetMaxHealth() return num(self, "maxhealth", 100) end
-function EntityMeta:SetMaxHealth(h) local i = IDX[self] if i and i >= 0 then E.setint(i, "maxhealth", floor(tonumber(h) or 0)) end end
+function EntityMeta:SetMaxHealth(h) local i = IDX[self] if i and i >= 0 then E.setint(i, "maxhealth", health_number(h)) end end
 function EntityMeta:GetMoveType()
 	local i, hp = IDX[self], E.HOTP
 	if hp and i and i >= 0 and i < 8192 then
@@ -1317,7 +1327,12 @@ function ents.Create(class)
 	if st then
 		if kind == "weapon" then dsetmt(e, proxymt.Weapon)
 		elseif kind == "nextbot" then dsetmt(e, proxymt.NextBot)
-		elseif kind == "ai" then dsetmt(e, proxymt.NPC) end
+		elseif kind == "ai" then
+			dsetmt(e, proxymt.NPC)
+			-- What its Initialize finds, and may change.
+			E.setint(idx, "collisiongroup", 9) -- COLLISION_GROUP_NPC
+			E.setint(idx, "prop:m_bloodColor", -1) -- DONT_BLEED
+		end
 		local t = TABLES[e]
 		for k, v in pairs(st) do t[k] = v end
 		t.ClassName = class
@@ -3490,7 +3505,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		local whole = math.floor(acc)
 		self.__lemni_dmgacc = acc - whole
 		if whole <= 0 then return false end
-		local hp = self:Health() - whole
+		local hp = E.health_after(self:Health(), whole)
 		if hp < 1 and self.__lemni_buddha then hp = 1 end
 		E.setint(i, "health", hp)
 		E.push_player(self, dmg, attacker, taken)
@@ -3577,6 +3592,7 @@ E.trace_hooks = function(ent, dmg, dir, tr)
 		if not through then return end
 		E.setint(IDX[ent], "prop:m_nForceBone", tr.PhysicsBone or 0)
 		__lemni_prun("ScaleNPCDamage", ent, group, dmg)
+		E.scripted_blood(ent, dmg)
 	else
 		call_ent(ent, "OnTraceAttack", dmg, dir, tr)
 	end

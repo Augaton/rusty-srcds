@@ -166,9 +166,13 @@ local function prop_collision(prop, other, other_idx, px, py, pz, pre_my, post_m
 	timer.Simple(0, function() if valid(prop) then prop:TakeDamageInfo(dmg) end end)
 end
 
+-- The health of an NPC without end is below zero until its first blow, a scripted one may have none, and one that is dying
+-- keeps its body.
+local function gone(npc) return npc:Health() <= 0 and npc:GetLifeState() == 2 end -- LIFE_DEAD
+
 local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot)
 	if not valid(other) or other:IsWorld() then return end
-	if npc:Health() <= 0 then return end
+	if gone(npc) then return end
 	if other:GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then return end
 	if npc:GetGroundEntity() == other then return end
 	if npc == physics_attacker(other, 0) then return end
@@ -198,7 +202,7 @@ end
 -- CNPC_Manhack and CNPC_BaseScanner::VPhysicsCollision: their own flight does not hurt them. Being thrown does, and so does what
 -- somebody threw at them, an energy ball, or a vehicle for a manhack. The amounts of a thrown one are measured on stock.
 local function flyer_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot)
-	if npc:Health() <= 0 or HELD[npc] then return end
+	if gone(npc) or HELD[npc] then return end
 	local manhack, real = CLASSES[npc] == "npc_manhack", valid(other) and not other:IsWorld()
 	local by = physics_attacker(npc, manhack and 0.35 or 0.75)
 	if by and manhack and real and other:IsNPC() then by = nil end
@@ -278,7 +282,7 @@ local NO_SHADOW = { npc_bullseye = true, npc_turret_ceiling = true, npc_combine_
 local WEIGHTS = { npc_barnacle = 500, npc_sniper = 100, npc_fisherman = 1 }
 local function make_shadow(e)
 	local i = IDX[e]
-	if not i or i <= 0 or not valid(e) or e:Health() <= 0 then return end
+	if not i or i <= 0 or not valid(e) or gone(e) then return end
 	local mn, mx, class = e:OBBMins(), e:OBBMaxs(), CLASSES[e] or ""
 	if mx.x <= mn.x or mx.z <= mn.z or NO_SHADOW[class] then return end
 	if E.FLYERS[class] then SHADOWED[i] = e return end
@@ -344,7 +348,7 @@ do
 		add_hooks()
 		for i, e in pairs(SHADOWED) do
 			if not valid(e) or IDX[e] ~= i then SHADOWED[i] = nil
-			elseif e:Health() <= 0 and e:IsNPC() then
+			elseif gone(e) and e:IsNPC() then
 				SHADOWED[i] = nil
 				E.setint(i, "physshadow_remove", 1)
 			end

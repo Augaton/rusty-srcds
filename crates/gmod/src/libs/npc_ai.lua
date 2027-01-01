@@ -426,7 +426,7 @@ function AI.test_shoot(st, pos, target, C)
 		local c, en = on > 0 and Entity(on) or nil, st.enemy
 		local ride = c and IsValid(en) and en:IsPlayer() and en:InVehicle() and en:GetVehicle()
 		if ride and (c == ride or c:GetOwner() == ride) then return true end -- it shoots at the vehicle of its enemy
-		if not (c and IsValid(c) and (c:IsPlayer() or c:IsNPC() or c:IsNextBot())) then
+		if not (c and IsValid(c) and (c == en or c:IsPlayer() or c:IsNPC() or c:IsNextBot())) then
 			if C then C.COND_WEAPON_SIGHT_OCCLUDED = true end
 			return false
 		end

@@ -2581,7 +2581,7 @@ function I.ball_seeks(p, from)
 	if best then p.vel = best * p.vel:Length() end
 end
 function I.ball_wants(p, x, c)
-	if x:Health() <= 0 or x:IsEffectActive(32) then return false end -- EF_NODRAW
+	if x:GetLifeState() ~= 0 or x:IsEffectActive(32) then return false end -- EF_NODRAW
 	if p.npc then return IsValid(p.ply) and x:GetClass() ~= p.ply:GetClass() end
 	if x:IsPlayer() then return false end
 	local cls = x:Classify()

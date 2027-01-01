@@ -357,6 +357,10 @@ local function apply_state(s, r, base)
 	if #r < base + 23 then return end
 	s.vel = V(r[base + 4], r[base + 5], r[base + 6])
 	s.onground = r[base + 7] > 0.5
+	if s.onground ~= s.ground_flag and valid(s.bot) then
+		s.ground_flag = s.onground
+		if s.onground then s.bot:AddFlags(1) else s.bot:RemoveFlags(1) end -- FL_ONGROUND, which Entity:OnGround reads
+	end
 	s.groundent = r[base + 8]
 	s.normal = V(r[base + 9], r[base + 10], r[base + 11])
 	s.gmv = V(r[base + 12], r[base + 13], r[base + 14])
@@ -920,7 +924,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 	local part = (s.dmgacc or 0) + amount - whole
 	if part >= 1 then whole, part = whole + 1, part - 1 end
 	s.dmgacc = part == part and part or 0
-	if whole > 0 then E.setint(IDX[self], "health", self:Health() - whole) end
+	if whole > 0 then E.setint(IDX[self], "health", E.health_after(self:Health(), whole)) end
 	if self:Health() <= 0 then
 		s.dead = true
 		others_killed(self, dmg)

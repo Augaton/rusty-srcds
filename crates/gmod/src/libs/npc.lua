@@ -745,8 +745,8 @@ local function alive(c)
 	if not IsValid(c) then return false end
 	if c:IsPlayer() then return c:Alive() end
 	local st = NPCS[IDX[c]]
-	if st then return not st.dead and not st.down end
-	return c:Health() > 0 or c:GetMaxHealth() <= 0
+	if st and (st.dead or st.down) then return false end
+	return c:GetLifeState() == 0
 end
 
 local function class_of(c)
@@ -765,15 +765,15 @@ end
 local function disp(st, c)
 	local r = st.entrel[c]
 	if r then return r[1], r[2] end
-	local cls = c:GetClass()
-	r = st.classrel[cls]
+	local cls, them = c:GetClass(), class_of(c)
+	r = them ~= 0 and st.classrel[cls] -- CLASS_NONE: a bot or an object is only hated for itself
 	if r then return r[1], r[2] end
 	if st.scripted then
 		local d = call_ent(st.e, "GetRelationship", c)
 		if type(d) == "number" then return d, 0 end
 	end
 	if st.hostile and c:IsPlayer() then return D_HT, 0 end
-	return E.class_disp(st, class_of(c), cls), 0
+	return E.class_disp(st, them, cls), 0
 end
 -- default_disp only depends on the two classes and the two class names, so its results are kept.
 E.DISPS = {}
@@ -876,6 +876,9 @@ function E.body_target(c, noisy)
 end
 local function visible_from(st, eye, c) return E.sees(st.idx, eye, c) end
 
+-- What is neither a player nor an NPC and has FL_OBJECT at its spawn, by index (CAI_SensedObjectsManager in the code of Valve):
+-- the vehicles and the bots of addons ask for it. NPCs look at nothing else, not even at a bot without this flag.
+E.OBJECTS = {}
 -- What an NPC can see, with the position, class and class name of each: read once per tick for all the NPCs.
 local CANDS, CANDS_T = { n = 0, x = {}, y = {}, z = {}, cls = {}, name = {}, idx = {} }, -1
 function E.cand_add(c)
@@ -899,8 +902,9 @@ local function candidates(now)
 	for _, st in pairs(NPCS) do
 		if not st.dead and not st.def.hidden and valid(st.e) and not st.e:IsFlagSet(65536) then E.cand_add(st.e) end
 	end
-	for i, e in pairs(SCRIPTED) do
-		if e:IsNextBot() and not NPCS[i] and e:Health() > 0 then E.cand_add(e) end
+	for i, e in pairs(E.OBJECTS) do
+		if not valid(e) then E.OBJECTS[i] = nil
+		elseif e:IsFlagSet(67108864) and alive(e) then E.cand_add(e) end
 	end
 	for k = CANDS.n + 1, last do CANDS[k] = nil end
 	return CANDS
@@ -1029,7 +1033,7 @@ local function sense(st, now)
 				ok = m ~= nil and not m.eluded
 			end
 			if ok and not ignore[c] then
-				local r = entrel[c] or classrel[NAME[k]]
+				local r = entrel[c] or CLS[k] ~= 0 and classrel[NAME[k]]
 				local d, pri
 				if r then
 					d, pri = r[1], r[2]
@@ -3074,7 +3078,8 @@ function E.npc_gun(st, wd)
 end
 function E.npc_hold(st, w, wd)
 	local old, wi = st.weapon, IDX[w]
-	if IsValid(old) and old ~= w then
+	st.put_away = IsValid(old) and old ~= w and old or nil
+	if st.put_away then
 		setpropi(IDX[old], "m_iState", 1)
 		old:AddEffects(32)
 	end
@@ -3116,7 +3121,8 @@ drop_weapon = function(st, w, vel, target)
 	w:SetOwner(NULL)
 	setpropi(wi, "m_iState", 0)
 	E.npc_weps_sent(st)
-	if w == st.weapon then
+	local held = w == st.weapon
+	if held then
 		E.setint(st.idx, "handle:m_hActiveWeapon", -1)
 		st.weapon = nil
 		st.wdef = st.def.gun
@@ -3138,6 +3144,7 @@ drop_weapon = function(st, w, vel, target)
 	if not pos then pos, ang = e:GetPos() + V(0, 0, (st.eye or 40) - 20) + fwd_of(st.yaw) * 10, A(0, st.yaw, 0) end
 	vel = vel or target and E.toss(e, pos, target) or e:GetForward() * random(64, 128)
 	E.drop_weapon(w, e, pos, ang, vel, 0)
+	if held and st.scripted then call_ent(e, "OnActiveWeaponChanged", IsValid(w) and w or NULL, NULL) end
 end
 end
 
@@ -3156,7 +3163,6 @@ end
 
 function E.npc_take(st, w)
 	local e, class = st.e, w:GetClass()
-	for _, o in ipairs(E.npc_weps(st)) do if o ~= w and o:GetClass() == class then o:Remove() end end
 	local wi, ei, t = IDX[w], st.idx, TABLES[w]
 	w:SetOwner(e)
 	local wd = weapon_def_for(w, class)
@@ -3183,8 +3189,9 @@ function E.npc_take(st, w)
 end
 -- It has the weapon in hand: what the weapon may have changed in Equip counts, such as its hold type, its clip or its bursts.
 function E.npc_equipped(st, w)
-	local e = st.e
+	local e, old = st.e, st.put_away
 	call_ent(w, "Equip", e)
+	if old and IsValid(old) then call_ent(old, "Holster", NULL) end
 	if not IsValid(w) or st.weapon ~= w then return IsValid(w) and w or NULL end
 	if SCRIPTED[IDX[w]] then
 		local wd = weapon_def_for(w, w:GetClass())
@@ -3192,13 +3199,37 @@ function E.npc_equipped(st, w)
 		if w:GetMaxClip1() <= 0 then w:SetClip1(wd.clip) elseif w:Clip1() <= 0 then w:SetClip1(w:GetMaxClip1()) end
 	end
 	st.clip = w:Clip1()
-	call_ent(w, "OnNPCEquip")
-	if st.scripted then call_ent(e, "OnActiveWeaponChanged", NULL, w) end
+	if st.scripted then call_ent(e, "OnActiveWeaponChanged", IsValid(old) and old or NULL, w) end
 	return IsValid(w) and w or NULL
 end
+function E.npc_owns(st, class)
+	for _, w in ipairs(E.npc_weps(st)) do if w:GetClass() == class then return w end end
+end
+-- The NPC takes in hand a weapon it already has, if the Holster of the other one lets it.
+function E.npc_select(st, w)
+	local old = st.weapon
+	if IsValid(old) and old ~= w and TABLES[old] and TABLES[old].Holster and not call_ent(old, "Holster", w) then return end
+	if old ~= w then
+		E.npc_hold(st, w, weapon_def_for(w, w:GetClass()))
+		if st.scripted then call_ent(st.e, "OnActiveWeaponChanged", IsValid(old) and old or NULL, w) end
+	end
+	call_ent(w, "Deploy")
+end
+-- The weapons of an NPC that has not spawned: it takes them again at its spawn, without telling them a second time.
+E.EARLY = setmetatable({}, { __mode = "k" })
+function E.npc_arms(e)
+	local st = NPCS[IDX[e]]
+	return st and st.e == e and st or E.EARLY[e]
+end
+function E.npc_early(st)
+	local before = E.EARLY[st.e]
+	E.EARLY[st.e] = nil
+	for _, w in ipairs(before and E.npc_weps(before) or {}) do E.npc_take(st, w) end
+end
 local function npc_give(st, class)
-	local e = st.e
-	local w = ents.Create(class)
+	local e, w = st.e, E.npc_owns(st, class)
+	if w then E.npc_select(st, w) return w end
+	w = ents.Create(class)
 	if not IsValid(w) then return NULL end
 	if not w:IsWeapon() then w:Remove() return NULL end
 	-- The weapon knows its owner before Initialize, as on stock.
@@ -3298,6 +3329,11 @@ local function bleed(st, dmg)
 		util.Decal(BLOOD_FX[bc] == 1 and "YellowBlood" or "Blood", p, p + dir * 96, st.e)
 	end
 end
+-- A scripted NPC takes its damage itself, but the blow of a trace draws its blood.
+E.scripted_blood = function(e, dmg)
+	local st = NPCS[IDX[e]]
+	if st and st.e == e and st.scripted and dmg:GetDamage() >= 1 and bit.band(dmg:GetDamageType(), 256) == 0 then bleed(st, dmg) end -- DMG_SHOCK
+end
 
 local function npc_damage(st, dmg)
 	if st.dead or st.godmode then return false end
@@ -3316,7 +3352,7 @@ local function npc_damage(st, dmg)
 	local whole = floor(acc)
 	st.dmgacc = acc - whole
 	if whole <= 0 then return false end
-	local hp = e:Health() - whole
+	local hp = E.health_after(e:Health(), whole)
 	E.setint(st.idx, "health", hp)
 	__lemni_int.add_hint(1, e:GetPos(), 1024, 0.5, e, 5) -- SOUND_COMBAT, SOUNDENT_CHANNEL_INJURY
 	if IsValid(attacker) and (attacker:IsNPC() or attacker:IsPlayer()) then st.last_dmg = CurTime() end
@@ -3347,7 +3383,6 @@ local function npc_damage(st, dmg)
 		st.next_pain = CurTime() + 1 + random()
 		voice(st, "pain")
 	end
-	if st.scripted then call_ent(e, "OnTakeDamagePost", dmg) end
 	if hp <= 0 then npc_die(st, dmg) elseif st.def.hurt then st.def.hurt(st, dmg) end
 	return true
 end
@@ -3425,7 +3460,7 @@ local function apply_hull(st, e)
 	e:SetMoveType(def.movetype or (def.fly and 4 or 3))
 	e:SetCollisionGroup(def.collision or 9)
 	if def.sflags then e:AddSolidFlags(def.sflags) end
-	if def.takedamage then E.setint(st.idx, "prop:m_takedamage", def.takedamage) end
+	E.setint(st.idx, "prop:m_takedamage", def.takedamage or 2)
 	E.setint(st.idx, "prop:m_nSurroundType", 0)
 end
 
@@ -3546,6 +3581,7 @@ local function npc_init(e, class, def)
 		end
 	end
 	if def.brain == "turret" then st.turret_state = "closed" end
+	E.npc_early(st)
 	local eq = kvget(kv, "additionalequipment")
 	if eq and eq ~= "" and eq ~= "none" and eq ~= "0" then npc_give(st, eq) end
 	if class == "npc_metropolice" and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_pistol" and (tonumber(kvget(kv, "weapondrawn") or "") or 0) == 0 then
@@ -3575,16 +3611,21 @@ local function scripted_init(e)
 	local hb = HULLS[pre and pre.hull or 0] or HULLS[0]
 	st.mins, st.maxs = V(hb[1], hb[2], hb[3]), V(hb[4], hb[5], hb[6])
 	st.radius = max(abs(st.mins.x), abs(st.maxs.x))
-	if e:Health() <= 0 then e:SetHealth(100) end
-	if e:GetMaxHealth() <= 0 or e:GetMaxHealth() < e:Health() then e:SetMaxHealth(e:Health()) end
+	-- What the stock server adds after Initialize. The health stays what the script chose, even none.
+	e:SetMaxHealth(e:Health())
+	e:AddFlags(147456) -- FL_NPC, FL_AIMTARGET
+	e:AddSolidFlags(16) -- FSOLID_NOT_STANDABLE
+	E.setint(st.idx, "prop:m_takedamage", 2)
+	st.groundflag = e:GetMoveType() == 3
+	st.blood = e:GetBloodColor()
 	st.m = minfo(e:GetModel() or "")
 	E.model_eye(st)
 	setprop(st.idx, "m_vecViewOffset[2]", st.eye)
-	setpropi(st.idx, "m_bloodColor", 0)
 	local pos = e:GetPos()
 	local tr = trace_hull(st, pos + V(0, 0, 1), pos - V(0, 0, 2))
 	st.onground = tr.Fraction < 1 or tr.StartSolid
 	local kv = state(e).kv
+	E.npc_early(st)
 	local eq = kvget(kv, "additionalequipment")
 	if eq and eq ~= "" and eq ~= "none" then npc_give(st, eq) end
 	init_poses(st)
@@ -4164,6 +4205,7 @@ function EntityMeta:Spawn()
 	local i = IDX[self]
 	local first = not (STATE[self] and STATE[self].spawned)
 	base_spawn(self)
+	if i and i > 0 and valid(self) and self:IsFlagSet(67108864) and not self:IsNPC() and not self:IsPlayer() then E.OBJECTS[i] = self end
 	if not first or not i or i <= 0 or not valid(self) then return end
 	local c = CLASSES[self] or ""
 	if SCRIPTED[i] then
@@ -4201,13 +4243,8 @@ function EntityMeta:TakeDamageInfo(dmg)
 		if st.npc then
 			if st.dead then return false end
 			st.rest_until = nil
-			if st.scripted then
-				local hp = self:Health()
-				local r = call_ent(self, "OnTakeDamage", dmg)
-				if r == true then return false end
-				-- The script has applied the damage itself, as most of them do.
-				if st.dead or not valid(self) or self:Health() ~= hp then return true end
-			end
+			-- On the stock server only the script takes the health away and decides of the death.
+			if st.scripted then return (tonumber(call_ent(self, "OnTakeDamage", dmg)) or 0) > 0 end
 			return npc_damage(st, dmg)
 		end
 	end
@@ -4225,6 +4262,8 @@ function EntityMeta:Remove()
 		end
 		ANIM[i] = nil
 		NPCS[i] = nil
+	elseif E.EARLY[self] then
+		for _, w in ipairs(E.npc_weps(E.EARLY[self])) do w:Remove() end
 	end
 	return base_remove(self)
 end
@@ -4353,16 +4392,24 @@ function NPCMeta:Disposition(e)
 	return disp(st, e)
 end
 
-function NPCMeta:GetActiveWeapon() local st = npc_st(self) return st and IsValid(st.weapon) and st.weapon or NULL end
-function NPCMeta:GetWeapons() local st = npc_st(self) return st and { unpack(E.npc_weps(st)) } or {} end
+function NPCMeta:GetActiveWeapon() local st = E.npc_arms(self) return st and IsValid(st.weapon) and st.weapon or NULL end
+function NPCMeta:GetWeapons() local st = E.npc_arms(self) return st and { unpack(E.npc_weps(st)) } or {} end
 function NPCMeta:GetWeapon(class) for _, w in ipairs(self:GetWeapons()) do if w:GetClass() == class then return w end end return NULL end
-function NPCMeta:Give(class) local st = npc_st(self) if not st then return NULL end return npc_give(st, tostring(class or "")) end
+function NPCMeta:Give(class)
+	local st = E.npc_arms(self)
+	if not st then
+		if not valid(self) then return NULL end
+		st = { e = self, idx = IDX[self], class = CLASSES[self], def = {}, scripted = SCRIPTED[IDX[self]] ~= nil and not E.npc_def(self) }
+		E.EARLY[self] = st
+	end
+	return npc_give(st, tostring(class or ""))
+end
 function NPCMeta:DropWeapon(w, target, vel) local st = npc_st(self) if st then drop_weapon(st, w, vel and V(vel.x, vel.y, vel.z), target) end end
 function NPCMeta:PickupWeapon(w)
 	local st = npc_st(self)
 	if not st or not IsValid(w) or not w:IsWeapon() or w:IsMarkedForDeletion() then return false end
 	local o = w:GetOwner()
-	if IsValid(o) and w:GetParent() == o then return false end
+	if IsValid(o) and w:GetParent() == o or E.npc_owns(st, w:GetClass()) then return false end
 	E.npc_take(st, w)
 	call_ent(w, "OwnerChanged")
 	return IsValid(w) and IsValid(E.npc_equipped(st, w))
@@ -4371,15 +4418,8 @@ function NPCMeta:SelectWeapon(class)
 	local st = npc_st(self)
 	if not st then return end
 	for _, w in ipairs(E.npc_weps(st)) do
-		if w == class or w:GetClass() == class then
-			local old = st.weapon
-			if w == old then return end
-			E.npc_hold(st, w, weapon_def_for(w, w:GetClass()))
-			if st.scripted then call_ent(self, "OnActiveWeaponChanged", IsValid(old) and old or NULL, w) end
-			return
-		end
+		if w == class or w:GetClass() == class then return E.npc_select(st, w) end
 	end
-	if type(class) == "string" then npc_give(st, class) end
 end
 function NPCMeta:GetCurrentWeaponProficiency() local st = npc_st(self) return st and st.prof or 1 end
 function NPCMeta:SetCurrentWeaponProficiency(p) local st = npc_st(self) if st then st.prof = math.Clamp(floor(tonumber(p) or 1), 0, 4) st.prof_forced = true end end

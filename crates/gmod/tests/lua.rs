@@ -628,7 +628,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
         local function body(x, z)
-            return FAKE({ GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end, OBBMaxs = function() return Vector(16, 16, 72) end })
+            return FAKE({ GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end, IsNextBot = function() return false end, GetLifeState = function() return 0 end, OBBMaxs = function() return Vector(16, 16, 72) end })
         end
         function N.alive() return true end
         function N.disp() return D_HT end
@@ -3580,6 +3580,123 @@ fn npcs_remember_their_enemies_like_stock() {
     }
 }
 
+/// Read on the stock server with a soldier that hates each of them: an NPC looks at players, at NPCs, and at what had FL_OBJECT
+/// when it spawned. A relation with a class does not reach what is no character.
+#[test]
+fn npcs_look_at_what_asks_for_it() {
+    let _alone = alone();
+    let e = npc_env("npc_objects");
+    e.run::<()>(
+        r#"
+        local EM, next_index, now = __lemni_metas.Entity, 300, 0
+        local flags, life = {}, {}
+        function CurTime() return now end
+        EM.GetFlags, EM.GetLifeState = function(e) return flags[e] or 0 end, function(e) return life[e] or 0 end
+        EM.IsFlagSet = function(e, f) return bit.band(e:GetFlags(), f) ~= 0 end
+        EM.IsPlayer, EM.IsNPC, EM.IsNextBot = function() return false end, function() return false end, function() return false end
+        player.GetAll = function() return {} end
+        function SEEN(at_spawn, later, dead)
+            next_index, now = next_index + 1, now + 1
+            local e = I.wrap(next_index, 1, "ask_thing")
+            flags[e] = at_spawn
+            e:Spawn()
+            flags[e], life[e] = later or at_spawn, dead
+            for _, c in ipairs(N.candidates(now)) do if c == e then return true end end
+            return false
+        end
+        function HATES(how)
+            local st = PUT(NPC, "npc_combine_s", 0, 0, { cls = 9 })
+            if how == "class" then st.classrel.npc_test = { D_HT, 99 } else st.entrel[A] = { D_HT, 99 } end
+            return N.disp(st, A) == D_HT
+        end
+        "#,
+    );
+    for (thing, seen) in [("0", false), ("67108864", true), ("16384 + 256", false), ("0, 67108864", false), ("67108864, 0", false), ("67108864, nil, 1", false)] {
+        assert_eq!(e.run::<bool>(&format!("return SEEN({thing})")), seen, "flags at its spawn, later, life state: {thing}");
+    }
+    assert!(e.run::<bool>("return HATES('itself')"));
+    assert!(!e.run::<bool>("return HATES('class')"));
+}
+
+/// Recorded on the stock server with weapons and a scripted NPC that tell what they are told.
+#[test]
+fn npcs_take_and_change_weapons_as_on_stock() {
+    let _alone = alone();
+    let e = npc_env("npc_weapons");
+    e.run::<()>(
+        r#"
+        local EM, NPCM, seen, next_index, gone = __lemni_metas.Entity, __lemni_metas.NPC, {}, 400, {}
+        local owner, hidden = {}, {}
+        local function log(name) return function(s, a) seen[#seen + 1] = (I.CLASSES[s] or "?") .. ":" .. name .. (a ~= nil and " " .. (IsValid(a) and a:GetClass() or "nothing") or "") end end
+        ACCEPTS = true
+        weapons = { Get = function(class) return (class == "gun" or class == "knife") and {
+            Primary = {}, Equip = log("Equip"), Deploy = log("Deploy"), OnNPCEquip = log("OnNPCEquip"),
+            Holster = function(s, w) log("Holster")(s, w) return ACCEPTS end,
+        } or nil end }
+        I.E.create = function() next_index = next_index + 1 return next_index, 1 end
+        I.E.drop_weapon, I.E.first_ammo = function() end, function() end
+        for _, name in ipairs({ "SetModel", "SetMoveType", "SetSolid", "SetSolidFlags", "SetCollisionGroup", "SetClip1", "AddEffects", "RemoveEffects", "SetPos", "SetAngles", "Spawn" }) do EM[name] = function() end end
+        __lemni_metas.Weapon.SetClip1, __lemni_metas.Weapon.Clip1, __lemni_metas.Weapon.GetMaxClip1 = function() end, function() return 5 end, function() return 5 end
+        EM.SetOwner, EM.GetOwner = function(w, o) owner[w] = o end, function(w) return owner[w] or NULL end
+        EM.IsWeapon = function(w) return w:GetClass() == "gun" or w:GetClass() == "knife" end
+        EM.GetHoldType, EM.GetParent = function() return "smg" end, function() return NULL end
+        I.SCRIPTED[NPC:EntIndex()] = NPC
+        scripted_ents = { IsBasedOn = function() return false end }
+        I.TABLES[NPC] = { OnActiveWeaponChanged = function(_, a, b) seen[#seen + 1] = (IsValid(a) and a:GetClass() or "nothing") .. " to " .. (IsValid(b) and b:GetClass() or "nothing") end }
+        local st
+        -- An NPC that has spawned, or not yet.
+        function NEW(spawned)
+            st, I.E.EARLY[NPC], owner, ACCEPTS = nil, nil, {}, true
+            N.NPCS[NPC:EntIndex()] = nil
+            if spawned then SPAWN() end
+            seen = {}
+        end
+        function SPAWN() st = PUT(NPC, "ask_npc", 0, 0, { npc = true, scripted = true }) I.E.npc_early(st) end
+        function LOOSE(class) return ents.Create(class) end
+        function TOLD()
+            local has = {}
+            for _, w in ipairs(NPCM.GetWeapons(NPC)) do has[#has + 1] = w:GetClass() end
+            local hand = NPCM.GetActiveWeapon(NPC)
+            local s = table.concat(seen, ", ") .. " | " .. table.concat(has, " ") .. " | " .. (IsValid(hand) and hand:GetClass() or "nothing")
+            seen = {}
+            return s
+        end
+        GIVE = function(class) return NPCM.Give(NPC, class) end
+        SELECT = function(class) return NPCM.SelectWeapon(NPC, class) end
+        PICK = function(w) return NPCM.PickupWeapon(NPC, w) end
+        "#,
+    );
+    let told = |code: &str| e.run::<String>(&format!("{code} return TOLD()"));
+    assert_eq!(told("NEW(true) GIVE('gun')"), "gun:Equip npc_test, nothing to gun | gun | gun");
+    assert_eq!(told("GIVE('knife')"), "knife:Equip npc_test, gun:Holster nothing, gun to knife | gun knife | knife");
+    assert_eq!(told("GIVE('knife')"), "knife:Deploy | gun knife | knife", "one that it holds");
+    assert_eq!(told("SELECT('gun')"), "knife:Holster gun, knife to gun, gun:Deploy | gun knife | gun");
+    assert_eq!(told("ACCEPTS = nil SELECT('knife')"), "gun:Holster knife | gun knife | gun", "the gun refuses");
+    assert_eq!(told("ACCEPTS = true SELECT('weapon_smg1')"), " | gun knife | gun", "one that it has not");
+    assert_eq!(told("assert(PICK(LOOSE('knife')) == false)"), " | gun knife | gun", "it has one already");
+    assert_eq!(told("NEW(false) assert(IsValid(GIVE('gun')))"), "gun:Equip npc_test, nothing to gun | gun | gun", "before its spawn");
+    assert_eq!(told("SPAWN()"), " | gun | gun", "nothing is told twice");
+}
+
+/// VJ Base reads where its NPC was hit, and ZBase the last position and the field of view, through `GetInternalVariable`.
+#[test]
+fn npcs_answer_the_internal_variables_of_addons() {
+    let _alone = alone();
+    let e = npc_env("npc_variables");
+    e.run::<()>("ST = PUT(NPC, 'npc_combine_s', 0, 0) function VAR(k) local v = NPC:GetInternalVariable(k) return isvector(v) and v.x .. ' ' .. v.y .. ' ' .. v.z or tostring(v) end");
+    for (before, name, value) in [
+        ("", "m_vecLastPosition", "0 0 0"),
+        ("NPC:SetLastPosition(Vector(1, 2, 3))", "m_vecLastPosition", "1 2 3"),
+        ("NPC:SetSaveValue('m_vecLastPosition', Vector(4, 5, 6))", "m_vecLastPosition", "4 5 6"),
+        ("", "m_LastHitGroup", "0"),
+        ("I.E.npc_traced(NPC, DamageInfo(), 4)", "m_LastHitGroup", "4"),
+        ("", "m_flFieldOfView", "0.2"),
+        ("NPC:SetSaveValue('m_flFieldOfView', -0.5) assert(ST.fovdot == -0.5)", "m_flFieldOfView", "-0.5"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("{before} return VAR('{name}')")), value, "{name} after {before}");
+    }
+}
+
 /// A straight way that ends short of the goal, because somebody stands on it, is not a way for the NPCs of stock.
 #[test]
 fn npcs_want_a_way_to_the_very_goal() {
@@ -4461,6 +4578,148 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("5, {}"), [50000.0, 0.0], "a body that nothing moves");
     assert_eq!(character("6, { true, false }"), [85.0, 1.0]);
     assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
+}
+
+/// Read on the stock server. Addons make a player or an NPC immortal with `SetHealth(math.huge)`: no number of 32 bits is
+/// that large, the lowest one takes its place, and the first blow goes round to the highest.
+#[test]
+fn a_health_without_end_outlives_the_blows() {
+    let _alone = alone();
+    let e = env("endless_health", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM, PM = __lemni_int, __lemni_metas.Entity, __lemni_metas.Player
+        local values, died = {}, false
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        I.E.serial, I.E.alive_i, I.E.next_weapon = function() return 1 end, function() return true end, function() end
+        I.E.setint = function(_, k, v) values[k] = v return true end
+        I.E.get = function(_, k) return values[k] end
+        for _, name in ipairs({ "SetMoveType", "RemoveFlags" }) do PM[name] = function() end end
+        PM.GetActiveWeapon, PM.Alive = function() return NULL end, function() return not died end
+        PM.IsPlayer, PM.HasGodMode, PM.Armor = function() return true end, function() return false end, function() return 0 end
+        hook = { Call = function(event) if event == "DoPlayerDeath" then died = true end end }
+        local ply = __lemni_ent(1, 1, "player")
+        function SET(h)
+            ply:SetHealth(h)
+            ply:SetMaxHealth(h)
+            assert(values.health == values.maxhealth)
+            return values.health
+        end
+        function BLOW(h, amount)
+            ply:SetHealth(h)
+            died = false
+            local d = DamageInfo()
+            d:SetDamage(amount)
+            ply:TakeDamageInfo(d)
+            return values.health .. (died and " dead" or "")
+        end
+        "#,
+    );
+    for (given, kept) in [("math.huge", i32::MIN), ("-math.huge", i32::MIN), ("0 / 0", i32::MIN), ("3e9", i32::MIN), ("-1e10", i32::MIN), ("2147483647", i32::MAX), ("-2147483648", i32::MIN), ("77.9", 77)] {
+        assert_eq!(e.run::<i64>(&format!("return SET({given})")), kept as i64, "{given}");
+    }
+    for (blow, left) in [("math.huge, 10", "2147483638"), ("2147483638, 10", "2147483628"), ("100, 10", "90"), ("5, 10", "0 dead")] {
+        assert_eq!(e.run::<String>(&format!("return BLOW({blow})")), left, "{blow}");
+    }
+}
+
+/// Read on the stock server with one scripted NPC for each of these functions. Only the function takes the health away and
+/// decides of the death, and what it returns tells `PostEntityTakeDamage` whether the damage was taken.
+#[test]
+fn a_scripted_npc_takes_its_damage_itself() {
+    let _alone = alone();
+    let e = npc_env("scripted_damage");
+    e.run::<()>(
+        r#"
+        local EM, health, blood = __lemni_metas.Entity, 0, 0
+        I.E.setint = function(_, k, v) if k == "health" then health = v end return true end
+        EM.Health, EM.SetHealth = function() return health end, function(_, h) health = h end
+        EM.IsNPC, EM.IsPlayer, EM.IsNextBot = function() return true end, function() return false end, function() return false end
+        EM.GetLifeState = function() return LIFE or 0 end
+        ErrorNoHalt, ErrorNoHaltWithStack = function() end, function() end
+        util.Effect = function(name) if name == "BloodImpact" then blood = blood + 1 end end
+        util.Decal = function() end
+        hook = { Call = function(event, _, _, _, took) if event == "PostEntityTakeDamage" then TOOK = took end end }
+        function TAKES(amount, take)
+            health, TOOK = 50, nil
+            local st = PUT(NPC, "npc_test", 0, 0, { npc = true, scripted = true })
+            I.TABLES[NPC] = { OnTakeDamage = take }
+            local d = DamageInfo()
+            d:SetDamage(amount)
+            NPC:TakeDamageInfo(d)
+            return health .. " " .. tostring(TOOK) .. (st.dead and " dead" or "")
+        end
+        function BLOOD(amount, colour, kind)
+            blood = 0
+            PUT(NPC, "npc_test", 0, 0, { npc = true, scripted = true, blood = colour })
+            I.TABLES[NPC] = {}
+            local d = DamageInfo()
+            d:SetDamage(amount)
+            d:SetDamageType(kind)
+            I.E.trace_attack(NPC, d, Vector(1, 0, 0), { HitGroup = 0 })
+            return blood
+        end
+        "#,
+    );
+    for (take, left) in [
+        ("60", "50 false"),
+        ("60, function() end", "50 false"),
+        ("60, function() return 0 end", "50 false"),
+        ("60, function() return 1 end", "50 true"),
+        ("60, function() return true end", "50 false"),
+        ("60, function() error('broken') end", "50 false"),
+        ("60, function(s, d) s:SetHealth(s:Health() - d:GetDamage()) end", "-10 false"),
+        ("60, function(s, d) s:SetHealth(s:Health() - d:GetDamage()) return 1 end", "-10 true"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return TAKES({take})")), left, "{take}");
+    }
+    for (blow, blood) in [("10, 0, 2", 1), ("10, -1, 2", 0), ("0.5, 0, 2", 0), ("10, 0, 256", 0)] {
+        assert_eq!(e.run::<i64>(&format!("return BLOOD({blow})")), blood, "damage, colour, kind: {blow}");
+    }
+    // The other NPCs leave one alone once its script says that it is dead.
+    assert!(e.run::<bool>("PUT(NPC, 'npc_test', 0, 0, { scripted = true }) return N.alive(NPC)"));
+    assert!(!e.run::<bool>("LIFE = 1 return N.alive(NPC)"));
+}
+
+/// Read on the stock server: after its spawn a scripted NPC has the health, the group and the blood that its script chose.
+#[test]
+fn a_scripted_npc_keeps_what_its_script_chose() {
+    let _alone = alone();
+    let e = env("scripted_spawn", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM, values, next_index = __lemni_int, __lemni_metas.Entity, {}, 300
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        I.E.serial = function() return 1 end
+        I.E.create = function() next_index, values = next_index + 1, {} return next_index, 1 end
+        I.E.setint = function(_, k, v) values[k] = v return true end
+        I.E.get = function(_, k) return values[k] end
+        EM.IsNPC, EM.IsPlayer, EM.IsNextBot = function() return true end, function() return false end, function() return false end
+        EM.GetPos, EM.GetAngles, EM.OBBMaxs = function() return Vector(0, 0, 0) end, function() return Angle(0, 0, 0) end, function() return Vector(13, 13, 72) end
+        function SPAWN(initialize)
+            scripted_ents = { Get = function(class) return class == "ask_npc" and { Type = "ai", Initialize = initialize } or nil end, IsBasedOn = function() return false end, GetStored = function() end }
+            local e = ents.Create("ask_npc")
+            e:Spawn()
+            return table.concat({ e:Health(), e:GetMaxHealth(), e:GetFlags(), values["prop:m_takedamage"] or 0, e:GetSolidFlags(), e:GetCollisionGroup(), e:GetBloodColor() }, " ")
+        end
+        "#,
+    );
+    for (initialize, chosen) in [
+        ("function() end", "0 0 147456 2 16 9 -1"),
+        ("function(s) s:SetMaxHealth(90) s:SetHealth(30) end", "30 30 147456 2 16 9 -1"),
+        ("function(s) s:SetHealth(30) s:SetCollisionGroup(4) s:SetBloodColor(2) end", "30 30 147456 2 16 4 2"),
+        ("function(s) s:SetHealth(30) s:SetCollisionGroup(0) s:AddFlags(2048) end", "30 30 149504 2 16 0 -1"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return SPAWN({initialize})")), chosen, "{initialize}");
+    }
 }
 
 /// Read on the stock server with two hooks that halve the damage, and a bot that tells what it gets. The damage of the caller

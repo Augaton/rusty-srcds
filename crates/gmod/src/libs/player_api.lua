@@ -786,6 +786,7 @@ local function take_events(self, dmg)
 	local hp0 = self:Health()
 	local alive0 = isply and self:Alive() or hp0 > 0
 	local cls0 = I.CLASSES[self] or ""
+	local scripted = not isply and I.SCRIPTED[IDX[self]] ~= nil -- its script alone knows of its death: no event
 	local breakable = not isply and alive0 and (cls0:sub(1, 5) == "prop_" or cls0 == "item_item_crate" or cls0:sub(1, 11) == "func_breaka")
 	-- Reading it costs more than the rest of the damage, so only for a hit that can break the prop.
 	local left = breakable and breaks(self, dmg, hp0) and remains(self)
@@ -800,7 +801,7 @@ local function take_events(self, dmg)
 		if alive0 and not self:Alive() then
 			fire("entity_killed", { entindex_killed = self:EntIndex(), entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 		end
-	elseif alive0 then
+	elseif alive0 and not scripted then
 		local gone = not valid(self) or self:IsMarkedForDeletion()
 		local dead = gone or self:Health() <= 0
 		if dead and (hp0 > 0) then

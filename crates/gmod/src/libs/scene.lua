@@ -594,7 +594,7 @@ end
 local function find_named_actor(sc, ai)
 	local list = sc.actors
 	local e = list[ai]
-	if valid(e) and (not e.Alive or e:Alive() or not e:IsPlayer()) and (not e:IsNPC() or e:Health() > 0) then return e end
+	if valid(e) and (not e.Alive or e:Alive() or not e:IsPlayer()) and (not e:IsNPC() or e:GetLifeState() == 0) then return e end
 	local actor = sc.info.actors[ai]
 	if not actor then return nil end
 	local found

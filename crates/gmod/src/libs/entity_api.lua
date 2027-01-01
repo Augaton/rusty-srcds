@@ -1908,7 +1908,7 @@ local DATADESC = {
 	m_flPlaybackRate = function(e) return e:GetPlaybackRate() end,
 	m_bSequenceFinished = function(e) return e:IsSequenceFinished() end,
 	m_bSequenceLoops = function(e) local s = seqinfo(e) return s ~= nil and band(s.flags, 1) ~= 0 end,
-	m_flGroundSpeed = function(e) return e:GetSequenceGroundSpeed() end,
+	m_flGroundSpeed = function(e) return e:GetSequenceGroundSpeed(e:GetSequence()) end,
 	m_nHitboxSet = function(e) return (e:GetHitboxSet()) end,
 	m_flSimulationTime = function(e) return CurTime() end,
 	m_flAnimTime = function(e) return CurTime() end,
@@ -1962,6 +1962,7 @@ local DATADESC_SET = {
 	m_CollisionGroup = function(e, v) e:SetCollisionGroup(tonumber(v) or 0) end,
 	m_iTeamNum = function(e, v) local i = ix(e) if i then E.setint(i, "team", floor(tonumber(v) or 0)) end end,
 	m_nSequence = function(e, v) e:SetSequence(v) end,
+	sequence = function(e, v) e:SetSequence(v) end,
 	m_flCycle = function(e, v) e:SetCycle(v) end,
 	m_flPlaybackRate = function(e, v) e:SetPlaybackRate(v) end,
 	m_nHitboxSet = function(e, v) e:SetHitboxSet(v) end,
@@ -1977,6 +1978,11 @@ DATADESC.m_flDistTooFar = function(e) local st = __lemni_npc_api and __lemni_npc
 DATADESC_SET.m_flDistTooFar = function(e, v) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then st.toofar = tonumber(v) or 0 end end
 DATADESC.m_vSavePosition = function(e) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then return st.savepos or Vector(0, 0, 0) end end
 DATADESC_SET.m_vSavePosition = function(e, v) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st and isvector(v) then st.savepos = Vector(v) end end
+-- The last position given to an NPC, its field of view as the cosine of its half, and where the last trace hit it.
+for k, f in pairs({ m_vecLastPosition = "lastpos", m_flFieldOfView = "fovdot", m_LastHitGroup = "hitgroup" }) do
+	DATADESC[k] = function(e) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then return f == "lastpos" and Vector(st[f] or Vector(0, 0, 0)) or st[f] or 0 end end
+	DATADESC_SET[k] = function(e, v) local st = __lemni_npc_api and __lemni_npc_api.st(e) if st then st[f] = f == "lastpos" and isvector(v) and Vector(v) or f ~= "lastpos" and tonumber(v) or st[f] end end
+end
 -- What a soldier has left to throw, when it looks again for an occasion, and where it throws.
 for k, f in pairs({ m_iNumGrenades = "grenades", m_flNextGrenadeCheck = "next_gren", m_flNextAltFireTime = "next_alt", m_vecTossVelocity = "toss", m_vecAltFireTarget = "alt_target" }) do
 	local vec = string.sub(k, 1, 5) == "m_vec"
