@@ -907,6 +907,12 @@ static int check_downrec_unroll(jit_State *J, GCproto *pt)
 
 static TRef rec_cat(jit_State *J, BCReg baseslot, BCReg topslot);
 
+/* Whether an instruction takes the results of the one before, as many as there are. */
+static int bc_takes_multres(BCOp op)
+{
+  return op == BC_CALLM || op == BC_CALLMT || op == BC_RETM || op == BC_TSETM;
+}
+
 static int lemni_ljoff(int k)
 {
   static int v = -1;
@@ -2785,7 +2791,12 @@ void lj_record_ins(jit_State *J)
     }
     /* fallthrough */
   case BC_UCLO:
-    if (!lemni_ljoff(2) && gcref(J->L->openupval) == NULL) {
+    /* Lemni: nothing to close is nothing to do. But not while a variable number
+    ** of results waits for the instruction that follows: an exit to the
+    ** interpreter loses their number when it stops on UCLO.
+    */
+    if (op == BC_UCLO && !lemni_ljoff(2) && gcref(J->L->openupval) == NULL &&
+	!bc_takes_multres(bc_op(pc[1+bc_j(ins)]))) {
       TRef trl = emitir(IRT(IR_LREF, IRT_THREAD), 0, 0);
       TRef tru = emitir(IRT(IR_FLOAD, IRT_PGC), trl, IRFL_THREAD_OPENUPVAL);
       emitir(IRTG(IR_EQ, IRT_PGC), tru, lj_ir_knull(J, IRT_PGC));

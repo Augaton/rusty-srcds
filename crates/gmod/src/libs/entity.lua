@@ -34,6 +34,11 @@ function kind_for(class)
 end
 end
 
+local proxymt = {}
+do
+-- Our code calls the methods that addons replace by another name (see kept.rs): OWN gives the real one. Until the first addon
+-- runs, that one is looked for at each call; then the functions stay in the metatables under both names.
+local OWN, CLASS = __lemni_own, {}
 local function lookup(meta, self, k)
 	local v = rawget(meta, k)
 	if v ~= nil then return v end
@@ -41,16 +46,40 @@ local function lookup(meta, self, k)
 		v = rawget(EntityMeta, k)
 		if v ~= nil then return v end
 	end
+	local name = OWN[k]
+	if name then
+		v = rawget(meta, name) or rawget(EntityMeta, name)
+		if v ~= nil then return v end
+		k = name
+	end
 	local t = TABLES[self]
 	if t then return t[k] end
 end
+-- In the metatables themselves, because the files of the game and addons replace `__index`.
+local function both_names(meta)
+	for k, name in pairs(OWN) do
+		local f = rawget(meta, name)
+		if f then rawset(meta, k, f) end
+	end
+end
+function __lemni_keep_methods()
+	for class in pairs(CLASS) do both_names(metas[class]) end
+	-- What only some kinds of entities have, a script may add to another: a NextBot of DrGBase has its own GetEnemy.
+	for k, name in pairs(OWN) do
+		if not rawget(EntityMeta, k) then rawset(EntityMeta, k, function(self, ...) return self[name](self, ...) end) end
+	end
+end
+-- The objects that are not entities have some methods of the same name.
+function __lemni_share_methods()
+	for class, meta in pairs(metas) do if not CLASS[class] then both_names(meta) end end
+end
 
-local proxymt = {}
 for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot" }) do
 	local meta = metas[name]
 	meta.MetaName = name
 	meta.MetaID = 9
 	if meta ~= EntityMeta then meta.MetaBaseClass = EntityMeta end
+	CLASS[name] = true
 	meta.__index = function(self, k) return lookup(meta, self, k) end
 	meta.__newindex = function(self, k, v)
 		local t = TABLES[self]
@@ -73,6 +102,7 @@ for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot
 		end
 	end
 	proxymt[name] = meta
+end
 end
 
 NULL = newproxy(false)
@@ -3435,8 +3465,24 @@ end
 E.trace_attack = function(ent, dmg, dir, tr)
 	if E.trace_hooks(ent, dmg, dir, tr) then ent:TakeDamageInfo(dmg) end
 end
+-- The blow may also come as two places, where it starts and where it ends, as the crowbar and the knife of TTT give it. Stock
+-- then looks for nothing between them: the hooks see a trace that hit nothing. What a trace lacks is zero.
 function EntityMeta:DispatchTraceAttack(d, tr, dir)
-	if IsValid(self) and d and tr then E.trace_attack(self, copy_dmg(d), dir or tr.Normal, tr) end
+	if not IsValid(self) or not d or not tr then return end
+	local from = isvector(tr) and tr
+	if from or not tr.Normal or not tr.HitPos or not tr.Fraction then
+		local zero = Vector(0, 0, 0)
+		local full = { Entity = NULL, Fraction = 0, FractionLeftSolid = 0, Hit = true, HitPos = zero, StartPos = zero, Normal = zero, HitNormal = zero, HitGroup = 0, HitBox = 0, PhysicsBone = 0, SurfaceProps = 0,
+			SurfaceFlags = 0, DispFlags = 0, Contents = 0, MatType = 0, HitTexture = "**empty**", HitWorld = false, HitNonWorld = false, HitSky = false, HitNoDraw = false, StartSolid = false, AllSolid = false }
+		if from then
+			full.Fraction, full.Hit, full.StartPos, full.HitPos, full.Normal = 1, false, Vector(from), Vector(dir), (dir - from):GetNormalized()
+			dir = nil
+		else
+			for k, v in pairs(tr) do full[k] = v end
+		end
+		tr = full
+	end
+	E.trace_attack(self, copy_dmg(d), dir or tr.Normal, tr)
 end
 
 function PlayerMeta:Alive()

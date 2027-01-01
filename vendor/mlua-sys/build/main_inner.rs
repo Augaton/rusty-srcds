@@ -18,6 +18,8 @@ fn main() {
     compile_error!("`vendored` and `module` features are mutually exclusive");
 
     println!("cargo:rerun-if-changed=build");
+    // Lemni: Cargo does not see the C sources of LuaJIT, and would go on linking the old ones.
+    println!("cargo:rerun-if-changed=../luajit-src/luajit2");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     if target_os == "windows" && cfg!(feature = "module") {

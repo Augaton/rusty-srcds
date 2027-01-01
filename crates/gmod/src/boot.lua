@@ -259,7 +259,8 @@ do
 				return inext, cache, 0
 			end
 		end
-		ents.Iterator = iterator(ents.GetAll)
+		-- `ents` alone is our own copy, see kept.rs.
+		_G.ents.Iterator = iterator(_G.ents.GetAll)
 		player.Iterator = iterator(player.GetAll)
 	end
 end

@@ -6,6 +6,7 @@ pub use libs::sql::commit_writes;
 pub use libs::game::{EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
 pub use libs::cvars::set_lua_archive_saved;
+mod kept;
 pub mod kv;
 mod libs;
 pub mod native;
@@ -679,6 +680,7 @@ impl Runtime {
             metas.set(*name, t)?;
         }
         crate::ienv(&lua).set("__lemni_metas", metas.clone())?;
+        crate::ienv(&lua).set("__lemni_own", kept::names(lua)?)?;
         libs::base::install(self)?;
         libs::timer::install(self)?;
         libs::file::install(self)?;
@@ -728,7 +730,7 @@ impl Runtime {
         crate::iload(&lua, include_str!("libs/acoustics.lua"), "=lemni_acoustics").exec()?;
         crate::iload(&lua, include_str!("libs/lemniapi.lua"), "=lemni_api").exec()?;
         crate::iload(&lua, include_str!("libs/voice.lua"), "=lemni_voice").exec()?;
-        Ok(())
+        crate::iload(&lua, "__lemni_share_methods()", "=lemni_voice").exec()
     }
 
     pub fn ctx(&self) -> Ctx {
@@ -763,10 +765,18 @@ impl Runtime {
         self.ctx().compile(&self.lua, name, src)
     }
 
+    /// From now on, what an addon puts in place of a function of the game changes nothing for our own code.
+    pub fn keep_own_functions(&self) -> mlua::Result<()> {
+        kept::keep(&self.lua)
+    }
+
     pub fn boot_server(&self, gamemode: &str) -> bool {
         {
             let mut sh = self.shared.lock();
             sh.gamemode = gamemode.to_string();
+        }
+        if let Err(e) = self.keep_own_functions() {
+            self.report_error(&e);
         }
         let r = crate::iload(&self.lua, include_str!("boot.lua"), "=lemni_boot").call::<()>(gamemode.to_string());
         match r {
@@ -1286,7 +1296,7 @@ pub fn ienv(lua: &Lua) -> Table {
 }
 
 pub fn iload<'a>(lua: &'a Lua, src: &'a str, name: &str) -> mlua::Chunk<'a> {
-    lua.load(src).set_name(name).set_environment(ienv(lua))
+    lua.load(kept::own_calls(src).into_owned()).set_name(name).set_environment(ienv(lua))
 }
 
 pub fn fmt_num(n: f64) -> String {
