@@ -1795,7 +1795,7 @@ local function ammo_register(t)
 end
 game.AddAmmoType = ammo_register
 function __lemni_build_ammo()
-	local build = game.BuildAmmoTypes
+	local build = _G.game.BuildAmmoTypes -- The one of `lua/includes`, where the types of the addons are, and not our own copy.
 	if type(build) ~= "function" then return end
 	local ok, list = pcall(build)
 	if not ok or type(list) ~= "table" then return end
