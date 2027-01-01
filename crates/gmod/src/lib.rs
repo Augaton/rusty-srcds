@@ -296,20 +296,31 @@ impl Ctx {
         self.print_color(ERROR_COLOR, s);
     }
 
-    pub fn report_error(&self, err: &mlua::Error) {
+    pub fn report_error(&self, lua: &Lua, err: &mlua::Error) {
         let msg = format_error(err);
         self.shared.lock().errors += 1;
         self.print_error(&format!("\n{} {msg}\n", error_tag(&msg)));
+        self.tell_error(lua, err);
+    }
+
+    /// Prints an error that does not stop the function that made it.
+    pub fn stack_error(&self, lua: &Lua, msg: &str, stack: &str) {
+        self.shared.lock().errors += 1;
+        self.print_error(&format!("\n{} {msg}\n{stack}\n", error_tag(stack)));
+        tell_lua_error(lua, msg, stack);
+    }
+
+    pub fn tell_error(&self, lua: &Lua, err: &mlua::Error) {
+        let stack = innermost_traceback(err).map(|tb| gmod_stack(&tb)).unwrap_or_default();
+        tell_lua_error(lua, &error_text(err), &stack);
     }
 
     pub fn report_error_caller(&self, lua: &Lua, err: &mlua::Error) {
         if let mlua::Error::SyntaxError { message, .. } = err {
-            self.shared.lock().errors += 1;
-            let st = lua_stack(lua, 1);
-            self.print_error(&format!("\n{} {}\n{st}\n", error_tag(&st), message.trim_end()));
+            self.stack_error(lua, message.trim_end(), &lua_stack(lua, 1));
             return;
         }
-        self.report_error(err);
+        self.report_error(lua, err);
     }
 
     pub fn resolve_lua_path(&self, path: &str) -> Option<(String, Vec<u8>)> {
@@ -378,7 +389,9 @@ impl Ctx {
         }
         let at = lua.inspect_stack(1).map(|d| format!("{} (line {})", d.source().source.as_deref().unwrap_or("?"), d.curr_line())).unwrap_or_default();
         let st = lua_stack(lua, 1);
-        self.print_error(&format!("\n{} Couldn't include file '{shown}' - File not found or is empty ({at})\n{st}", error_tag(&st)));
+        let msg = format!("Couldn't include file '{shown}' - File not found or is empty ({at})");
+        self.print_error(&format!("\n{} {msg}\n{st}", error_tag(&st)));
+        tell_lua_error(lua, &msg, &st);
     }
 
     pub fn include(&self, lua: &Lua, path: &str) -> mlua::Result<MultiValue> {
@@ -487,13 +500,11 @@ impl Ctx {
     }
 
     pub fn report_runtime(&self, lua: &Lua, e: &mlua::Error) {
-        self.shared.lock().errors += 1;
-        let msg = error_text(e);
         let st = match innermost_traceback(e) {
             Some(tb) => gmod_stack(&tb),
             None => lua_stack(lua, 1),
         };
-        self.print_error(&format!("\n{} {}\n{}\n", error_tag(&st), msg, st));
+        self.stack_error(lua, &error_text(e), &st);
     }
 
     pub fn add_cs_lua_file(&self, path: Option<String>) -> Result<(), String> {
@@ -720,7 +731,7 @@ impl Runtime {
     }
 
     pub fn report_error(&self, err: &mlua::Error) {
-        self.ctx().report_error(err)
+        self.ctx().report_error(&self.lua, err)
     }
 
     pub fn include(&self, path: &str) -> mlua::Result<MultiValue> {
@@ -732,10 +743,10 @@ impl Runtime {
         match c.compile(&self.lua, name, src.as_bytes()) {
             Ok(f) => {
                 if let Err(e) = f.call::<()>(()) {
-                    c.report_error(&e);
+                    c.report_error(&self.lua, &e);
                 }
             }
-            Err(e) => c.report_error(&e),
+            Err(e) => c.report_error(&self.lua, &e),
         }
     }
 
@@ -1105,6 +1116,12 @@ pub fn lua_stack(lua: &Lua, start: usize) -> String {
     render_frames(frames)
 }
 
+/// The stack of an addon that called a function of ours. As on stock, where that function is native, it is not part of it.
+pub fn caller_stack(lua: &Lua) -> String {
+    let ours = |level: usize| lua.inspect_stack(level).is_some_and(|d| is_internal_src(d.source().source.as_deref().unwrap_or("")));
+    lua_stack(lua, (1..8).find(|l| !ours(*l)).unwrap_or(1))
+}
+
 pub fn error_stack(lua: &Lua, v: &Value) -> String {
     let inner = match v {
         Value::Error(e) => innermost_traceback(e),
@@ -1136,7 +1153,8 @@ pub fn error_message(lua: &Lua, v: &Value) -> String {
     }
     match v {
         Value::String(s) => s.to_string_lossy().to_string(),
-        Value::Nil => "nil".to_string(),
+        Value::Nil => "Nil was passed as the error message!".to_string(),
+        Value::Table(_) | Value::Function(_) | Value::Boolean(_) => format!("error object is a {} value", v.type_name()),
         other => lua.coerce_string(other.clone()).ok().flatten().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| format!("{other:?}")),
     }
 }
@@ -1149,6 +1167,28 @@ fn error_text(e: &mlua::Error) -> String {
         mlua::Error::ExternalError(x) => x.to_string(),
         other => other.to_string(),
     }
+}
+
+thread_local!(static TELLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Runs the hook OnLuaError for an error that was just printed: some addons send the errors of a server elsewhere.
+/// An error in the hook itself is only printed.
+pub fn tell_lua_error(lua: &Lua, msg: &str, stack: &str) {
+    if TELLING.replace(true) {
+        return;
+    }
+    let f = match lua.named_registry_value::<Function>("lemni_tell_error") {
+        Ok(f) => Ok(f),
+        Err(_) => iload(lua, include_str!("libs/luaerror.lua"), "=lemni_luaerror").eval::<Function>().inspect(|f| {
+            let _ = lua.set_named_registry_value("lemni_tell_error", f);
+        }),
+    };
+    if let Err(e) = f.and_then(|f| f.call::<()>((msg, stack))) {
+        let c = ctx(lua);
+        c.report_error(lua, &e);
+        c.print_error("Error during OnLuaError on server!\n");
+    }
+    TELLING.set(false);
 }
 
 pub const ERROR_COLOR: (u8, u8, u8) = (136, 221, 255);

@@ -78,7 +78,7 @@ function DeriveGamemode(base)
 end
 
 local function autorun(dir)
-	local files = file.Find(dir .. "/*.lua", "LUA")
+	local files = file.Find(dir .. "/*.lua", "LUA") or {}
 	table.sort(files)
 	for _, f in ipairs(files) do
 		local ok, err = xpcall(include, __lemni_errhandler, dir .. "/" .. f)
@@ -158,6 +158,7 @@ do
 		wrapped = true
 		local tc, ts = timer.Create, timer.Simple
 		local select = select
+		local said = {}
 		timer.Create = function(...)
 			local f = select(4, ...)
 			if blocked(f) then
@@ -168,7 +169,14 @@ do
 		end
 		timer.Simple = function(...)
 			local _, f = ...
-			if blocked(f) then return end
+			if blocked(f) then
+				local at = where(f)
+				if not said[at] then
+					said[at] = true
+					MsgN("[Rusty] timer.Simple from " .. at .. " was not created: it crashed or froze the server before (data/rusty_quarantine.txt)")
+				end
+				return
+			end
 			return ts(...)
 		end
 	end

@@ -852,6 +852,97 @@ fn an_index_that_is_no_number_is_out_of_range() {
     );
 }
 
+/// Addons that send the errors of a server elsewhere listen to this hook.
+#[test]
+fn errors_reach_the_hook_on_lua_error() {
+    let _alone = alone();
+    let e = env("on_lua_error", cvar::Registry::new());
+    e.run::<()>(
+        r##"
+        hook = { GetTable = function() return { OnLuaError = { x = true } } end }
+        function hook.Call(name, gm, ...) GOT = { name, n = select("#", ...), ... } if BAD then BAD = BAD + 1 error("bad hook") end end
+        "##,
+    );
+    e.rt.run_chunk("addons/some_addon/lua/a.lua", "local function f() error('oops') end f()");
+    e.run::<()>(
+        r##"
+        assert(GOT[1] == "OnLuaError" and GOT.n == 5 and GOT[3] == "server" and GOT[5] == "some_addon" and GOT[6] == "0")
+        assert(GOT[2] == "addons/some_addon/lua/a.lua:1: oops", GOT[2])
+        local s = GOT[4]
+        assert(s[1].Function == "error" and s[1].File == "[C]" and s[1].Line == -1)
+        assert(s[2].Function == "f" and s[2].File == "addons/some_addon/lua/a.lua" and s[2].Line == 1)
+        ErrorNoHalt("a", 5, "\n")
+        assert(GOT[2] == "a5\n" and GOT.n == 3)
+        GOT, BAD = nil, 0
+        ErrorNoHaltWithStack("b")
+        assert(GOT[2] == "b" and BAD == 1)
+        umsg.Start("x") umsg.Start("y")
+        assert(GOT[2] == "umsg.Start: Starting new message without ending the old one!")
+        umsg.End()
+        "##,
+    );
+}
+
+/// A player who types "nan" where an addon expects an amount would pass its checks: NaN is neither too small nor too big.
+#[test]
+fn nan_and_inf_are_words_not_numbers() {
+    let _alone = alone();
+    let e = env("words", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        for _, s in ipairs({ "nan", "-nan", "NaN", "inf", "+inf", "-INF", "infinity" }) do
+            assert(tonumber(s) == nil, s)
+            assert(not pcall(function() return s + 1 end), s)
+        end
+        assert(tonumber("1e400") == 1 / 0 and tonumber(" 0x10 ") == 16 and tonumber("-5.5") == -5.5)
+        "#,
+    );
+}
+
+/// Read on the stock server.
+#[test]
+fn texts_become_numbers_as_on_stock() {
+    let _alone = alone();
+    let e = env("texts", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        for s, n in pairs({ ["0x10"] = 16, [" 5"] = 5, ["+5"] = 5, [".5"] = 0.5, ["5."] = 5, ["00012"] = 12, ["-inf"] = -1 / 0, ["1e400"] = 1 / 0 }) do
+            assert(util.JSONToTable('{"' .. s .. '":"a"}')[n] == "a", s)
+            local t = util.KeyValuesToTable('"a" { "' .. s .. '" "b" "x" "' .. s .. '" }')
+            assert(t[n] == "b" and t.x == n, s)
+        end
+        for _, s in ipairs({ "nan", "5 ", "5x", "1,5", "0x", "0x+5" }) do
+            assert(util.JSONToTable('{"' .. s .. '":"a"}')[s] == "a", s)
+            assert(util.KeyValuesToTable('"a" { "' .. s .. '" "b" }')[s] == "b", s)
+        end
+        for s, v in pairs({ ["1 2 3"] = Vector(1, 2, 3), [" -1 .5 3x"] = Vector(-1, 0.5, 3), ["5x 1 2"] = Vector(), ["1 2"] = Vector(), ["nan 1 2"] = Vector(), [""] = Vector() }) do
+            assert(Vector(s) == v, s)
+        end
+        local c = CreateConVar("t_int", "1e400")
+        for s, n in pairs({ ["1e400"] = -2147483648, ["-1e20"] = -2147483648, ["2147483648"] = -2147483648, ["-5.7"] = -5, ["12.9"] = 12 }) do
+            c:SetString(s)
+            assert(c:GetInt() == n, s)
+        end
+        "#,
+    );
+}
+
+/// The patterns that stock refuses. Addons test the answer with `if files then`.
+#[test]
+fn file_find_returns_nothing_for_a_pattern_out_of_the_game() {
+    let _alone = alone();
+    let e = env("find", cvar::Registry::new());
+    e.run::<()>(
+        r##"
+        for _, p in ipairs({ "../*", "a/../b/*", "/etc/*", "c:/*", "a\nb*", "./*", "a?", 'a"*', string.rep("a", 260) }) do
+            for _, id in ipairs({ "GAME", "LUA", "DATA" }) do assert(file.Find(p, id) == nil, p) end
+        end
+        for _, p in ipairs({ "nope/*", "nope/", "é*", string.rep("a", 259) }) do assert(#file.Find(p, "GAME") == 0, p) end
+        assert(Material("") == nil)
+        "##,
+    );
+}
+
 /// With `rusty_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
 /// to it: an enemy wakes it up at once.
 #[test]
@@ -3688,6 +3779,29 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("5, {}"), [50000.0, 0.0], "a body that nothing moves");
     assert_eq!(character("6, { true, false }"), [85.0, 1.0]);
     assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
+}
+
+/// Without its locomotion, the methods of a nextbot and those of an entity called one another for good.
+#[test]
+fn a_nextbot_without_locomotion_has_a_velocity() {
+    let _alone = alone();
+    let e = env("nextbot_loco", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    let v = e.run::<Vec<f64>>(
+        r#"
+        local I, EM, n = __lemni_int, __lemni_metas.Entity, 0
+        I.E.serial = function() return 1 end
+        EM.IsNextBot = function() n = n + 1 if n > 50 then error("it goes round in circles") end return true end
+        local e = __lemni_ent(4, 1, "nextbot")
+        e:SetVelocity(Vector(1, 2, 3))
+        local v = e:GetVelocity()
+        return { v.x, v.y, v.z }
+        "#,
+    );
+    assert_eq!(v.len(), 3);
 }
 
 /// Read on the stock server: a new model gives its box, times the scale, and nothing else resizes an NPC that has spawned.

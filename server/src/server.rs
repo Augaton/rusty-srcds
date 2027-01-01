@@ -1971,6 +1971,13 @@ Server Number: {}
     }
 
     pub fn remove_player_entity(&mut self, slot: usize) {
+        self.drop_player_entity(slot);
+        if let Some(rt) = &self.lua {
+            let _ = rt.call_global("__lemni_bury_gone", ());
+        }
+    }
+
+    fn drop_player_entity(&mut self, slot: usize) {
         let idx = slot + 1;
         let mut g = self.game.lock();
         let body = g.players.get_mut(slot).and_then(|p| p.as_mut()).and_then(|p| p.vphys.body.take());

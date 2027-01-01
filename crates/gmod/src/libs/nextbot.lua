@@ -778,15 +778,17 @@ function ents.Create(class)
 	return e
 end
 
+-- Taken here: the methods of the metatable of entities call these ones for a nextbot, without end if it has no locomotion.
+local base_getvel, base_setvel = EntityMeta.GetVelocity, EntityMeta.SetVelocity
 function NextBotMeta:GetVelocity()
 	local l = self.loco
 	if l and L[l] then return l:GetVelocity() end
-	return EntityMeta.GetVelocity(self)
+	return base_getvel(self)
 end
 function NextBotMeta:SetVelocity(v)
 	local l = self.loco
 	if l and L[l] then l:SetVelocity(v) return end
-	EntityMeta.SetVelocity(self, v)
+	base_setvel(self, v)
 end
 function NextBotMeta:IsOnGround()
 	local l = self.loco

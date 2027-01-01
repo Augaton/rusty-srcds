@@ -38,7 +38,7 @@ local function explode(e, damage, radius)
 	local s, o = state(e), e:GetOwner()
 	local attacker = s.itself and (thrower(e) or e) or IsValid(o) and o or e
 	damage = damage or e:GetInternalVariable("m_flDamage")
-	radius = radius or tonumber(s.radius) or s.radius and setting(s.radius, 250) or e:GetInternalVariable("m_DmgRadius")
+	radius = radius or s.radius or e:GetInternalVariable("m_DmgRadius")
 	local pos = e:GetPos()
 	e:SetSaveValue("m_takedamage", 0)
 	if s.itself then e:EmitSound("BaseGrenade.Explode") end
@@ -74,7 +74,7 @@ end
 MC.grenade_ar2 = { brushphys = false, damage = hurt(), init = function(e, s)
 	if s.weapon_moves then return end
 	prepare(e, "models/weapons/ar2_grenade.mdl", 3)
-	s.radius = "sk_smg1_grenade_radius"
+	e:SetSaveValue("m_DmgRadius", setting("sk_smg1_grenade_radius", 250))
 	fly(e, s, 400 / 600, function(_, tr) if tr.HitSky then e:Remove() else explode(e) end end)
 	e:SetCollisionGroup(PROJECTILE_GROUP)
 	e:SetHealth(1)
@@ -94,7 +94,8 @@ MC.npc_grenade_frag = { brushphys = false, damage = hurt(64 + 8), -- DMG_BLAST, 
 		e:SetHealth(1)
 		e:SetSaveValue("m_flDamage", by_owner(e, "fraggrenade", 125, 75))
 		e:SetSaveValue("m_takedamage", 2)
-		s.radius, s.itself = "sk_fraggrenade_radius", true
+		e:SetSaveValue("m_DmgRadius", setting("sk_fraggrenade_radius", 250))
+		s.itself = true
 		local ph = e:GetPhysicsObject()
 		if IsValid(ph) then ph:Wake() end
 		e:SetSolid(BBOX)
@@ -402,10 +403,19 @@ MC.npc_tripmine = { brushphys = false, damage = hurt(nil, nil, mine_trips),
 	end,
 }
 
--- Its timer is a time from now when an addon sets it, 0 by default. It looks at it every tenth of a second, and explodes at
--- the next look, from the ground when it is near.
-I.DATADESC.m_flDetonateTime = function(e) local s = I.STATE[e] return s and s.detonates_at and s.detonates_at - CurTime() end
-I.DATADESC_SET.m_flDetonateTime = function(e, v) state(e).detonates_at = CurTime() + (tonumber(v) or 0) end
+-- The times of a grenade count from now, and are those of the start of the map as long as nothing sets them. An addon knows
+-- from them whether the grenade is armed. A grenade that is thrown warns the NPCs 1.5 seconds before it explodes.
+local GRENADES = { grenade_ar2 = true, grenade_helicopter = true, grenade_spit = true, npc_contactgrenade = true, npc_grenade_bugbait = true, npc_grenade_frag = true, npc_handgrenade = true, npc_satchel = true, npc_tripmine = true }
+local function goes_off(e) local s = I.STATE[e] return s and (s.boom or s.detonates_at) end
+I.DATADESC.m_flDetonateTime = function(e) if GRENADES[e:GetClass()] then return (goes_off(e) or 0) - CurTime() end end
+I.DATADESC_SET.m_flDetonateTime = function(e, v)
+	local s = state(e)
+	s.detonates_at = CurTime() + (tonumber(v) or 0)
+	if s.boom then s.boom = s.detonates_at end
+end
+I.DATADESC.m_flWarnAITime = function(e) if GRENADES[e:GetClass()] then local t = goes_off(e) return (t and t - 1.5 or 0) - CurTime() end end
+I.DATADESC.m_bHasWarnedAI = function(e) if GRENADES[e:GetClass()] then local t = goes_off(e) return t ~= nil and CurTime() >= t - 1.5 end end
+-- It looks at its timer every tenth of a second, and explodes at the next look, from the ground when it is near.
 MC.npc_handgrenade = { brushphys = false,
 	init = function(e, s)
 		prepare(e, "models/weapons/w_grenade.mdl", 4)

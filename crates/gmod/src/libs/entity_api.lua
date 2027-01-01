@@ -1536,7 +1536,7 @@ end
 function EntityMeta:GetTouchTrace()
 	local s = STATE[self]
 	if s and s.touchtrace then return s.touchtrace end
-	if not IsEntity(self) then return util.TraceLine({ start = Vector(0, 0, 0), endpos = Vector(0, 0, 0) }) end
+	if (IDX[self] or -1) < 0 then return util.TraceLine({ start = Vector(0, 0, 0), endpos = Vector(0, 0, 0) }) end
 	local p = self:WorldSpaceCenter()
 	return util.TraceLine({ start = p, endpos = p, filter = self })
 end

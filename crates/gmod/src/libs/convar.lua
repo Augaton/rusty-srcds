@@ -42,7 +42,12 @@ end
 function ConVarMeta:GetName() return NAMES[self] end
 function ConVarMeta:GetString() return val(self)[2] end
 function ConVarMeta:GetFloat() return val(self)[3] end
-function ConVarMeta:GetInt() local f = self:GetFloat() return f >= 0 and math.floor(f) or math.ceil(f) end
+function ConVarMeta:GetInt()
+	local f = self:GetFloat()
+	-- What the processor answers for a number that does not fit.
+	if not (f > -2147483649 and f < 2147483648) then return -2147483648 end
+	return f >= 0 and math.floor(f) or math.ceil(f)
+end
 function ConVarMeta:GetBool() return self:GetInt() ~= 0 end
 function ConVarMeta:GetDefault() local _, d = get(self) return d or "" end
 function ConVarMeta:GetHelpText() local _, _, h = get(self) return h or "" end

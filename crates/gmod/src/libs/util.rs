@@ -195,11 +195,9 @@ fn from_json(lua: &Lua, v: &serde_json::Value, convert: bool) -> mlua::Result<Va
             for (k, item) in m {
                 let val = from_json(lua, item, convert)?;
                 if convert {
-                    if let Ok(n) = k.parse::<f64>() {
-                        if n.is_finite() && !k.starts_with('+') && !k.is_empty() {
-                            t.raw_set(n, val)?;
-                            continue;
-                        }
+                    if let Some(n) = number_key(k) {
+                        t.raw_set(n, val)?;
+                        continue;
                     }
                 }
                 t.raw_set(k.as_str(), val)?;
@@ -207,6 +205,26 @@ fn from_json(lua: &Lua, v: &serde_json::Value, convert: bool) -> mlua::Result<Va
             Value::Table(t)
         }
     })
+}
+
+/// The number that a whole text is, as `strtod` reads it.
+fn text_number(s: &str) -> Option<f64> {
+    let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let (minus, digits) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    if let Some(hex) = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
+        let n = u64::from_str_radix(hex, 16).ok().filter(|_| !hex.starts_with('+'))? as f64;
+        return Some(if minus { -n } else { n });
+    }
+    s.parse().ok()
+}
+
+/// The number that a key of a table stands for. Stock raises an error for "nan", which stays a text here.
+fn number_key(s: &str) -> Option<f64> {
+    text_number(s).filter(|n| !n.is_nan())
 }
 
 pub fn install(rt: &Runtime) -> mlua::Result<()> {
@@ -414,15 +432,15 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 for (k, v) in items {
                     let key = if keep { k.clone() } else { k.to_ascii_lowercase() };
                     let val = match v {
-                        crate::kv::KvValue::Str(s) => match s.parse::<f64>() {
-                            Ok(n) if !s.trim().is_empty() => Value::Number(n),
-                            _ => Value::String(lua.create_string(s)?),
+                        crate::kv::KvValue::Str(s) => match text_number(s) {
+                            Some(n) => Value::Number(n),
+                            None => Value::String(lua.create_string(s)?),
                         },
                         crate::kv::KvValue::Block(b) => Value::Table(conv(lua, b, keep)?),
                     };
-                    match key.parse::<f64>() {
-                        Ok(n) if n.fract() == 0.0 => t.set(n as i64, val)?,
-                        _ => t.set(key, val)?,
+                    match number_key(&key) {
+                        Some(n) => t.set(n, val)?,
+                        None => t.set(key, val)?,
                     }
                 }
                 Ok(t)

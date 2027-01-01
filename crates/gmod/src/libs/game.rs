@@ -287,7 +287,7 @@ pub fn flush_cvar_changes(lua: &Lua) {
         let old_name = n.strip_prefix("rusty_").map(|rest| format!("lemni_{rest}"));
         for name in std::iter::once(n).chain(old_name) {
             if let Err(e) = f.call::<()>((name, o.clone(), v.clone())) {
-                ctx(lua).report_error(&e);
+                ctx(lua).report_error(lua, &e);
             }
         }
     }

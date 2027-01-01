@@ -8,6 +8,12 @@ fn bad_path(p: &str) -> bool {
     t.starts_with('/') || t.split('/').any(|s| s == "..") || t.contains(':')
 }
 
+/// The patterns for which stock's `file.Find` returns nothing at all. Stock refuses names that are not ASCII too: they work here.
+fn refused_pattern(p: &str) -> bool {
+    let t = p.replace('\\', "/");
+    t.len() >= 260 || t.starts_with('/') || t.contains("..") || t.contains("./") || t.contains(|c: char| matches!(c, '\u{1}'..='\u{1f}' | '"' | ':' | '<' | '>' | '?' | '|' | '\u{7f}'))
+}
+
 struct DataCache {
     map: std::collections::HashMap<PathBuf, (u64, u64, std::sync::Arc<Vec<u8>>)>,
     bytes: usize,
@@ -338,10 +344,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     f.set(
         "Find",
         lua.create_function(|lua, (pattern, path, sorting): (String, Option<String>, Option<String>)| {
-            if pattern.contains('?') {
+            if refused_pattern(&pattern) {
                 return Ok((Value::Nil, Value::Nil));
             }
-            if pattern.ends_with('/') || pattern.ends_with('\\') || bad_path(&pattern) {
+            if pattern.ends_with('/') || pattern.ends_with('\\') {
                 return Ok((Value::Table(lua.create_table()?), Value::Table(lua.create_table()?)));
             }
             let special = special_id(&path);

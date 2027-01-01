@@ -991,6 +991,7 @@ if IMat and ITex then
 			if hit then return hit, 0 end
 		end
 		name = tostring(name or "")
+		if name == "" or #name >= 260 then return end
 		local key = string.lower(string.gsub(string.gsub(name, "\\", "/"), "%.vmt$", ""))
 		local m = MAT[key]
 		if not m then

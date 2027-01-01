@@ -163,11 +163,12 @@ local function target_of(filter)
 	if IsEntity and IsEntity(filter) then return filter:EntIndex() end
 	return filter
 end
+local um_active = um.active
 function umsg.Start(name, filter)
+	if um_active() then ErrorNoHaltWithStack("umsg.Start: Starting new message without ending the old one!") end
 	um.start(23, target_of(filter), true)
 	um.string(tostring(name))
 end
-local um_active = um.active
 function umsg.Char(v) if not um_active() then return end um.char(tonumber(v) or 0) end
 function umsg.Short(v) if not um_active() then return end um.short(tonumber(v) or 0) end
 function umsg.Long(v) if not um_active() then return end um.long(tonumber(v) or 0) end
@@ -183,7 +184,10 @@ function umsg.Entity(e)
 	if IsValid(e) then h = e:EntIndex() + __lemni_ehidden.GetSerialNumber(e) * 8192 end
 	um.long(h)
 end
-function umsg.End() um.send() end
+function umsg.End()
+	if not um_active() then ErrorNoHaltWithStack("Calling umsg.End without a valid message!") return end
+	um.send()
+end
 
 local NW_TYPES = { Bool = 1, Float = 3, Int = 3, String = 4, Entity = 9, Vector = 10, Angle = 11 }
 local function nw_handle(e)

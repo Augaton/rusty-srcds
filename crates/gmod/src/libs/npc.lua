@@ -2327,6 +2327,7 @@ end
 -- reload, and when an NPC on the run loses its line of fire. Anything else that stops a burst only suspends it.
 function E.rest(st, now)
 	local wd = st.wdef
+	if not wd then return end -- something took its weapon in the middle of a burst
 	local reg = st.reg and st.reg.wd == wd and st.reg
 	local b, p = reg and reg.burst or wd.burst or { 1, 3 }, reg and reg.rest or E.slow_shotgun(st) and { 1.2, 1.5 } or wd.rest or { 0.3, 0.6 }
 	st.burst_left, st.next_fire = random(b[1], b[2]), now + p[1] + random() * (p[2] - p[1])

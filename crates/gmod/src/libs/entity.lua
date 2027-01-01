@@ -58,7 +58,7 @@ for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot
 	end
 	meta.__tostring = function(self)
 		local i = IDX[self]
-		if not i or i < 0 then return "[NULL Entity]" end
+		if not i or i < 0 then return (name == "Entity" or name == "NPC") and "[NULL " .. name .. "]" or name .. " [NULL]" end
 		if name == "Player" then
 			local n = E.pinfo(i)
 			return "Player [" .. i .. "][" .. tostring(n) .. "]"
@@ -278,6 +278,14 @@ function E.alive_i(i)
 	return E.get(i, "alive") == true
 end
 E.CSER = {}
+-- An entity that is gone is NULL for good. With its old number, what an addon still does to it would reach the entity that
+-- has taken this number since.
+local function bury(e)
+	local i = IDX[e]
+	if rawequal(cache[i], e) then cache[i] = nil E.CSER[i] = nil end
+	IDX[e] = -1
+	TABLES[e] = nil
+end
 local function wrap(idx, serial, class)
 	if not idx or idx < 0 then return NULL end
 	local p
@@ -297,7 +305,10 @@ local function wrap(idx, serial, class)
 		if not serial then return NULL end
 	end
 	p = cache[idx]
-	if p and SERIAL[p] == serial then return p end
+	if p then
+		if SERIAL[p] == serial then return p end
+		bury(p)
+	end
 	class = class or select(2, E.info(idx)) or "unknown"
 	p = newproxy(false)
 	dsetmt(p, proxymt[kind_for(class)])
@@ -322,6 +333,9 @@ local function valid(e)
 	end
 	local s = E.serial(i)
 	return s ~= nil and s == SERIAL[e]
+end
+function __lemni_bury_gone()
+	for _, e in pairs(cache) do if not valid(e) then bury(e) end end
 end
 
 -- Entities that are gone are all equal to NULL. Only for the Entity metatable: on stock too, a removed weapon, NPC,
@@ -1266,6 +1280,8 @@ function ents.Create(class)
 	if idx then __lemni_precache_chain(class) end
 	if idx then E.BORN[idx] = engine.TickCount() end
 	if not idx then return NULL end
+	local old = cache[idx]
+	if old and SERIAL[old] ~= serial then bury(old) end
 	cache[idx] = nil
 	E.CSER[idx] = nil
 	local e = wrap(idx, serial, (not st and CLASS_ALIAS[class]) or class)
@@ -1492,7 +1508,7 @@ function __lemni_ent_think(now)
 		end
 		for e in pairs(TABLES) do if not valid(e) then TABLES[e] = nil end end
 		for e in pairs(STATE) do if not valid(e) then STATE[e] = nil end end
-		for i, e in pairs(cache) do if not valid(e) then cache[i] = nil E.CSER[i] = nil end end
+		__lemni_bury_gone()
 	end
 	E.sweep_n = sn
 	local hib_d2, hib_iv, hp = E.hib_d2, E.hib_iv, nil
@@ -1610,7 +1626,7 @@ function __lemni_remove_flush()
 	for k = 1, #q, 3 do
 		local i, sr, e = q[k], q[k + 1], q[k + 2]
 		if sr == nil or E.serial(i) == sr then E.remove(i) end
-		if e then TABLES[e] = nil end
+		if e then bury(e) end
 	end
 end
 
@@ -4659,11 +4675,14 @@ function EntityMeta:PhysicsInitSphere(r, mat)
 end
 -- The caller sets the solid type and the movement of an entity made of points.
 local function init_convexes(self, list, mat, key)
-	if type(list) ~= "table" then return false end
 	local mn, mx, n, out = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge), 0, {}
 	for _, points in ipairs(list) do
 		if type(points) ~= "table" then return false end
 		for _, p in ipairs(points) do
+			if not isvector(p) then
+				if key == "physinit_convex" then ErrorNoHaltWithStack("GetTableMember: Invalid type " .. type(p) .. ", expecting vector") end
+				return false
+			end
 			local x, y, z = p.x, p.y, p.z
 			mn = Vector(math.min(mn.x, x), math.min(mn.y, y), math.min(mn.z, z))
 			mx = Vector(math.max(mx.x, x), math.max(mx.y, y), math.max(mx.z, z))
@@ -4677,13 +4696,19 @@ local function init_convexes(self, list, mat, key)
 	pendmat(self, mat)
 	return sleeping_body(self, key, table.concat(out, " "))
 end
-function EntityMeta:PhysicsInitConvex(points, mat) return init_convexes(self, { points }, mat, "physinit_convex") end
-function EntityMeta:PhysicsInitMultiConvex(list, mat) return init_convexes(self, list, mat, "physinit_convex") end
+local function points_given(list, name)
+	if type(list) == "table" then return true end
+	ErrorNoHaltWithStack("Second argument to " .. name .. " must be a table!")
+	return false
+end
+function EntityMeta:PhysicsInitConvex(points, mat) return points_given(points, "PhysicsInitConvex") and init_convexes(self, { points }, mat, "physinit_convex") end
+function EntityMeta:PhysicsInitMultiConvex(list, mat) return points_given(list, "PhysicsInitMultiConvex") and init_convexes(self, list, mat, "physinit_convex") end
 function EntityMeta:PhysicsFromMesh(verts, mat)
-	if type(verts) ~= "table" then return false end
+	if not points_given(verts, "PhysicsFromMesh") then return false end
 	local points = {}
 	for _, v in ipairs(verts) do
-		local p = v.pos or v
+		local p = v
+		if type(v) == "table" then p = v.pos end
 		if isvector(p) then points[#points + 1] = p end
 	end
 	return init_convexes(self, { points }, mat, "physinit_mesh")
@@ -5921,6 +5946,6 @@ end
 function EntityMeta:GetPersistent() local s = STATE[self] return s ~= nil and s.persistent == true end
 function EntityMeta:SetPersistent(b) state(self).persistent = b and true or nil end
 __lemni_int = { IDX = IDX, E = E, state = state, wrap = wrap, num = num, call_ent = call_ent, SCRIPTED = SCRIPTED, CLASSES = CLASSES, TABLES = TABLES, STATE = STATE, eidx = eidx, emdl = emdl, vm_send = vm_send, ws = ws, HL2W = HL2W, others_filter = others_filter, HELD = HELD, explode = explode, engine_frame = __lemni_engine_weapon_frame, PlayerMeta = PlayerMeta, WeaponMeta = WeaponMeta, PH = PH, BONEPHYS = BONEPHYS, FROZEN_BY = FROZEN_BY, physgun_drop = physgun_drop, set_beam = set_beam, eye_trace = eye_trace }
-__lemni_int.COLORSET = COLORSET __lemni_int.valid = valid __lemni_int.SERIAL = SERIAL __lemni_int.proxymt = proxymt __lemni_int.NWVARS = NWVARS __lemni_int.GLOBALS = GLOBALS __lemni_int.cache = cache __lemni_int.THINK_NEXT = THINK_NEXT __lemni_int.FIRES = FIRES __lemni_int.minfo = minfo __lemni_int.act_name = act_name __lemni_int.filter_list = filter_list __lemni_int.targets_of = targets_of __lemni_int.CF = CF __lemni_int.MF = MF __lemni_int.CMDS = CMDS __lemni_int.MVS = MVS __lemni_int.OLDBTN = OLDBTN __lemni_int.DF = DF __lemni_int.ED = ED __lemni_int.SP = SP __lemni_int.allents = allents __lemni_int.vec = vec __lemni_int.ang = ang __lemni_int.kind_for = kind_for __lemni_int.PH = PH __lemni_int.PHYS_OF = PHYS_OF
+__lemni_int.PH = PH __lemni_int.COLORSET = COLORSET __lemni_int.valid = valid __lemni_int.SERIAL = SERIAL __lemni_int.proxymt = proxymt __lemni_int.NWVARS = NWVARS __lemni_int.GLOBALS = GLOBALS __lemni_int.cache = cache __lemni_int.THINK_NEXT = THINK_NEXT __lemni_int.FIRES = FIRES __lemni_int.minfo = minfo __lemni_int.act_name = act_name __lemni_int.filter_list = filter_list __lemni_int.targets_of = targets_of __lemni_int.CF = CF __lemni_int.MF = MF __lemni_int.CMDS = CMDS __lemni_int.MVS = MVS __lemni_int.OLDBTN = OLDBTN __lemni_int.DF = DF __lemni_int.ED = ED __lemni_int.SP = SP __lemni_int.allents = allents __lemni_int.vec = vec __lemni_int.ang = ang __lemni_int.kind_for = kind_for __lemni_int.PH = PH __lemni_int.PHYS_OF = PHYS_OF
 __lemni_int.run_callbacks = CALLBACKS.run
 __lemni_int.entity_callbacks = CALLBACKS
