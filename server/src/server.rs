@@ -3620,16 +3620,19 @@ Server Number: {}
             let pd_before = self.pdetail;
             if let Some(rt) = &self.lua {
                 for c in crate::luawatch::take_pending() {
+                    // The function of an entity is neither a hook nor a timer: nothing is removed.
+                    let report = |removed: mlua::Result<mlua::MultiValue>, how_long: &str| match removed.ok().and_then(|v| v.front().and_then(|n| n.as_integer())).unwrap_or(0) {
+                        0 => warn!("the function defined at {}:{} froze the server ({}): no hook or timer will run it again {how_long}", c.source, c.first, c.at),
+                        _ => warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed {how_long}", c.source, c.first, c.at),
+                    };
                     if !c.file {
-                        warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed until the next restart", c.source, c.first, c.at);
                         let f = rt.lua.named_registry_value::<mlua::Value>(crate::luawatch::LOOP_FN);
                         let _ = rt.lua.unset_named_registry_value(crate::luawatch::LOOP_FN);
-                        let _ = rt.call_global("__lemni_quarantine_scan", f.unwrap_or(mlua::Value::Nil));
+                        report(rt.call_global("__lemni_quarantine_scan", f.unwrap_or(mlua::Value::Nil)), "until the next restart");
                         continue;
                     }
                     crate::luawatch::note_added();
-                    warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed (data/rusty_quarantine.txt)", c.source, c.first, c.at);
-                    let _ = rt.call_global("__lemni_quarantine_add", (c.source.clone(), c.first, c.last));
+                    report(rt.call_global("__lemni_quarantine_add", (c.source.clone(), c.first, c.last)), "(data/rusty_quarantine.txt)");
                 }
                 if crate::luawatch::quarantine_count() > 0 && self.net_tick % 128 == 0 {
                     let _ = rt.call_global("__lemni_quarantine_scan", ());
