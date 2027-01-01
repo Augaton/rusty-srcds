@@ -99,7 +99,8 @@ local function let_fall(g, force)
 	g.__lemni_ragforce = force
 	__lemni_ehidden.BecomeRagdollOnClient(g)
 end
--- A bullet that did not hit the head lets the crab live. One that did, or a blast, kills it too.
+-- A bullet that did not hit the head lets the crab live. One that did, or a blast, kills it too. Without room around it, it
+-- stays on the head, and this returns true.
 local function release_crab(st, dmg)
 	local t = dmg:GetDamageType()
 	if band(t, DMG_REMOVENORAGDOLL) ~= 0 then return end
@@ -108,12 +109,12 @@ local function release_crab(st, dmg)
 	if not alive and not sniper and band(t, DMG_BLAST) == 0 and not (bullet and (st.wound_part or 0) > 0.25) then return end
 	local e = st.e
 	local spot = e:EyePos() - V(0, 0, TORSO[st.class] and 0 or 16)
-	e:SetBodygroup(1, 0)
 	if not alive then
 		local g = limp(st, DEFS[CRAB[st.class]].model, spot)
 		if not g then return end
 		on_head(st, g)
-		if not fits(st, g) then g:Remove() return end
+		if not fits(st, g) then g:Remove() return true end
+		e:SetBodygroup(1, 0)
 		let_fall(g, dmg:GetDamageForce() * 0.25)
 		return
 	end
@@ -122,7 +123,8 @@ local function release_crab(st, dmg)
 	if not c then return end
 	local yaw = on_head(st, c)
 	if yaw then cs.yaw, cs.ideal_yaw = yaw, yaw end
-	if not fits(st, c) then c:Remove() return end
+	if not fits(st, c) then c:Remove() return true end
+	e:SetBodygroup(1, 0)
 	if st.squad then c:SetSquad(st.squad) end
 	c:SetColor(e:GetColor())
 	cs.next_attack = CurTime() + 1
@@ -328,7 +330,8 @@ E.EVENTS = {
 	end,
 }
 
--- A blast that takes half of its health cuts a zombie. The shares were counted on the stock server.
+-- A blast that takes half of its health cuts a zombie: a slow one that still has its crab becomes a torso, alive or not, and any
+-- other that dies of it falls in two halves, one time out of three.
 local HALVES = {
 	npc_zombie = { legs = "models/zombie/classic_legs.mdl", torso = "models/zombie/classic_torso.mdl" },
 	npc_fastzombie = { legs = "models/gibs/fast_zombie_legs.mdl", torso = "models/gibs/fast_zombie_torso.mdl" },
@@ -366,12 +369,12 @@ __lemni_mapapi.MC.raggib = {}
 for c in pairs(CRAB) do
 	local halves = HALVES[c]
 	DEFS[c].died = function(st, dmg)
-		local fate = halves and severed(st, dmg) and random(c == "npc_zombie" and 4 or 3)
-		if fate == 4 then lose_legs(st, dmg) return end
-		release_crab(st, dmg)
+		local stays = release_crab(st, dmg)
 		if st.nest then empty_nest(st, dmg) end
 		drop_grenade(st)
-		if fate ~= 1 then return end
+		if not halves or not severed(st, dmg) then return end
+		if stays and c == "npc_zombie" then lose_legs(st, dmg) return end
+		if random(3) > 1 then return end
 		local e, force = st.e, dmg:GetDamageForce()
 		let_fall(limp(st, halves.legs, e:GetPos()), force * 0.5)
 		let_fall(limp(st, halves.torso, e:GetPos() + V(0, 0, 64)), force)

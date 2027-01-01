@@ -3105,7 +3105,8 @@ local function become_ragdoll(st, e, dmg, electric)
 	if st and st.ragdolled then return NULL end
 	if st then st.ragdolled = true end
 	if not e:GetModel() or e:GetModel() == "" or st and st.def.hidden then e:Remove() return NULL end
-	return __lemni_npc_death_ragdoll(e, dmg, { velocity = st and st.vel or nil, server = electric, collisiongroup = electric and 1 or nil })
+	-- Electricity shakes the body, which the blow itself does not push.
+	return __lemni_npc_death_ragdoll(e, not electric and dmg or nil, { velocity = st and st.vel or nil, server = electric, collisiongroup = electric and 1 or nil })
 end
 
 local function npc_cleanup(st)
@@ -3316,7 +3317,13 @@ local function apply_hull(st, e)
 end
 
 local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fisherman = 2141199425, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_magnusson = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
-local UNDISSOLVED = { npc_alyx = true, npc_antlionguard = true, npc_clawscanner = true, npc_cscanner = true, npc_gman = true, npc_magnusson = true, npc_manhack = true, npc_rollermine = true, npc_strider = true, npc_helicopter = true, npc_combinegunship = true, npc_combinedropship = true, npc_turret_floor = true, npc_turret_ceiling = true }
+-- EFL_NO_DISSOLVE and EFL_NO_MEGAPHYSCANNON_RAGDOLL, which scripts read.
+local EFLAGS = {}
+for flags, classes in pairs({
+	[134217728] = "antlionguard rollermine helicopter turret_floor turret_ceiling",
+	[268435456] = "barney breen citizen eli kleiner mossman",
+	[402653184] = "alyx clawscanner cscanner gman magnusson manhack strider combinegunship combinedropship",
+}) do for class in string.gmatch(classes, "%S+") do EFLAGS["npc_" .. class] = flags end end
 local function npc_init(e, class, def)
 	if __lemni_precache_chain then __lemni_precache_chain(class) end
 	def = def or DEFS[class]
@@ -3362,7 +3369,7 @@ local function npc_init(e, class, def)
 		st.next_gren = CurTime() + 1
 	end
 	apply_hull(st, e)
-	if UNDISSOLVED[class] then e:AddEFlags(134217728) end -- EFL_NO_DISSOLVE, which scripts read
+	if EFLAGS[class] then e:AddEFlags(EFLAGS[class]) end
 	local fl = ({ npc_turret_floor = 0, npc_barnacle = 131072, npc_turret_ceiling = 131072, npc_combine_camera = 131072, npc_bullseye = 16384, npc_combinegunship = 18432, npc_combinedropship = 18432, npc_helicopter = 149504, npc_strider = 149504, npc_ichthyosaur = 4343808 })[class] or (def.fly and 149504 or 147456)
 	if fl ~= 0 then e:AddFlags(fl) end
 	st.groundflag = fl ~= 0 and bit.band(fl, 2048) == 0 and (def.movetype or (def.fly and 4 or 3)) == 3

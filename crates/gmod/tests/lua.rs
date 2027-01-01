@@ -2217,8 +2217,8 @@ fn zombies_release_their_headcrab() {
     }
 }
 
-/// A blast that takes half of its health cuts a zombie in two: the one that lives always loses its legs, and the shares of the
-/// dead ones are those counted on the stock server. Nothing else cuts it.
+/// A blast that takes half of its health cuts a zombie in two: a slow one that lives, or whose crab had no room to fall, always
+/// loses its legs. One dead zombie out of three falls in two halves. Nothing else cuts it.
 #[test]
 fn blasts_cut_zombies_in_two() {
     let _alone = alone();
@@ -2231,7 +2231,7 @@ fn blasts_cut_zombies_in_two() {
         M.LookupAttachment, M.GetBodygroup, M.GetMaxHealth, M.GetAngles, M.IsOnFire = function() return 0 end, function() return 1 end, function() return 50 end, function() return Angle(0, 0, 0) end, function() return false end
         M.SetModel, M.Remove = function(e, m) if e == NPC then TORSO = true end end, function(e) if e == NPC then GONE = true end end
         function HIDDEN_API.BecomeRagdollOnClient() PARTS = PARTS + 1 end
-        function util.TraceHull() return { Hit = false } end
+        function util.TraceHull() return { Hit = NARROW } end
         function ents.Create() return B end
         N.stop_move, N.apply_hull = function() end, function() end
         local function blast(class, kind, part, f)
@@ -2242,7 +2242,8 @@ fn blasts_cut_zombies_in_two() {
             return st
         end
         -- Of 4000 dead: how many hundreds end as a torso, and how many as two halves.
-        function SHARES(class, kind, part)
+        function SHARES(class, kind, part, narrow)
+            NARROW = narrow or false
             local torsos, cut = 0, 0
             for _ = 1, 4000 do
                 blast(class, kind, part, function(def, st, d) st.dead = true def.died(st, d) end)
@@ -2254,7 +2255,7 @@ fn blasts_cut_zombies_in_two() {
         "#,
     );
     for (code, want) in [
-        ("'npc_zombie', 64, 0.5", (10, 10)), ("'npc_fastzombie', 64, 1", (0, 13)), ("'npc_zombie', 64, 0.4", (0, 0)), ("'npc_zombie', 2, 1", (0, 0)), ("'npc_zombine', 64, 1", (0, 0)),
+        ("'npc_zombie', 64, 0.5", (0, 13)), ("'npc_zombie', 64, 0.5, true", (40, 0)), ("'npc_fastzombie', 64, 1", (0, 13)), ("'npc_fastzombie', 64, 1, true", (0, 13)), ("'npc_zombie', 64, 0.4", (0, 0)), ("'npc_zombie', 2, 1", (0, 0)), ("'npc_zombine', 64, 1", (0, 0)),
         ("'npc_zombie', 4194368, 1", (0, 0)),
     ] {
         let got: (i64, i64) = e.run(&format!("return SHARES({code})"));
