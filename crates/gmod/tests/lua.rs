@@ -2217,6 +2217,146 @@ fn zombies_release_their_headcrab() {
     }
 }
 
+/// A blast that takes half of its health cuts a zombie in two: the one that lives always loses its legs, and the shares of the
+/// dead ones are those counted on the stock server. Nothing else cuts it.
+#[test]
+fn blasts_cut_zombies_in_two() {
+    let _alone = alone();
+    let e = npc_env("npc_halves");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        function CurTime() return 100 end
+        for _, name in ipairs({ "SetBodygroup", "SetOwner", "SetPos", "SetAngles", "Spawn", "Ignite", "SetMaxHealth", "SetHealth" }) do M[name] = function() end end
+        M.LookupAttachment, M.GetBodygroup, M.GetMaxHealth, M.GetAngles, M.IsOnFire = function() return 0 end, function() return 1 end, function() return 50 end, function() return Angle(0, 0, 0) end, function() return false end
+        M.SetModel, M.Remove = function(e, m) if e == NPC then TORSO = true end end, function(e) if e == NPC then GONE = true end end
+        function HIDDEN_API.BecomeRagdollOnClient() PARTS = PARTS + 1 end
+        function util.TraceHull() return { Hit = false } end
+        function ents.Create() return B end
+        N.stop_move, N.apply_hull = function() end, function() end
+        local function blast(class, kind, part, f)
+            TORSO, GONE, PARTS = false, false, 0
+            local st, d = PUT(NPC, class, 0, 0, { wound_part = part }), DamageInfo()
+            d:SetDamageType(kind)
+            f(N.DEFS[class], st, d)
+            return st
+        end
+        -- Of 4000 dead: how many hundreds end as a torso, and how many as two halves.
+        function SHARES(class, kind, part)
+            local torsos, cut = 0, 0
+            for _ = 1, 4000 do
+                blast(class, kind, part, function(def, st, d) st.dead = true def.died(st, d) end)
+                if TORSO then torsos = torsos + 1 elseif GONE and PARTS >= 2 then cut = cut + 1 end
+            end
+            return math.floor(torsos / 100 + 0.5), math.floor(cut / 100 + 0.5)
+        end
+        function LIVES(kind, part) return blast("npc_zombie", kind, part, function(def, st, d) def.hurt(st, d) end).class end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', 64, 0.5", (10, 10)), ("'npc_fastzombie', 64, 1", (0, 13)), ("'npc_zombie', 64, 0.4", (0, 0)), ("'npc_zombie', 2, 1", (0, 0)), ("'npc_zombine', 64, 1", (0, 0)),
+        ("'npc_zombie', 4194368, 1", (0, 0)),
+    ] {
+        let got: (i64, i64) = e.run(&format!("return SHARES({code})"));
+        assert!((got.0 - want.0).abs() <= 1 && (got.1 - want.1).abs() <= 1 && (got.0 == 0) == (want.0 == 0) && (got.1 == 0) == (want.1 == 0), "{code}: {got:?} instead of {want:?}");
+    }
+    assert_eq!(e.run::<(String, String, String)>("return LIVES(64, 0.5), LIVES(64, 0.4), LIVES(2, 1)"), ("npc_zombie_torso".into(), "npc_zombie".into(), "npc_zombie".into()));
+}
+
+/// Who bursts when it dies, and who leaves a body. A worker always does, an antlion when a blast or far too much damage kills it,
+/// a manhack half of the time. What dissolves stays whole.
+#[test]
+fn some_npcs_burst_when_they_die() {
+    let _alone = alone();
+    let e = npc_env("npc_bursts");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        for _, name in ipairs({ "Remove", "GibBreakClient" }) do M[name] = function() end end
+        function VectorRand() return Vector(1, 0, 0) end
+        M.WaterLevel, M.GetAngles, M.HasSpawnFlags, M.Health = function() return 0 end, function() return Angle(0, 0, 0) end, function() return true end, function() return HP end
+        function I.break_server() return {} end
+        function ents.Create() return NULL end
+        function I.E.blast(d, _, radius, spared) POISON = d:GetDamage() .. " at " .. radius .. (spared == NPC and " but itself" or "") end
+        -- How many of 200 burst.
+        function BURSTS(class, kind, hp)
+            HP = hp
+            local n = 0
+            for _ = 1, 200 do
+                local d = DamageInfo()
+                d:SetDamageType(kind)
+                if N.DEFS[class].died(PUT(NPC, class), d) then n = n + 1 end
+            end
+            return n
+        end
+        "#,
+    );
+    for (code, low, high) in [
+        ("'npc_antlion', 2, -5", 0, 0), ("'npc_antlion', 2, -25", 200, 200), ("'npc_antlion', 64, 0", 200, 200), ("'npc_antlion', 8192, 0", 200, 200), ("'npc_antlion', 4160, -100", 0, 0),
+        ("'npc_antlion', 67108864, -100", 0, 0), ("'npc_antlion_worker', 2, 0", 200, 200), ("'npc_antlion_worker', 67108864, -100", 0, 0), ("'npc_manhack', 128, 0", 200, 200),
+        ("'npc_manhack', 64, 0", 200, 200), ("'npc_manhack', 2, 0", 60, 140), ("'npc_cscanner', 67108864, 0", 200, 200), ("'npc_barnacle', 2, 0", 0, 0),
+    ] {
+        let n: i64 = e.run(&format!("return BURSTS({code})"));
+        assert!((low..=high).contains(&n), "{code}: {n}");
+    }
+    assert_eq!(e.run::<String>("return POISON"), "50 at 160 but itself");
+}
+
+/// What dies of DMG_DISSOLVE dissolves with its weapon, by electricity (type 1) when the damage has DMG_SHOCK too. Workers and
+/// guards do not.
+#[test]
+fn npcs_dissolve_when_they_die_of_it() {
+    let _alone = alone();
+    let e = npc_env("npc_dissolve");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        function CurTime() return 100 end
+        for _, name in ipairs({ "SetOwner", "SetPos", "SetAngles", "SetCollisionGroup", "SetSolid", "RemoveSolidFlags", "SetMoveType" }) do M[name] = function() end end
+        M.HasSpawnFlags, M.GetPhysicsObject, M.GetModel = function() return false end, function() return NULL end, function() return "models/x.mdl" end
+        M.Remove = function(e) if e == NPC then OUT = OUT .. "removed " end end
+        M.BecomeRagdollOnClient = function() OUT = OUT .. "client " end
+        M.Dissolve = function(e, kind) OUT = OUT .. (e == NPC and "body" or e == A and "weapon" or "corpse") .. kind .. " " end
+        HIDDEN_API.BecomeRagdollOnClient = M.BecomeRagdollOnClient
+        HIDDEN_API.Dissolve = M.Dissolve
+        function DIES(class, kind, server)
+            OUT = ""
+            I.state(NPC).serverrag = server
+            local d = DamageInfo()
+            d:SetDamageType(kind)
+            N.die(PUT(NPC, class, 0, 0, { weapon = class == "npc_combine_s" and A or nil, vel = Vector(0, 0, 0) }), d)
+            return OUT
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_combine_s', 2", "client "), ("'npc_combine_s', 67108864", "weapon0 client body0 "), ("'npc_antlionguard', 67108864", "client "), ("'npc_citizen', 4194306", "removed "),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return DIES({code})")), want, "{code}");
+    }
+}
+
+/// The pieces of a model come from the whole text of its .phy file, of which scripts only get the first 4096 bytes.
+#[test]
+fn the_text_of_a_collision_file_is_read_to_its_end() {
+    let _alone = alone();
+    let dir = std::env::temp_dir().join(format!("lemni_phy_text_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    let mut phy: Vec<u8> = [16i32, 0, 1, 0, 4].iter().flat_map(|v| v.to_le_bytes()).collect();
+    phy.extend([0; 4]);
+    phy.extend(b"solid { \"index\" \"0\" }\n".repeat(400));
+    phy.extend(b"break { \"ragdoll\" \"Gibs\\Last\" \"fadetime\" \"7\" }\0rest");
+    std::fs::write(dir.join("models/pieces.phy"), phy).unwrap();
+    let files = vfs::Vfs::new();
+    files.mount_dir("pieces", vfs::Tag::Base, &dir).unwrap();
+    let e = env_with("phy_text", cvar::Registry::new(), Arc::new(files));
+    let text: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_phy_text").unwrap();
+    let got: String = text.call("models/Pieces.mdl").unwrap();
+    assert!(got.len() > 4096 && got.ends_with("\"7\" }"), "{}", &got[got.len() - 40..]);
+    assert!(text.call::<Option<String>>("models/none.mdl").unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A poison zombie lets a headcrab leap off its back at an enemy next to it and throws it farther away, up to 800 units, as long
 /// as it has one. A zombine pulls its grenade next to its enemy, once.
 #[test]

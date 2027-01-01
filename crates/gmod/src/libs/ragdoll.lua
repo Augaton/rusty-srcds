@@ -179,9 +179,6 @@ function EntityMeta:BecomeRagdollOnClient()
 	return true
 end
 
-if not EntityMeta.SetShouldServerRagdoll then
-	function EntityMeta:SetShouldServerRagdoll(b) state(self).serverrag = b and true or false end
-end
 function EntityMeta:GetShouldServerRagdoll() local s = STATE[self] return s ~= nil and s.serverrag == true end
 
 function EntityMeta:GetRagdollOwner()
@@ -205,7 +202,7 @@ local function become_server_ragdoll(ent, dmg, opts)
 	if pos and pos:LengthSqr() == 0 then pos = nil end
 	local r = __lemni_ragdoll_from(ent, force, pos, opts)
 	if IsValid(r) then
-		hook.Run("CreateEntityRagdoll", ent, r)
+		__lemni_hrun("CreateEntityRagdoll", ent, r)
 		ent:Remove()
 	end
 	return r
@@ -223,7 +220,7 @@ function __lemni_npc_death_ragdoll(npc, dmg, opts)
 	if not IsValid(npc) then return NULL end
 	local f = clamp_force(dmg and dmg:GetDamageForce() or Vector(0, 0, 0))
 	npc.__lemni_ragforce = f
-	local server = GetConVarNumber("ai_serverragdolls") ~= 0 or GetConVarNumber("ai_force_serverside_ragdoll") ~= 0 or npc:GetShouldServerRagdoll()
+	local server = opts and opts.server or GetConVarNumber("ai_force_serverside_ragdoll") ~= 0 or npc:GetShouldServerRagdoll()
 	if server then
 		local r = become_server_ragdoll(npc, dmg, opts)
 		if not IsValid(r) and IsValid(npc) then __lemni_ehidden.BecomeRagdollOnClient(npc) end

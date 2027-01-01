@@ -3276,6 +3276,10 @@ local function player_die(ply, dmg)
 	state(ply).poison = nil
 	if __lemni_physgun_drop then __lemni_physgun_drop(ply, false) end
 	__lemni_prun("DoPlayerDeath", ply, attacker, dmg)
+	if bit.band(dmg:GetDamageType(), 67108864) ~= 0 then -- DMG_DISSOLVE
+		local body = ply:GetRagdollEntity()
+		if IsValid(body) then body:Dissolve(0, 0, Vector(0, 0, 0)) end
+	end
 	local drop = __lemni_prun("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
 	ply:SetMoveType(MOVETYPE_FLYGRAVITY or 5)
 	ply:RemoveFlags(FL_ONGROUND or 1)
@@ -3354,7 +3358,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		local f = dmg:GetDamageForce()
 		if IsValid(ph) and f:LengthSqr() > 0 then ph:ApplyForceOffset(f, dmg:GetDamagePosition()) end
 	end
-	if td ~= 2 or hp <= 0 then return true end
+	if td ~= 2 or hp <= 0 or bit.band(self:GetFlags(), 536870912) ~= 0 then return true end -- FL_DISSOLVING
 	local c = self:GetClass()
 	local s = STATE[self]
 	local crate = c == "item_item_crate"
@@ -3706,7 +3710,8 @@ do
 
 	local function in_water(pos) return bit.band(util.PointContents(pos), MASK_WATER or 16432) ~= 0 end
 
-	function util.BlastDamageInfo(dmg, pos, radius)
+	-- Hurts all around, but not `spared_one`.
+	function E.blast(dmg, pos, radius, spared_one)
 		radius = tonumber(radius) or 0
 		local base = dmg:GetDamage()
 		-- Even the smallest explosion is heard (SOUND_COMBAT and SOUND_CONTEXT_EXPLOSION).
@@ -3728,7 +3733,8 @@ do
 		dsetmt(d, DmgMeta)
 		DF[d] = f
 		for _, e in ipairs(ents.FindInSphere(pos, radius)) do
-			if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) and e:WaterLevel() ~= spared then
+			if IsValid(e) and e ~= spared_one and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]])
+				and not (e:IsWeapon() and IsValid(e:GetOwner())) and e:WaterLevel() ~= spared then -- a weapon in the hands of someone feels nothing
 				local center = e:BodyTarget(pos, false)
 				local distance, exposed, direct = blast_distance(pos, center, inflictor, e, skip)
 				local damage = distance and (base - distance * falloff) * exposed or 0
@@ -3760,6 +3766,7 @@ do
 		end
 	end
 end
+function util.BlastDamageInfo(dmg, pos, radius) E.blast(dmg, pos, radius) end
 function util.BlastDamage(inflictor, attacker, pos, radius, damage)
 	local d = __lemni_newdmg()
 	d:SetDamage(tonumber(damage) or 0)

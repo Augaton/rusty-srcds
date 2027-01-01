@@ -206,15 +206,7 @@ fn phy_info(data: &[u8]) -> Option<(i32, String)> {
     }
     let text = data.get(off..).unwrap_or(&[]);
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-    let mut s = String::from_utf8_lossy(&text[..end]).into_owned();
-    if s.len() > 4096 {
-        let mut cut = 4096;
-        while !s.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        s.truncate(cut);
-    }
-    Some((solids, s))
+    Some((solids, String::from_utf8_lossy(&text[..end]).into_owned()))
 }
 
 fn valid_model(lua: &Lua, m: &str) -> bool {
@@ -456,7 +448,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let t = lua.create_table()?;
         t.set("SkinCount", model.skin_families)?;
         let phy = format!("{}.phy", &p[..p.len().saturating_sub(4)]);
-        if let Some((_, kv)) = vfs.read(&phy, PathId::Game).and_then(|d| phy_info(&d)) {
+        if let Some((_, mut kv)) = vfs.read(&phy, PathId::Game).and_then(|d| phy_info(&d)) {
+            // Scripts get the first 4096 bytes; `__lemni_phy_text` has it all.
+            kv.truncate((0..=kv.len().min(4096)).rev().find(|&n| kv.is_char_boundary(n)).unwrap_or(0));
             if !kv.is_empty() {
                 t.set("KeyValues", kv)?;
             }
@@ -581,6 +575,13 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         lua.create_string(n.to_le_bytes())
     })?)?;
     crate::ienv(&lua).set("__lemni_u64", h)?;
+    // The text part of the .phy file of a model: its solids, joints and pieces.
+    crate::ienv(&lua).set("__lemni_phy_text", lua.create_function(|lua, m: String| {
+        let p = model_path(&m);
+        let vfs = ctx(lua).shared.lock().vfs.clone();
+        let phy = vfs.read(&format!("{}.phy", p.strip_suffix(".mdl").unwrap_or(&p)), PathId::Game);
+        Ok(phy.and_then(|d| phy_info(&d)).map(|(_, text)| text).filter(|t| !t.is_empty()))
+    })?)?;
     crate::iload(&lua, include_str!("misc.lua"), "=lemni_misc").exec()?;
     Ok(())
 }

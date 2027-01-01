@@ -3101,12 +3101,11 @@ local function npc_give(st, class)
 	return w
 end
 
-local function become_ragdoll(st, e, dmg)
+local function become_ragdoll(st, e, dmg, electric)
 	if st and st.ragdolled then return NULL end
 	if st then st.ragdolled = true end
 	if not e:GetModel() or e:GetModel() == "" or st and st.def.hidden then e:Remove() return NULL end
-	if st and st.serverrag then state(e).serverrag = true end
-	return __lemni_npc_death_ragdoll(e, dmg, { velocity = st and st.vel or nil })
+	return __lemni_npc_death_ragdoll(e, dmg, { velocity = st and st.vel or nil, server = electric, collisiongroup = electric and 1 or nil })
 end
 
 local function npc_cleanup(st)
@@ -3127,6 +3126,10 @@ local function npc_die(st, dmg)
 	npc_cleanup(st)
 	local attacker = dmg and dmg:GetAttacker() or NULL
 	local inflictor = dmg and dmg:GetInflictor() or NULL
+	local types = dmg and dmg:GetDamageType() or 0
+	-- How its body and its weapon dissolve: type 1 with electricity, which always leaves the body on the server.
+	local electric = bit.band(types, DMG_SHOCK) ~= 0
+	local dissolve = bit.band(types, 67108864) ~= 0 and not st.def.undissolved and (electric and 1 or 0) or nil -- DMG_DISSOLVE
 	if st.class == "npc_combine_s" or st.class == "npc_metropolice" then E.npc_drops(st, attacker) end
 	voice(st, "die")
 	__lemni_hrun("OnNPCKilled", e, attacker, inflictor)
@@ -3134,7 +3137,9 @@ local function npc_die(st, dmg)
 		if o ~= e and o:IsNextBot() and valid(o) then call_ent(o, "OnOtherKilled", e, dmg) end
 	end
 	if IsValid(st.weapon) then
-		if e:HasSpawnFlags(8192) then st.weapon:Remove() else drop_weapon(st, st.weapon, st.vel) end
+		local w = st.weapon
+		if e:HasSpawnFlags(8192) then w:Remove() else drop_weapon(st, w, st.vel) end
+		if dissolve and IsValid(w) then w:Dissolve(dissolve, 0, V(0, 0, 0)) end
 	end
 	for _, w in ipairs(E.npc_weps(st)) do w:Remove() end
 	if e:HasSpawnFlags(8) then
@@ -3143,7 +3148,9 @@ local function npc_die(st, dmg)
 	end
 	if st.def.died and st.def.died(st, dmg) then return end
 	setpropi(i, "m_lifeState", 2)
-	become_ragdoll(st, e, dmg)
+	if bit.band(types, 4194304) ~= 0 then e:Remove() return end -- DMG_REMOVENORAGDOLL
+	local body = become_ragdoll(st, e, dmg, dissolve == 1)
+	if dissolve then (IsValid(body) and body or e):Dissolve(dissolve, 0, V(0, 0, 0)) end
 end
 
 local BLOOD_FX = { [0] = 0, [1] = 1, [2] = 1, [4] = 1, [5] = 0, [6] = 1 }
@@ -3227,7 +3234,7 @@ local function npc_damage(st, dmg)
 		voice(st, "pain")
 	end
 	if st.scripted then call_ent(e, "OnTakeDamagePost", dmg) end
-	if hp <= 0 then npc_die(st, dmg) end
+	if hp <= 0 then npc_die(st, dmg) elseif st.def.hurt then st.def.hurt(st, dmg) end
 	return true
 end
 
@@ -3265,6 +3272,9 @@ local function base_npc_state(e, def, class)
 	st.vel = V(0, 0, 0)
 	st.vz = 0
 	NPCS[i] = st
+	-- Chosen now, and not when it dies.
+	local s = state(e)
+	if s.serverrag == nil then s.serverrag = cvnum("ai_serverragdolls", 0) ~= 0 end
 	return st
 end
 
@@ -3306,6 +3316,7 @@ local function apply_hull(st, e)
 end
 
 local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fisherman = 2141199425, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_magnusson = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
+local UNDISSOLVED = { npc_alyx = true, npc_antlionguard = true, npc_clawscanner = true, npc_cscanner = true, npc_gman = true, npc_magnusson = true, npc_manhack = true, npc_rollermine = true, npc_strider = true, npc_helicopter = true, npc_combinegunship = true, npc_combinedropship = true, npc_turret_floor = true, npc_turret_ceiling = true }
 local function npc_init(e, class, def)
 	if __lemni_precache_chain then __lemni_precache_chain(class) end
 	def = def or DEFS[class]
@@ -3351,6 +3362,7 @@ local function npc_init(e, class, def)
 		st.next_gren = CurTime() + 1
 	end
 	apply_hull(st, e)
+	if UNDISSOLVED[class] then e:AddEFlags(134217728) end -- EFL_NO_DISSOLVE, which scripts read
 	local fl = ({ npc_turret_floor = 0, npc_barnacle = 131072, npc_turret_ceiling = 131072, npc_combine_camera = 131072, npc_bullseye = 16384, npc_combinegunship = 18432, npc_combinedropship = 18432, npc_helicopter = 149504, npc_strider = 149504, npc_ichthyosaur = 4343808 })[class] or (def.fly and 149504 or 147456)
 	if fl ~= 0 then e:AddFlags(fl) end
 	st.groundflag = fl ~= 0 and bit.band(fl, 2048) == 0 and (def.movetype or (def.fly and 4 or 3)) == 3
@@ -4573,7 +4585,7 @@ function EntityMeta:VisibleVec(v)
 end
 function EntityMeta:SetRenderFX(fx) local i = IDX[self] if i and i >= 0 then setpropi(i, "m_nRenderFX", tonumber(fx) or 0) end end
 function EntityMeta:GetRenderFX() return num(self, "prop:m_nRenderFX", 0) end
-function EntityMeta:SetShouldServerRagdoll(b) local st = anim_of(self) if st then st.serverrag = b and true or false end state(self).serverrag = b end
+function EntityMeta:SetShouldServerRagdoll(b) state(self).serverrag = b and true or false end
 
 local base_getvel = EntityMeta.GetVelocity
 function EntityMeta:GetVelocity()
@@ -4746,7 +4758,7 @@ __lemni_npc = { NPCS = NPCS, ANIM = ANIM, DEFS = DEFS, NW = NW, play = play, set
 	sync_clip = E.sync_clip, npc_line = E.npc_line, shot_block = E.shot_block, gun_at = E.gun_at, attack_spread = E.attack_spread, body_target = E.body_target, start_burst = start_burst, fire_tick = fire_tick, start_melee = start_melee, start_leap = start_leap, leap_think = E.leap_think, skill = skill, do_melee_hit = do_melee_hit, zap_hit = zap_hit,
 	sense = sense, path_time = E.path_time, transition = E.transition, unpaced = E.unpaced, whole_shots = E.whole_shots, auto_move = E.auto_move, blows = E.blows, act_dur = E.act_dur, alive = alive, emit = emit, snd_of = snd_of, eye_of = eye_of, center_of = center_of, target_pos = target_pos, muzzle_pos = muzzle_pos, visible_from = visible_from, candidates = candidates,
 	squad_members = squad_members, set_enemy = set_enemy, nearest_player = nearest_player, pick_flee_point = pick_flee_point, random_point = random_point,
-	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
+	idle_behavior = idle_behavior, cvnum = cvnum, trace_hull = trace_hull, apply_hull = apply_hull, move_speed = move_speed, arrive = arrive, act_num = act_num,
 	TASKID = TASKID, TASKNAMES = TASKNAMES }
 
 __lemni_npc_api = {
