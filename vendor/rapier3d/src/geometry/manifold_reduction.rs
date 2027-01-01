@@ -1,15 +1,27 @@
 use crate::geometry::{Contact, ContactManifold};
 use crate::math::Real;
 
+/// What the height of a corner above the deepest one costs, in the choice of the two points on the sides of a slow
+/// body. Without it, a corner in the air takes the place of one that the body rests on: that side falls, is pushed
+/// back up, and the body rocks for good. More than half of the weapons of the game never slept. Any cost from 40 to
+/// 100 does as well.
+const SIDE_HEIGHT_COST: Real = 60.0;
+/// The speed along the contact under which a body is slow, in meters per second. The law of rolling needs the corners
+/// that come next, even in the air: with this cost, a wheel lost half of its way.
+pub(crate) const SLOW: Real = 0.15;
+
 pub(crate) fn reduce_manifold_naive(
     manifold: &ContactManifold,
     selected: &mut [usize; 4],
     num_selected: &mut usize,
+    slow: bool,
     keep: impl Fn(&Contact) -> bool,
 ) {
     if manifold.points.len() <= 4 {
         return;
     }
+
+    let cost = if slow { SIDE_HEIGHT_COST } else { 0.0 };
 
     // 1. Find the deepest contact.
     *selected = [usize::MAX; 4];
@@ -66,13 +78,14 @@ pub(crate) fn reduce_manifold_naive(
         }
 
         let dot = (pt.local_p1 - selected_a).dot(tangent);
-        if dot < min_dot {
-            min_dot = dot;
+        let high = (pt.dist - deepest_dist) * cost * tangent.length();
+        if dot + high < min_dot {
+            min_dot = dot + high;
             selected[2] = i;
         }
 
-        if dot > max_dot {
-            max_dot = dot;
+        if dot - high > max_dot {
+            max_dot = dot - high;
             selected[3] = i;
         }
     }
@@ -84,8 +97,9 @@ pub(crate) fn reduce_manifold_naive(
         let selected_d = manifold.points[selected[3]].local_p1;
         let mut furthest_dist = -Real::MAX;
         for (i, pt) in manifold.points.iter().enumerate() {
-            let dist = (pt.local_p1 - selected_d).length_squared();
-            let dot = (pt.local_p1 - selected_a).dot(tangent);
+            let high = (pt.dist - deepest_dist) * cost;
+            let dist = (pt.local_p1 - selected_d).length() - high;
+            let dot = (pt.local_p1 - selected_a).dot(tangent) + high * tangent.length();
             if kept(i) && i != selected[0] && i != selected[1] && dot < 0.9 * min_dot && dist > furthest_dist {
                 furthest_dist = dist;
                 selected[2] = i;

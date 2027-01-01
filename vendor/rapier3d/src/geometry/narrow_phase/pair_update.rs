@@ -703,10 +703,15 @@ pub(super) fn process_pair(
 
             #[cfg(feature = "dim3")]
             {
-                crate::geometry::manifold_reduction::reduce_manifold_naive(
+                use crate::geometry::manifold_reduction;
+                let goes = rb1.map(|rb| rb.linvel()).unwrap_or_default() - rb2.map(|rb| rb.linvel()).unwrap_or_default();
+                let goes = goes - normal * goes.dot(normal);
+                let slow = goes.length() < manifold_reduction::SLOW;
+                manifold_reduction::reduce_manifold_naive(
                     manifold,
                     &mut selected,
                     &mut num_selected,
+                    slow,
                     will_touch,
                 );
             }

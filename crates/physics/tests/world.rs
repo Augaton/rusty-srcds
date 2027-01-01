@@ -538,6 +538,41 @@ fn a_barrel_rolls_on_and_stands_up() {
     }
 }
 
+/// A weapon on the ground rested on corners in turn and rocked for good: of the four points of its contact, one was in the air.
+#[test]
+fn weapons_on_the_ground_fall_asleep() {
+    let mut w = field();
+    let mut bodies = Vec::new();
+    for name in ["pistol", "357", "smg1", "rocket_launcher", "physics"] {
+        let Some((p, _)) = phy(&format!("models/weapons/w_{name}.mdl")) else { continue };
+        for turn in 0..4 {
+            let at = [200.0 * bodies.len() as f32, 0.0, 16.0];
+            bodies.push((name, turn, w.add_body(&CollisionShape::from_phy_solid(&p.solids[0]), p.params[0].mass, at, [0.0, 0.0, 90.0 * turn as f32], 1).unwrap()));
+        }
+    }
+    settle(&mut w, 396);
+    let awake: Vec<_> = bodies.iter().filter(|b| !w.is_asleep(b.2)).map(|b| (b.0, b.1)).collect();
+    assert!(awake.is_empty(), "{} of {} never sleep: {awake:?}", awake.len(), bodies.len());
+}
+
+/// The edge that a wheel rests on was taken for a corner that lands seconds later, and the wheel stopped turning at once.
+#[test]
+fn a_wheel_pushed_from_rest_keeps_turning() {
+    for rest in [40, 100, 200] {
+        for speed in [150.0f32, 200.0, 300.0] {
+            let mut w = field();
+            let wheel = w.add_body(&prism(32, 19.57, 3.4), 40.0, [0.0, 0.0, 19.7], [90.0, 0.0, 0.0], 1).unwrap();
+            settle(&mut w, rest);
+            let spin = -(speed / 19.57).to_degrees();
+            w.set_velocity(wheel, [0.0, speed, 0.0]);
+            w.set_angular_velocity(wheel, [spin, 0.0, 0.0]);
+            settle(&mut w, 5);
+            let left = w.get_angular_velocity(wheel).unwrap()[0] / spin;
+            assert!(left > 0.85, "pushed at {speed} after {rest} steps, {left} of its spin is left");
+        }
+    }
+}
+
 /// A gas tank is a long thin prism, whose manifold on an edge has more than four points: both ends of the edge have to be kept.
 #[test]
 fn a_gas_tank_rolls_on() {

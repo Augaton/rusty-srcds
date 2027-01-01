@@ -95,6 +95,10 @@ const IMPACT_PIECES: usize = 10;
 // and the spin of all of them.
 /// How far a corner goes in, in meters, before it hits after another one.
 const IMPACT_DEPTH: Real = 0.0038;
+/// A corner that would take longer than this to go that far, in seconds, rests on the ground and does not hit. Without
+/// this limit, one that went in at a millimeter per second hit three seconds later, and the body turned for all that
+/// time first: a wheel at rest that was pushed lost its whole rotation at once.
+const IMPACT_SINKS: Real = 0.015;
 /// What a hit after the first one adds to what the material gives back: a speed, in meters per
 /// second, a share of the approach speed of the first corner, and the same again for each hit before.
 const IMPACT_NEXT_SPEED: Real = 0.432;
@@ -1162,7 +1166,12 @@ impl ContactWithTwistFriction<SimdReal> {
                 let sinks = if round > 0 && !again { depth } else { zero };
                 let falls = -speeds[k].simd_min(still);
                 let arrives = ((gaps[k] + sinks) / falls)
-                    .select(speeds[k].simd_lt(still) & gaps[k].simd_le(left * falls), never);
+                    .select(
+                        speeds[k].simd_lt(still)
+                            & gaps[k].simd_le(left * falls)
+                            & sinks.simd_le(falls * SimdReal::splat(IMPACT_SINKS)),
+                        never,
+                    );
                 let pushes = speeds[k].simd_lt(leaves) & speeds[k].simd_le(slowest) & last[k].simd_le(zero);
                 times[k] = zero
                     .select(pushes, never)
