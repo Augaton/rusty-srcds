@@ -159,7 +159,9 @@ fn drop_props_on_flatgrass() {
         let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         assert!((lo[2] - floor).abs() < 2.0, "body {} aabb bottom {} not on floor", w.user_data(*id).unwrap(), lo[2]);
         assert!(hi[2] > floor + 10.0);
-        assert!(speed < 1.0, "body {} still moving at {v:?} pos {:?} ang {:?}", w.user_data(*id).unwrap(), w.get_pos(*id), w.get_ang(*id));
+        // The drum falls over and rolls on, as on stock, where half of them still roll after 9 seconds.
+        let most = if w.user_data(*id) == Some(1) { 40.0 } else { 1.0 };
+        assert!(speed < most, "body {} still moving at {v:?} pos {:?} ang {:?}", w.user_data(*id).unwrap(), w.get_pos(*id), w.get_ang(*id));
         if *min_z != 0.0 {
             let pos = w.get_pos(*id).unwrap();
             assert!((pos[2] + min_z - floor).abs() < 2.0, "origin z {} min {}", pos[2], min_z);
@@ -494,6 +496,35 @@ fn nocollide_and_freeze() {
     w.enable_collisions(a, false);
     settle(&mut w, 66);
     assert!(w.get_pos(a).unwrap()[2] < -10.0);
+}
+
+/// A barrel of 16 sides: on its side it rolls on as on stock, over 100 units in 4 seconds where it made 25, and standing, dropped from 10 or 20 units, it stays up.
+#[test]
+fn a_barrel_rolls_on_and_stands_up() {
+    let mut w = PhysWorld::new();
+    let r = 8192.0;
+    let ground = physics::BrushModel {
+        hulls: vec![physics::BrushHull::Box { mins: [-r, -r, -16.0], maxs: [r, r, 0.0] }],
+        faces: vec![vec![[-r, -r, 0.0], [r, -r, 0.0], [r, r, 0.0], [-r, r, 0.0]]],
+        face_tex: vec![0],
+        face_normal: vec![[0.0, 0.0, 1.0]],
+        face_hull: vec![0],
+        ..Default::default()
+    };
+    w.load_bsp_collision(BspCollision { models: vec![ground], ..Default::default() });
+    let side = |k: i32| (k as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+    let barrel = CollisionShape::convex_hulls(vec![(0..32).map(|k| [14.0 * side(k).1, 14.0 * side(k).0, if k < 16 { -22.5 } else { 22.5 }]).collect()]);
+    let lying = w.add_body(&barrel, 30.0, [0.0, 0.0, 14.05], [90.0, 0.0, 0.0], 1).unwrap();
+    w.set_velocity(lying, [0.0, 40.0, 0.0]);
+    w.set_angular_velocity(lying, [-(40.0f32 / 14.0).to_degrees(), 0.0, 0.0]);
+    let standing: Vec<_> = (0..40).map(|i| w.add_body(&barrel, 30.0, [200.0 + 60.0 * i as f32, 0.0, 22.5 + if i < 20 { 10.0 } else { 20.0 }], [0.0, i as f32 * 7.0, 0.0], 2).unwrap()).collect();
+    settle(&mut w, 264);
+    let way = w.get_pos(lying).unwrap()[1];
+    assert!((80.0..160.0).contains(&way), "the barrel rolled {way} units");
+    for id in standing {
+        let (p, a) = w.get_pos_ang(id).unwrap();
+        assert!(physics::vehicle::angle_basis(a).2[2] > 0.95, "the barrel at {p:?} fell over: {a:?}");
+    }
 }
 
 #[test]
