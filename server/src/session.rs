@@ -257,11 +257,15 @@ impl Client {
     }
 
     /// The next message to handle in this tick, or `None` when there is none or the player used up their time.
-    pub fn next_event(&mut self, tick: u64) -> Option<ClientEvent> {
+    /// Without `may_spawn`, the request to enter the game waits too, with all that follows it.
+    pub fn next_event(&mut self, tick: u64, may_spawn: bool) -> Option<ClientEvent> {
         if self.event_time.0 != tick {
             self.event_time = (tick, Duration::ZERO);
         }
         if self.event_time.1 >= EVENT_TIME {
+            return None;
+        }
+        if !may_spawn && matches!(self.pending_events.front(), Some(ClientEvent::Signon(SIGNON_SPAWN, _))) {
             return None;
         }
         self.pending_events.pop_front()
@@ -415,15 +419,26 @@ mod tests {
         }
         c.consume(&mut BitReader::new(w.as_bytes()));
         assert!(c.flooding, "what waits is bounded");
-        assert!(c.next_event(1).is_some());
+        assert!(c.next_event(1, true).is_some());
         c.event_took(EVENT_TIME);
-        assert!(c.next_event(1).is_none(), "the rest waits for the next tick");
-        assert!(c.next_event(2).is_some());
+        assert!(c.next_event(1, true).is_none(), "the rest waits for the next tick");
+        assert!(c.next_event(2, true).is_some());
         let mut n = 2;
-        while c.next_event(3).is_some() {
+        while c.next_event(3, true).is_some() {
             n += 1;
         }
         assert_eq!(n, MAX_PENDING_EVENTS, "nothing is lost");
+    }
+
+    #[test]
+    fn a_player_waits_when_another_one_enters_in_the_same_tick() {
+        let mut c = Client::new(0, "127.0.0.1:27005".parse().unwrap(), "a".into(), 0, 1);
+        c.pending_events.extend([ClientEvent::StringCmd("first".into()), ClientEvent::Signon(SIGNON_SPAWN, 1), ClientEvent::StringCmd("after".into())]);
+        assert!(matches!(c.next_event(1, false), Some(ClientEvent::StringCmd(s)) if s == "first"));
+        assert!(c.next_event(1, false).is_none());
+        assert!(c.has_events(), "it is served at the next tick, even if the player sends nothing more");
+        assert!(matches!(c.next_event(2, true), Some(ClientEvent::Signon(SIGNON_SPAWN, 1))));
+        assert!(matches!(c.next_event(2, false), Some(ClientEvent::StringCmd(s)) if s == "after"), "in the order they came");
     }
 
     #[test]

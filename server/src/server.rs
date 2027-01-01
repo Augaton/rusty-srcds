@@ -44,6 +44,9 @@ pub struct Server {
     pub clients: Vec<Option<Client>>,
     pub map: String,
     pub tick: u64,
+    /// The tick in which a player last entered the game. Only one does per tick: the weapons and the hooks of the addons
+    /// take several milliseconds each time, and after a change of map everybody comes back at once.
+    spawned_tick: Option<u64>,
     pub steam_id: u64,
     challenges: a2s::ChallengeTable,
     /// Start of the current second and connections refused since: see `log_refusal`.
@@ -252,6 +255,7 @@ impl Server {
             clients: (0..max).map(|_| None).collect(),
             map: String::new(),
             tick: 0,
+            spawned_tick: None,
             steam_id,
             challenges: Default::default(),
             connects: HashMap::new(),
@@ -680,7 +684,10 @@ impl Server {
         self.serving = Some(user);
         let real_tick = self.real_tick();
         // A message may disconnect the player: the rest must not run on an empty slot, or on somebody else.
-        while let Some(ev) = self.clients[slot].as_mut().filter(|c| c.user_id == user).and_then(|c| c.next_event(real_tick)) {
+        while let Some(ev) = {
+            let may_spawn = self.spawned_tick != Some(self.tick);
+            self.clients[slot].as_mut().filter(|c| c.user_id == user).and_then(|c| c.next_event(real_tick, may_spawn))
+        } {
             let t = Instant::now();
             // The freeze watchdog blames the Lua that runs when its time is over. Many messages in a row are not
             // a loop in the hook that handles one of them.
@@ -1041,6 +1048,9 @@ Server Number: {}
     /// answer for keeps waiting, since nobody is kicked for the slowness of Steam.
     fn release_spawns(&mut self) {
         for slot in 0..self.clients.len() {
+            if self.spawned_tick == Some(self.tick) {
+                return;
+            }
             let Some(c) = self.clients[slot].as_mut() else { continue };
             let Some(spawn_count) = c.spawn_held else { continue };
             if !crate::steam::unconfirmed(slot) && !c.chan.has_pending_reliable() {
@@ -2035,6 +2045,7 @@ Server Number: {}
                     _ => vec![],
                 };
                 if state == SIGNON_SPAWN {
+                    self.spawned_tick = Some(self.tick);
                     self.spawn_player_entity(slot);
                     if let Some(rt) = &self.lua {
                         let ply = rt.entity_value(slot as u32 + 1);
