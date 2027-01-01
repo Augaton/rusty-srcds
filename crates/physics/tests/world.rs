@@ -499,8 +499,8 @@ fn nocollide_and_freeze() {
 }
 
 /// A barrel of 16 sides: on its side it rolls on as on stock, over 100 units in 4 seconds where it made 25, and standing, dropped from 10 or 20 units, it stays up.
-#[test]
-fn a_barrel_rolls_on_and_stands_up() {
+/// A flat world with a brush face on top, which bodies land and roll on as on a map.
+fn field() -> PhysWorld {
     let mut w = PhysWorld::new();
     let r = 8192.0;
     let ground = physics::BrushModel {
@@ -512,8 +512,19 @@ fn a_barrel_rolls_on_and_stands_up() {
         ..Default::default()
     };
     w.load_bsp_collision(BspCollision { models: vec![ground], ..Default::default() });
-    let side = |k: i32| (k as f32 * std::f32::consts::TAU / 16.0).sin_cos();
-    let barrel = CollisionShape::convex_hulls(vec![(0..32).map(|k| [14.0 * side(k).1, 14.0 * side(k).0, if k < 16 { -22.5 } else { 22.5 }]).collect()]);
+    w
+}
+
+/// A cylinder with as many sides, which lies along y at angles of [90, 0, 0] turned from z.
+fn prism(sides: i32, radius: f32, half: f32) -> CollisionShape {
+    let side = |k: i32| (k as f32 * std::f32::consts::TAU / sides as f32).sin_cos();
+    CollisionShape::convex_hulls(vec![(0..2 * sides).map(|k| [radius * side(k).1, radius * side(k).0, if k < sides { -half } else { half }]).collect()])
+}
+
+#[test]
+fn a_barrel_rolls_on_and_stands_up() {
+    let mut w = field();
+    let barrel = prism(16, 14.0, 22.5);
     let lying = w.add_body(&barrel, 30.0, [0.0, 0.0, 14.05], [90.0, 0.0, 0.0], 1).unwrap();
     w.set_velocity(lying, [0.0, 40.0, 0.0]);
     w.set_angular_velocity(lying, [-(40.0f32 / 14.0).to_degrees(), 0.0, 0.0]);
@@ -525,6 +536,52 @@ fn a_barrel_rolls_on_and_stands_up() {
         let (p, a) = w.get_pos_ang(id).unwrap();
         assert!(physics::vehicle::angle_basis(a).2[2] > 0.95, "the barrel at {p:?} fell over: {a:?}");
     }
+}
+
+/// A gas tank is a long thin prism, whose manifold on an edge has more than four points: both ends of the edge have to be kept.
+#[test]
+fn a_gas_tank_rolls_on() {
+    let mut w = field();
+    let tank = w.add_body(&prism(16, 4.33, 15.0), 7.0, [0.0, 0.0, 4.4], [90.0, 0.0, 0.0], 1).unwrap();
+    w.set_velocity(tank, [0.0, 40.0, 0.0]);
+    w.set_angular_velocity(tank, [-(40.0f32 / 4.33).to_degrees(), 0.0, 0.0]);
+    settle(&mut w, 400);
+    let way = w.get_pos(tank).unwrap()[1];
+    assert!(way > 100.0, "the tank rolled {way} units");
+}
+
+/// The axles of a cart give between free bodies only, and the cart rolls as far as its wheels do.
+#[test]
+fn a_cart_rolls_on_soft_axles() {
+    let mut w = field();
+    let wheel = prism(32, 19.57, 3.4);
+    let plate = w.add_body(&CollisionShape::cuboid([-47.0, -95.0, -1.5], [47.0, 95.0, 1.5]), 128.0, [0.0, 0.0, 19.7], [0.0; 3], 1).unwrap();
+    let hinge = ConstraintParams { nocollide: true, ..Default::default() };
+    let mut parts = vec![plate];
+    for (x, y) in [(-62.0, -60.0), (-62.0, 60.0), (62.0, -60.0), (62.0, 60.0)] {
+        let e = w.add_body(&wheel, 40.0, [x, y, 19.7], [90.0, 0.0, 0.0], 1).unwrap();
+        w.add_hinge(e, plate, [x, y, 19.7], [1.0, 0.0, 0.0], hinge).unwrap();
+        parts.push(e);
+    }
+    let held = w.add_body(&wheel, 40.0, [500.0, 0.0, 100.0], [90.0, 0.0, 0.0], 1).unwrap();
+    let post = w.add_body(&wheel, 40.0, [500.0, -60.0, 100.0], [90.0, 0.0, 0.0], 1).unwrap();
+    w.add_hinge(held, post, [500.0, 0.0, 100.0], [1.0, 0.0, 0.0], hinge).unwrap();
+    w.enable_motion(post, false);
+    settle(&mut w, 133);
+    let sag = w.get_pos(parts[1]).unwrap()[2] - w.get_pos(plate).unwrap()[2];
+    assert!((0.3..0.7).contains(&sag), "the plate hangs {sag} units under its wheels");
+    let sag = 100.0 - w.get_pos(held).unwrap()[2];
+    assert!(sag.abs() < 0.05, "the wheel hangs {sag} units under a frozen pivot");
+    let start = w.get_pos(plate).unwrap()[1];
+    for &b in &parts {
+        w.set_velocity(b, [0.0, 50.0, 0.0]);
+        if b != plate {
+            w.set_angular_velocity(b, [-(50.0f32 / 19.57).to_degrees(), 0.0, 0.0]);
+        }
+    }
+    settle(&mut w, 400);
+    let way = w.get_pos(plate).unwrap()[1] - start;
+    assert!(way > 200.0, "the cart rolled {way} units");
 }
 
 #[test]

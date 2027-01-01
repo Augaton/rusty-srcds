@@ -28,11 +28,13 @@ pub(crate) fn reduce_manifold_naive(
         return;
     }
 
-    // 2. Find the point that is the furthest from the deepest point.
+    // 2. Find the point that is the furthest from the deepest point. Its height above that one counts
+    // against it: else the other end of the edge that a long prism rolls on gives its place to a corner
+    // in the air, and that end falls.
     let selected_a = manifold.points[selected[0]].local_p1;
     let mut furthest_dist = -Real::MAX;
     for (i, pt) in manifold.points.iter().enumerate() {
-        let dist = (pt.local_p1 - selected_a).length_squared();
+        let dist = (pt.local_p1 - selected_a).length() - (pt.dist - deepest_dist);
         if i != selected[0] && dist > furthest_dist && kept(i) {
             furthest_dist = dist;
             selected[1] = i;
