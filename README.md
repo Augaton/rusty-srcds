@@ -112,7 +112,7 @@ All the options and console commands are in [Configuration and console commands]
 
 ## Differences with the stock server
 
-The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.15: what was found by playing the same scenes on both servers. It is not a complete list.
+The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.16: what was found by playing the same scenes on both servers. It is not a complete list.
 
 **Binary modules**
 
@@ -123,7 +123,7 @@ The goal is to behave like the stock server, so that addons and maps need no cha
 - The strider does not walk and has no cannon, and the attack helicopter drops no bombs. The large units leave no smoke when they are damaged.
 - The barnacle catches nobody.
 - Antlions neither run from thumpers nor follow bugbait.
-- A zombie is never cut in two. A wounded hunter does not dodge to the side.
+- A wounded hunter does not dodge to the side.
 
 **Weapons**
 

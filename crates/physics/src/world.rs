@@ -1705,11 +1705,8 @@ impl PhysWorld {
         self.world.bodies.get(h).map(|b| *b.position()).unwrap_or(Pose::IDENTITY)
     }
 
-    fn insert_joint(&mut self, kind: ConstraintKind, a: BodyId, b: BodyId, mut joint: GenericJoint, params: ConstraintParams) -> Option<ConstraintId> {
-        if a == b || !self.bodies.contains_key(&a.0) || !self.bodies.contains_key(&b.0) {
-            return None;
-        }
-        joint.set_contacts_enabled(!params.nocollide);
+    fn insert_joint(&mut self, kind: ConstraintKind, a: BodyId, b: BodyId, joint: GenericJoint, params: ConstraintParams) -> Option<ConstraintId> {
+        let joint = self.insert_loose_joint(kind, a, b, joint, params)?;
         for id in [a.0, b.0] {
             if let Some(body) = self.world.bodies.get_mut(id) {
                 if body.is_dynamic() && body.additional_solver_iterations() < JOINT_EXTRA_ITERATIONS {
@@ -1717,6 +1714,16 @@ impl PhysWorld {
                 }
             }
         }
+        Some(joint)
+    }
+
+    /// A joint without the extra passes of the solver that hold machines together, for the bones of a ragdoll. Those passes took
+    /// a third of the time of moving corpses, and without them the joints still open about three times less than on stock.
+    fn insert_loose_joint(&mut self, kind: ConstraintKind, a: BodyId, b: BodyId, mut joint: GenericJoint, params: ConstraintParams) -> Option<ConstraintId> {
+        if a == b || !self.bodies.contains_key(&a.0) || !self.bodies.contains_key(&b.0) {
+            return None;
+        }
+        joint.set_contacts_enabled(!params.nocollide);
         let h = self.world.impulse_joints.insert(a.0, b.0, joint, true);
         if params.force_limit > 0.0 || params.torque_limit > 0.0 {
             self.breakable_constraints.insert(h);

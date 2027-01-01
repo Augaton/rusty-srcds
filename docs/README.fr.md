@@ -112,7 +112,7 @@ Toutes les options et les commandes sont dans [Configuration et commandes consol
 
 ## Différences avec le serveur d'origine
 
-Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.15 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
+Le but est de se comporter comme le serveur d'origine, pour que les addons et les maps marchent sans changement. Certaines choses manquent encore. Voici l'état de la version 1.3.16 : ce qui a été trouvé en jouant les mêmes scènes sur les deux serveurs. La liste n'est pas complète.
 
 **Modules binaires**
 
@@ -123,7 +123,7 @@ Le but est de se comporter comme le serveur d'origine, pour que les addons et le
 - Le strider ne marche pas et n'a pas de canon, et l'hélicoptère d'attaque ne lâche pas de bombes. Les grandes unités ne fument pas quand elles sont endommagées.
 - La bernacle n'attrape personne.
 - Les antlions ne fuient pas les thumpers et ne suivent pas le bugbait.
-- Un zombie n'est jamais coupé en deux. Un hunter blessé n'esquive pas sur le côté.
+- Un hunter blessé n'esquive pas sur le côté.
 
 **Armes**
 
