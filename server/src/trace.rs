@@ -434,6 +434,9 @@ const GRID_AXIS: i32 = 128;
 /// Entity, brush model + 1 or 0, radius around the origin or -1 when it is not known.
 type Cand = (u32, u32, f32);
 
+/// A candidate, and where the line enters the box around its body, from 0 to 1, or -1 when only its radius is known.
+type Found = (Cand, f32);
+
 /// Cells an entity covers, `[x0, y0, x1, y1]`; `None` for the entities every trace has to look at.
 type Place = Option<[i32; 4]>;
 
@@ -444,6 +447,36 @@ pub struct TraceGrid {
     at: Vec<Option<(Cand, Place)>>,
     cands: std::sync::Arc<Vec<Cand>>,
     moves: u64,
+    around: Vec<Option<Around>>,
+}
+
+/// The box around the body of a prop, for as long as the prop does not change and its body stays where it is.
+#[derive(Clone, Copy)]
+struct Around {
+    changes: u32,
+    body: Option<(physics::BodyId, u64)>,
+    lo: [f32; 3],
+    hi: [f32; 3],
+}
+
+/// The box that holds all that a trace can meet of a prop; `None` when it is not known. The radius around the origin of
+/// a prop is far larger, and among props that touch each other a line that hits one of them is in the radius of a hundred.
+fn around(known: &mut Vec<Option<Around>>, g: &Game, idx: usize) -> Option<([f32; 3], [f32; 3])> {
+    let (changes, phys) = (*g.world.changes.get(idx)?, &g.phys.as_ref()?.world);
+    if known.len() <= idx {
+        known.resize(idx + 1, None);
+    }
+    if let Some(a) = known[idx].filter(|a| a.changes == changes && a.body.is_none_or(|(b, key)| phys.pose_key(b) == Some(key))) {
+        return a.body.map(|_| (a.lo, a.hi));
+    }
+    let e = g.world.ents[idx].as_ref()?;
+    let ci = &bounds_index(g)[e.class];
+    // Only what a trace looks for in the body itself: a sphere is met by the shape of its model.
+    let body = g.phys_body(idx).filter(|b| fi(e, ci.solid_type) == 6 && !ci.npc && !g.is_ragdoll(idx) && !phys.is_sphere_body(*b));
+    let found = body.and_then(|b| Some(((b, phys.pose_key(b)?), phys.get_aabb(b)?)));
+    let (lo, hi) = found.map_or(Default::default(), |f| f.1);
+    known[idx] = Some(Around { changes, body: found.map(|f| f.0), lo, hi });
+    found.map(|f| f.1)
 }
 
 /// Radius around the origin that holds a box however it is turned: the distance of its farthest corner.
@@ -476,7 +509,7 @@ fn brush_radius(g: &Game, idx: usize) -> Option<f32> {
 
 impl TraceGrid {
     pub fn new() -> TraceGrid {
-        TraceGrid { cells: vec![Vec::new(); (GRID_AXIS * GRID_AXIS) as usize], large: Vec::new(), at: Vec::new(), cands: Default::default(), moves: 0 }
+        TraceGrid { cells: vec![Vec::new(); (GRID_AXIS * GRID_AXIS) as usize], large: Vec::new(), at: Vec::new(), cands: Default::default(), moves: 0, around: Vec::new() }
     }
 
     /// Catches up with the entities that appeared, went away, changed or moved since the last trace.
@@ -552,11 +585,17 @@ impl TraceGrid {
         b.iter().all(|c| (0..GRID_AXIS).contains(c)).then_some(b)
     }
 
-    /// The entities near the segment from `a` to `b`. Those whose radius stays out of the box from `lo` to `hi` are left out:
-    /// a crowded cell holds hundreds of them, and most traces only go by a few.
-    fn collect(&self, a: [f32; 3], b: [f32; 3], (lo, hi): ([f32; 3], [f32; 3]), pos: &[[f32; 3]], out: &mut Vec<Cand>, seen: &mut Vec<u32>, stamp: u32) {
-        let mut push = |c: Cand, out: &mut Vec<Cand>| {
+    /// The entities near the way of a trace, up to `b`. Those whose radius stays out of the box from `lo` to `hi` are left
+    /// out, and those whose body it does not meet: a crowded cell holds hundreds of them, and most traces only go by a few.
+    fn collect(&mut self, g: &Game, q: &TraceQuery, b: [f32; 3], (lo, hi): ([f32; 3], [f32; 3]), out: &mut Vec<Found>, seen: &mut Vec<u32>, stamp: u32) {
+        let (a, inv, pos) = (q.start, seg_inv(q.start, q.end), &g.world.pos);
+        let Self { cells, large, around: known, .. } = self;
+        let mut push = |c: Cand, out: &mut Vec<Found>| {
             let i = c.0 as usize;
+            // Without this flag the trace only stops at brush entities.
+            if c.1 == 0 && q.mask & CONTENTS_MONSTER == 0 {
+                return;
+            }
             if let (true, Some(o)) = (c.2 >= 0.0, pos.get(i)) {
                 if o[0] + c.2 < lo[0] || o[0] - c.2 > hi[0] || o[1] + c.2 < lo[1] || o[1] - c.2 > hi[1] || o[2] + c.2 < lo[2] || o[2] - c.2 > hi[2] {
                     return;
@@ -564,10 +603,16 @@ impl TraceGrid {
             }
             if i < seen.len() && seen[i] != stamp {
                 seen[i] = stamp;
-                out.push(c);
+                let mut enters = -1.0;
+                if let Some((mn, mx)) = around(known, g, i).filter(|_| c.1 == 0) {
+                    let (mn, mx) = (std::array::from_fn(|k| mn[k] - q.maxs[k] - 4.0), std::array::from_fn(|k| mx[k] - q.mins[k] + 4.0));
+                    let Some(t) = seg_overlaps_inv(q.start, inv, mn, mx) else { return };
+                    enters = t;
+                }
+                out.push((c, enters));
             }
         };
-        for &c in &self.large {
+        for &c in large.iter() {
             push(c, out);
         }
         let fx = (a[0] - GRID_MIN) / GRID_CELL;
@@ -589,7 +634,7 @@ impl TraceGrid {
         let steps = (ex - cx).abs() + (ey - cy).abs() + 2;
         for _ in 0..steps.min(4096) {
             if cx >= 0 && cy >= 0 && cx < GRID_AXIS && cy < GRID_AXIS {
-                for &c in &self.cells[(cy * GRID_AXIS + cx) as usize] {
+                for &c in &cells[(cy * GRID_AXIS + cx) as usize] {
                     push(c, out);
                 }
             }
@@ -612,7 +657,7 @@ impl TraceGrid {
 
 thread_local! {
     static NEAR: std::cell::Cell<Vec<(f32, u32)>> = const { std::cell::Cell::new(Vec::new()) };
-    static WORK: std::cell::RefCell<(Vec<(u32, u32, f32)>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
+    static WORK: std::cell::RefCell<(Vec<Found>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
 }
 
 /// Whether anything can meet a living player with these `m_nSolidType` and `m_usSolidFlags`. One who spectates is not solid.
@@ -741,7 +786,7 @@ fn trace_among(g: &Game, q: &TraceQuery, characters: bool) -> TraceHit {
         let pos = &g.world.pos;
         let ext = q.mins[0].abs().max(q.mins[1].abs()).max(q.maxs[0].abs()).max(q.maxs[1].abs());
         let use_grid = ext + 4.0 <= GRID_MARGIN;
-        let work_list: Vec<(u32, u32, f32)> = if use_grid {
+        let work_list: Vec<Found> = if use_grid {
             let split = cands.partition_point(|c| c.0 as usize <= g.world.np_split);
             let mut grid = g.tgrid.lock();
             grid.sync(g, &cands);
@@ -758,26 +803,27 @@ fn trace_among(g: &Game, q: &TraceQuery, characters: bool) -> TraceHit {
                     seen.iter_mut().for_each(|v| *v = 0);
                     *stamp = 1;
                 }
-                buf.extend_from_slice(&cands[..split]);
-                grid.collect(q.start, seg_end, (tlo, thi), pos, buf, seen, *stamp);
+                buf.extend(cands[..split].iter().map(|c| (*c, -1.0)));
+                grid.collect(g, q, seg_end, (tlo, thi), buf, seen, *stamp);
                 std::mem::take(buf)
             })
         } else {
-            Vec::new()
+            cands.iter().map(|c| (*c, -1.0)).collect()
         };
-        let list: &[Cand] = if use_grid { &work_list } else { &cands[..] };
         let inv = seg_inv(q.start, q.end);
         // Where the line enters the surroundings of each entity, and its place in the list. The exact test of a prop
         // costs far more than this, and most of those behind the nearest hit do not need it.
         let mut near = NEAR.take();
         near.clear();
-        for (at, &(cidx, coi, cr)) in list.iter().enumerate() {
-            // Without this flag the trace only stops at brush entities.
+        for (at, &((cidx, coi, cr), tight)) in work_list.iter().enumerate() {
             if (coi == 0 && q.mask & CONTENTS_MONSTER == 0) || q.filter.contains(&cidx) || (q.sight && (cidx as usize <= nplayers || g.see_past.contains(&cidx))) {
                 continue;
             }
-            let mut enters = 0.0;
-            if let (true, Some(o)) = (cr >= 0.0, pos.get(cidx as usize)) {
+            let mut enters = tight.max(0.0);
+            if enters > best.fraction + 1e-3 && !best.startsolid {
+                continue;
+            }
+            if let (true, Some(o)) = (cr >= 0.0 && tight < 0.0, pos.get(cidx as usize)) {
                 if o[0] + cr < tlo[0] || o[0] - cr > thi[0] || o[1] + cr < tlo[1] || o[1] - cr > thi[1] || o[2] + cr < tlo[2] || o[2] - cr > thi[2] {
                     continue;
                 }
@@ -800,7 +846,7 @@ fn trace_among(g: &Game, q: &TraceQuery, characters: bool) -> TraceHit {
             if (best.startsolid && best.entity > 0) || enters > best.fraction + 1e-3 && !best.startsolid {
                 break;
             }
-            let (cidx, coi, cr) = list[at as usize];
+            let (cidx, coi, cr) = work_list[at as usize].0;
             let idx = cidx as usize;
             let Some(e) = g.world.ents[idx].as_ref() else { continue };
             if idx <= nplayers && g.world.pos_flags_of(idx) & 3 == 1 {
@@ -1569,11 +1615,12 @@ mod tests {
                 let (start, end) = (point(), point());
                 let (mut near, mut seen) = (Vec::new(), vec![0; g.world.ents.len()]);
                 let sides = |f: fn(f32, f32) -> f32| std::array::from_fn(|i| f(start[i], end[i]));
-                grid.collect(start, end, (sides(f32::min), sides(f32::max)), &g.world.pos, &mut near, &mut seen, stamp);
+                let q = TraceQuery { collision_group: 0, start, end, mins: [0.0; 3], maxs: [0.0; 3], mask: CONTENTS_MONSTER, filter: Vec::new(), ignore_world: true, world_only: false, sight: false };
+                grid.collect(&g, &q, end, (sides(f32::min), sides(f32::max)), &mut near, &mut seen, stamp);
                 for c in cands.iter() {
                     let (o, r) = (g.world.pos[c.0 as usize], c.2.max(0.0));
                     if ray_box(start, end, [o[0] - r, o[1] - r, -r], [o[0] + r, o[1] + r, r]).is_some() {
-                        assert!(near.iter().any(|n| n.0 == c.0), "round {round}: entity {} at {o:?}", c.0);
+                        assert!(near.iter().any(|n| n.0.0 == c.0), "round {round}: entity {} at {o:?}", c.0);
                         found += 1;
                     }
                 }

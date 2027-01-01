@@ -844,6 +844,24 @@ fn world_is_send_sync() {
     check::<BspCollision>();
 }
 
+/// Flat ground of the map, of grass: it gives back less than the ground made by `add_static`, which is a prop.
+fn grass() -> PhysWorld {
+    let mut w = PhysWorld::new();
+    w.add_surface_data(r#"grass { "elasticity" "0.01" "friction" "0.8" }"#);
+    let grass = w.surfaces().index_of("grass");
+    let r = 4000.0;
+    let ground = physics::BrushModel {
+        hulls: vec![physics::BrushHull::Box { mins: [-r, -r, -16.0], maxs: [r, r, 0.0] }],
+        faces: vec![vec![[-r, -r, 0.0], [r, -r, 0.0], [r, r, 0.0], [-r, r, 0.0]]],
+        face_tex: vec![0],
+        face_normal: vec![[0.0, 0.0, 1.0]],
+        face_hull: vec![0],
+        ..Default::default()
+    };
+    w.load_bsp_collision_surfaces(BspCollision { models: vec![ground], ..Default::default() }, vec![grass], Vec::new());
+    w
+}
+
 fn bouncy_world() -> (PhysWorld, physics::BodyId) {
     let mut w = PhysWorld::new();
     w.add_surface_data("\"metal_bouncy\" { \"elasticity\" \"1000\" \"friction\" \"0\" \"density\" \"10000\" }");
@@ -879,8 +897,7 @@ fn bouncy_ball_rebounds() {
 
 #[test]
 fn default_material_barely_bounces() {
-    let mut w = PhysWorld::new();
-    w.add_static(&CollisionShape::cuboid([-500.0, -500.0, -10.0], [500.0, 500.0, 0.0]), [0.0; 3], [0.0; 3], 0).unwrap();
+    let mut w = grass();
     let params = physics::BodyParams { mass: 20.0, ..Default::default() };
     let b = w.add_body_with(&CollisionShape::cuboid([-10.0; 3], [10.0; 3]), physics::MotionType::Dynamic, &params, [0.0, 0.0, 210.0], [0.0; 3], 5).unwrap();
     let mut up = 0.0f32;
@@ -956,6 +973,35 @@ fn a_wide_object_dropped_upright_stays_upright() {
     assert!(failures.is_empty(), "{} of 150:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// The base of a hull with more than four corners was held by four neighbours, all on one side: a can and a barrel
+/// fell over there.
+#[test]
+fn a_base_with_many_corners_is_held_all_around() {
+    for (sides, radius, half) in [(6, 1.9, 3.2), (8, 4.0, 6.0), (16, 14.0, 22.0f32)] {
+        let hull = (0..sides * 2).map(|i| {
+            let (sin, cos) = (std::f32::consts::TAU * (i / 2) as f32 / sides as f32).sin_cos();
+            [cos * radius, sin * radius, if i % 2 == 0 { -half } else { half }]
+        }).collect();
+        let shape = CollisionShape::convex_hulls(vec![hull]);
+        for yaw in [0.0, 37.0, 90.0, 200.0] {
+            let mut w = grass();
+            let b = w.add_body(&shape, 5.0, [0.0, 0.0, half + 3.0], [0.0, yaw, 0.0], 5).unwrap();
+            w.set_material(b, physics::Material { friction: 0.8, elasticity: 0.25 });
+            for _ in 0..66 * 3 {
+                w.step(DT);
+            }
+            let at = w.get_pos(b).unwrap();
+            let name = format!("{sides} sides turned by {yaw}, at {at:?}");
+            assert!((0.0..0.7).contains(&(at[2] - half)) && at[0].hypot(at[1]) < 2.0, "{name}");
+            // The middle of the base is inside of the points that hold it: some are found on each side.
+            let points: Vec<_> = w.body_contacts(b).iter().map(|c| [c.point[0] - at[0], c.point[1] - at[1]]).collect();
+            for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                assert!(points.iter().any(|p| p[0] * x + p[1] * y > radius * 0.3), "{name}: {points:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_body_that_slides_reports_the_energy_of_its_friction() {
     let mut w = PhysWorld::new();
@@ -988,11 +1034,9 @@ fn a_body_that_slides_reports_the_energy_of_its_friction() {
 fn a_body_that_lands_flat_is_slowed_down_the_same_at_any_moment() {
     let shape = CollisionShape::cuboid([-3.0, -4.5, -1.3], [3.0, 4.5, 1.3]);
     for k in 0..24 {
-        let mut w = PhysWorld::new();
-        let ground = w.add_static(&CollisionShape::cuboid([-4000.0, -4000.0, -64.0], [4000.0, 4000.0, 0.0]), [0.0; 3], [0.0; 3], 0).unwrap();
+        let mut w = grass();
         let b = w.add_body(&shape, 1.0, [0.0, 0.0, 40.0 + k as f32 * 0.25], [0.0; 3], 5).unwrap();
-        w.set_material(ground, physics::Material { friction: 0.8, elasticity: 1.0 });
-        w.set_material(b, physics::Material { friction: 0.8, elasticity: 0.22 });
+        w.set_material(b, physics::Material { friction: 0.8, elasticity: 0.1 });
         w.set_velocity(b, [450.0, 0.0, -200.0]);
         let mut last = [0.0f32; 3];
         let (before, after) = loop {
@@ -1005,23 +1049,21 @@ fn a_body_that_lands_flat_is_slowed_down_the_same_at_any_moment() {
         };
         let bounce = -after[2] / before[2];
         let friction = (before[0] - after[0]) / (after[2] - before[2]);
-        // Measured on stock, for a cube and for a crate: 0.37 and 0.50. For a box of this size on grass: 0.24 to 0.35, and 0.53.
-        assert!((bounce - 0.31).abs() < 0.06 && (friction - 0.57).abs() < 0.05, "from {}: bounce {bounce:.2}, friction {friction:.2}, {before:?} {after:?}", 40.0 + k as f32 * 0.25);
+        // On stock, this box thrown in the same way on grass: 0.35 and 0.51.
+        assert!((bounce - 0.33).abs() < 0.12 && (friction - 0.52).abs() < 0.05, "from {}: bounce {bounce:.2}, friction {friction:.2}, {before:?} {after:?}", 40.0 + k as f32 * 0.25);
         let spin = w.get_angular_velocity(b).unwrap();
-        assert!(spin[1] > 50.0 && spin.iter().all(|v| v.abs() < 1200.0), "it pitches forward, at 469 on stock: {spin:?}");
+        assert!(spin[1] > 150.0 && spin.iter().all(|v| v.abs() < 1200.0), "it pitches forward, at 415 to 518 on stock: {spin:?}");
     }
 }
 
 #[test]
 fn a_box_dropped_flat_does_not_slide_away() {
     for half in [[8.0, 8.0, 8.0], [20.0, 20.0, 20.0], [10.0, 5.0, 5.0], [24.0, 12.0, 3.0], [3.0, 4.5, 1.3f32]] {
-        // The bounce measured on stock goes from 0.15 to 0.22 for all the materials but the one of the bouncy balls: 0.80 and 0.91.
-        for (elasticity, low, high) in [(0.1, 0.1, 0.25), (0.22, 0.1, 0.25), (1.0, 0.65, 1.0)] {
+        // On stock, wood keeps 0.17 to 0.29 of its speed, a can 0.17 to 0.23, and the material of the bouncy balls 0.80 to 0.91.
+        for (elasticity, low, high) in [(0.1, 0.12, 0.35), (0.99, 0.12, 0.35), (1000.0, 0.65, 1.0)] {
             for (height, yaw) in [10.0, 20.0, 52.0, 100.0].into_iter().flat_map(|h| [0.0, 37.0, 90.0, 200.0].map(|yaw| (h, yaw))) {
-                let mut w = PhysWorld::new();
-                let ground = w.add_static(&CollisionShape::cuboid([-4000.0, -4000.0, -64.0], [4000.0, 4000.0, 0.0]), [0.0; 3], [0.0; 3], 0).unwrap();
+                let mut w = grass();
                 let b = w.add_body(&CollisionShape::cuboid(half.map(|v| -v), half), 40.0, [0.0, 0.0, half[2] + height], [0.0, yaw, 0.0], 5).unwrap();
-                w.set_material(ground, physics::Material { friction: 0.8, elasticity: 1.0 });
                 w.set_material(b, physics::Material { friction: 0.8, elasticity });
                 let (mut last, mut bounce) = (0.0, None);
                 for _ in 0..66 * 3 {
@@ -1037,8 +1079,8 @@ fn a_box_dropped_flat_does_not_slide_away() {
                 let slid = at[0].hypot(at[1]);
                 let name = format!("{half:?}, elasticity {elasticity}, from {height}, turned by {yaw}: bounce {bounce:.2}, slid {slid:.1}");
                 assert!((low..=high).contains(&bounce), "{name}");
-                // On stock: 1 or 2 units from 45. What bounces for long also goes far there.
-                assert!(elasticity == 1.0 || slid < 1.5 + height * 0.03, "{name}");
+                // On stock: 1.5 units from 52 and 3 from 100. What bounces for long also goes far there.
+                assert!(elasticity == 1000.0 || slid < 1.5 + height * 0.045, "{name}");
             }
         }
     }
@@ -1095,6 +1137,32 @@ fn world_terrain_rebound_matches_the_material_floor_and_cap() {
         settle(&mut world, 20);
         let rebound = world.get_velocity(body).unwrap()[2];
         assert!((rebound - expected).abs() < 0.02, "terrain rebound {rebound} vs {expected}");
+    }
+}
+
+/// A single corner bounces like a ball only right under the center of the body. Else it leaves with what the materials
+/// give back, and the body turns. The numbers are those of stock, for a wooden cube on grass.
+#[test]
+fn a_corner_of_a_tilted_box_does_not_bounce_like_a_ball() {
+    for (pitch, roll, low, high) in [(24.0, 24.0, -0.12, -0.03), (35.264, 45.0, 0.17, 0.25)] {
+        for speed in [120.0, 240.0, 400.0] {
+            let mut world = grass();
+            world.set_gravity([0.0; 3]);
+            let cube = CollisionShape::cuboid([-12.0; 3], [12.0; 3]);
+            let body = world.add_body(&cube, 50.0, [30.0, -20.0, 26.0], [pitch, 0.0, roll], 1).unwrap();
+            world.set_material(body, physics::Material { friction: 0.8, elasticity: 0.1 });
+            world.set_drag_enabled(body, false);
+            world.set_velocity(body, [0.0, 0.0, -speed]);
+            let mut kept = -1.0;
+            for _ in 0..20 {
+                world.step(DT);
+                kept = world.get_velocity(body).unwrap()[2] / speed;
+                if kept > -0.99 {
+                    break;
+                }
+            }
+            assert!((low..high).contains(&kept), "turned by {pitch} and {roll}, at {speed}: {kept}");
+        }
     }
 }
 

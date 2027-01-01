@@ -2217,6 +2217,7 @@ pub struct SetupInput<'a> {
     pub autoplay: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoneManipulation {
     pub bone: usize,
     pub position: V3,

@@ -3449,6 +3449,8 @@ Server Number: {}
     /// A panic costs the tick it happens in, not the server. Many in a row mean that something stays broken: the
     /// process then ends, and the supervisor starts a new one.
     pub fn run(&mut self) {
+        #[cfg(target_os = "linux")]
+        wake_promptly();
         let mut lately: Vec<(Instant, Option<i32>)> = Vec::new();
         crate::luawatch::forgive_panics(true);
         while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_loop())).is_err() {
@@ -3933,6 +3935,23 @@ fn tick_wait(interval: Duration, scale: f32) -> Duration {
     Duration::from_secs_f64((interval * slower - slower * slower / 20_000.0).max(interval))
 }
 
+/// Asks Linux for short turns on the processor. This thread sleeps until its next tick, and when another program was busy
+/// there, it had to wait for the end of a turn of 3 or 4 ms. Before Linux 6.12 this changes nothing.
+#[cfg(target_os = "linux")]
+fn wake_promptly() -> bool {
+    const TURN: u64 = 1_000_000; // In nanoseconds. A tenth of it does no better.
+    unsafe {
+        let mut a: libc::sched_attr = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::sched_attr>() as u32;
+        // Somebody who gave the server a real-time policy knows better.
+        if libc::syscall(libc::SYS_sched_getattr, 0, &mut a, size, 0) != 0 || a.sched_policy != libc::SCHED_OTHER as u32 {
+            return false;
+        }
+        a.sched_runtime = TURN;
+        libc::syscall(libc::SYS_sched_setattr, 0, &a, 0) == 0
+    }
+}
+
 fn wait_until(deadline: Instant) {
     let now = Instant::now();
     if deadline <= now {
@@ -3952,6 +3971,15 @@ fn wait_until(deadline: Instant) {
 mod tests {
     use super::tick_wait;
     use std::time::Duration;
+
+    /// Linux takes the request and keeps the priority that the host chose.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn short_turns_keep_the_priority() {
+        let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        assert!(super::wake_promptly());
+        assert_eq!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, nice);
+    }
 
     #[test]
     fn a_time_scale_changes_how_often_the_server_ticks() {

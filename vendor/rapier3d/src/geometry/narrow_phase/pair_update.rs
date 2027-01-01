@@ -489,6 +489,12 @@ pub(super) fn process_pair(
             co1.material.restitution_combine_rule,
             co2.material.restitution_combine_rule,
         );
+        let corner_restitution = CoefficientCombineRule::combine_corner(
+            co1.material.restitution,
+            co2.material.restitution,
+            co1.material.restitution_combine_rule,
+            co2.material.restitution_combine_rule,
+        );
 
         /*
          *
@@ -633,6 +639,7 @@ pub(super) fn process_pair(
                 manifold.data.solver_flags = solver_flags;
                 manifold.data.friction = friction;
                 manifold.data.restitution = restitution;
+                manifold.data.corner_restitution = corner_restitution;
                 manifold.data.relative_dominance =
                     dominance1.effective_group(&rb_type1) - dominance2.effective_group(&rb_type2);
                 manifold.data.normal = world_pos1.rotation * manifold.local_n1;
@@ -664,6 +671,7 @@ pub(super) fn process_pair(
             manifold.data.solver_flags = solver_flags;
             manifold.data.friction = friction;
             manifold.data.restitution = restitution;
+            manifold.data.corner_restitution = corner_restitution;
             manifold.data.relative_dominance =
                 dominance1.effective_group(&rb_type1) - dominance2.effective_group(&rb_type2);
             manifold.data.normal = world_pos1.rotation * manifold.local_n1;

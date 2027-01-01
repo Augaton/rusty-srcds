@@ -69,6 +69,7 @@ extern "C-unwind" {
     pub fn lua_lemni_getluabase(L: *mut lua_State) -> *mut c_void;
     pub fn lua_lemni_mainthread(L: *mut lua_State) -> *mut lua_State;
     pub fn lua_lemni_cdatatype(L: *mut lua_State, idx: c_int) -> u32;
+    pub fn lua_lemni_jitbudget(L: *mut lua_State, budget: f64, clock: extern "C" fn() -> f64);
 }
 
 pub unsafe fn pop(L: *mut lua_State, n: c_int) {

@@ -38,8 +38,14 @@
 #define MAX_SIZE_T		(~(size_t)0)
 #define MALLOC_ALIGNMENT	((size_t)8U)
 
+#if LJ_TARGET_LINUX && LJ_GC64
+/* Lemni: whole large pages, see mmap_segment(). */
+#define DEFAULT_GRANULARITY	((size_t)2U * (size_t)1024U * (size_t)1024U)
+#define DEFAULT_TRIM_THRESHOLD	((size_t)8U * (size_t)1024U * (size_t)1024U)
+#else
 #define DEFAULT_GRANULARITY	((size_t)128U * (size_t)1024U)
 #define DEFAULT_TRIM_THRESHOLD	((size_t)2U * (size_t)1024U * (size_t)1024U)
+#endif
 #define DEFAULT_MMAP_THRESHOLD	((size_t)128U * (size_t)1024U)
 #define MAX_RELEASE_CHECK_RATE	255
 
@@ -385,6 +391,47 @@ static void *CALL_MREMAP_(void *ptr, size_t osz, size_t nsz, int flags)
 
 #ifndef CALL_MREMAP
 #define CALL_MREMAP(addr, osz, nsz, mv) ((void)osz, MFAIL)
+#endif
+
+#if LJ_TARGET_LINUX && LJ_GC64
+/* Lemni: the heap of a busy server holds 50 MB of small objects, read all over
+** the place by the collector. Its segments are aligned to large pages, one
+** after the other when there is room, so that the processor finds them faster.
+*/
+static void *mmap_segment(PRNGState *rs, size_t size)
+{
+  static uintptr_t next_addr = 0;  /* Only a hint. */
+  const size_t mask = DEFAULT_GRANULARITY - 1;
+  int olderr = errno;
+  char *p = (char *)MFAIL;
+  UNUSED(rs);
+  if (next_addr) {
+    p = (char *)mmap((void *)next_addr, size, MMAP_PROT, MMAP_FLAGS, -1, 0);
+    if (p != (char *)MFAIL &&
+	(((uintptr_t)p & mask) || ((uintptr_t)p + size) >> LJ_ALLOC_MBITS)) {
+      munmap(p, size);
+      p = (char *)MFAIL;
+    }
+  }
+  if (p == (char *)MFAIL) {  /* Map too much, then give back both ends. */
+    char *q = (char *)CALL_MMAP(rs, size + mask + 1);
+    size_t head;
+    if (q == (char *)MFAIL) return MFAIL;
+    head = (size_t)(-(intptr_t)q) & mask;
+    p = q + head;
+    if (head) munmap(q, head);
+    munmap(p + size, mask + 1 - head);
+  }
+  next_addr = (uintptr_t)p + size;
+#ifdef MADV_HUGEPAGE
+  madvise(p, size, MADV_HUGEPAGE);  /* Best effort, it may fail. */
+#endif
+  errno = olderr;
+  return p;
+}
+#define CALL_MMAP_SEGMENT(prng, size)	mmap_segment(prng, size)
+#else
+#define CALL_MMAP_SEGMENT(prng, size)	CALL_MMAP(prng, size)
 #endif
 
 /* -----------------------  Chunk representations ------------------------ */
@@ -849,7 +896,7 @@ static mchunkptr direct_resize(mchunkptr oldp, size_t nb)
     return NULL;
   /* Keep old chunk if big enough but not too big */
   if (oldsize >= nb + SIZE_T_SIZE &&
-      (oldsize - nb) <= (DEFAULT_GRANULARITY >> 1)) {
+      (oldsize - nb) <= (DEFAULT_MMAP_THRESHOLD >> 1)) {
     return oldp;
   } else {
     size_t offset = oldp->prev_foot & ~IS_DIRECT_BIT;
@@ -996,7 +1043,7 @@ static void *alloc_sys(mstate m, size_t nb)
     size_t req = nb + TOP_FOOT_SIZE + SIZE_T_ONE;
     size_t rsize = granularity_align(req);
     if (LJ_LIKELY(rsize > nb)) { /* Fail if wraps around zero */
-      char *mp = (char *)(CALL_MMAP(m->prng, rsize));
+      char *mp = (char *)(CALL_MMAP_SEGMENT(m->prng, rsize));
       if (mp != CMFAIL) {
 	tbase = mp;
 	tsize = rsize;
@@ -1229,7 +1276,7 @@ void *lj_alloc_create(PRNGState *rs)
   char *tbase;
   INIT_MMAP();
   UNUSED(rs);
-  tbase = (char *)(CALL_MMAP(rs, tsize));
+  tbase = (char *)(CALL_MMAP_SEGMENT(rs, tsize));
   if (tbase != CMFAIL) {
     size_t msize = pad_request(sizeof(struct malloc_state));
     mchunkptr mn;

@@ -508,10 +508,13 @@ function ents.FireTargets(target, activator, caller, usetype, value)
 		if IsValid(e) then e:Use(activator or NULL, caller or NULL, usetype or USE_TOGGLE or 3, value or 0) end
 	end
 end
+local MAPIDS = setmetatable({}, { __mode = "v" })
 function ents.GetMapCreatedEntity(id)
 	id = floor(tonumber(id) or -1)
 	if id < 0 then return NULL end
-	for _, e in ipairs(ents.GetAll()) do if e:MapCreationID() == id then return e end end
+	local known = MAPIDS[id]
+	if known and IsValid(known) and known:MapCreationID() == id then return known end
+	for _, e in ipairs(ents.GetAll()) do if e:MapCreationID() == id then MAPIDS[id] = e return e end end
 	return NULL
 end
 function ents.FindAlongRay(s, e, mins, maxs)
@@ -534,11 +537,12 @@ end
 function ents.FindInPVS(x)
 	local p = isvector(x) and x or (IsValid(x) and (x:IsPlayer() and x:EyePos() or x:GetPos())) or nil
 	if not p then return {} end
-	local out = {}
-	local a = { p.x, p.y, p.z }
-	for _, e in ipairs(ents.GetAll()) do
-		local q = e:GetPos()
-		if E.pvs(a, { q.x, q.y, q.z }, false) then out[#out + 1] = e end
+	local out, hid, cf, buf = {}, E.HIDDEN, E.c_findents, E.entbuf
+	local list = not (cf and buf) and E.findents(5, p.x, p.y, p.z)
+	for k = 0, (list and #list or cf(5, p.x, p.y, p.z, 0, 0, 0, buf, 32768)) - 1 do
+		local i = list and list[k + 1] or buf[k]
+		local e = wrap(i)
+		if not rawequal(e, NULL) and not (hid and hid[i] and hid[i] == E.serial(i)) then out[#out + 1] = e end
 	end
 	return out
 end
@@ -588,26 +592,22 @@ if RF then
 	local function eye(p) return p:EyePos() end
 	function RF:AddPVS(pos)
 		for _, p in ipairs(player.GetAll()) do
-			local e = eye(p)
-			if E.pvs({ pos.x, pos.y, pos.z }, { e.x, e.y, e.z }, false) then self:AddPlayer(p) end
+			if E.pvs(pos, eye(p), false) then self:AddPlayer(p) end
 		end
 	end
 	function RF:AddPAS(pos)
 		for _, p in ipairs(player.GetAll()) do
-			local e = eye(p)
-			if E.pvs({ pos.x, pos.y, pos.z }, { e.x, e.y, e.z }, true) then self:AddPlayer(p) end
+			if E.pvs(pos, eye(p), true) then self:AddPlayer(p) end
 		end
 	end
 	function RF:RemovePVS(pos)
 		for _, p in ipairs(player.GetAll()) do
-			local e = eye(p)
-			if E.pvs({ pos.x, pos.y, pos.z }, { e.x, e.y, e.z }, false) then self:RemovePlayer(p) end
+			if E.pvs(pos, eye(p), false) then self:RemovePlayer(p) end
 		end
 	end
 	function RF:RemovePAS(pos)
 		for _, p in ipairs(player.GetAll()) do
-			local e = eye(p)
-			if E.pvs({ pos.x, pos.y, pos.z }, { e.x, e.y, e.z }, true) then self:RemovePlayer(p) end
+			if E.pvs(pos, eye(p), true) then self:RemovePlayer(p) end
 		end
 	end
 end
@@ -742,14 +742,6 @@ if PhysMeta then
 		m:SetTranslation(self:GetPos())
 		m:SetAngles(self:GetAngles())
 		return m
-	end
-	function PhysMeta:GetVelocityAtPoint(p)
-		local vel = self:GetVelocity()
-		local av = self:GetAngleVelocity()
-		local a = self:GetAngles()
-		local w = (a:Forward() * av.x - a:Right() * av.y + a:Up() * av.z) * (math.pi / 180)
-		local c = self:LocalToWorld(self:GetMassCenter())
-		return vel + w:Cross(p - c)
 	end
 	function PhysMeta:SetAngleVelocity(v) if v then self:AddAngleVelocity(v - self:GetAngleVelocity()) end end
 	PhysMeta.SetAngleVelocityInstantaneous = PhysMeta.SetAngleVelocity
@@ -1228,48 +1220,21 @@ function ents.FindInBox(mins, maxs)
 	return out
 end
 function ents.FindInCone(pos, dir, dist, cosang)
-	local out = {}
-	local w = E.wscn
-	local f32 = __lemni_f32
+	local out, r = {}, tonumber(dist) or 0
+	local px, py, pz, qx, qy, qz = pos.x, pos.y, pos.z, dir.x, dir.y, dir.z
 	local fc, buf = E.c_findcone, E.entbuf
-	if fc and buf and w and f32 and isvector(pos) and isvector(dir) and type(cosang) == "number" then
-		local px, py, pz, qx, qy, qz = pos.x, pos.y, pos.z, dir.x, dir.y, dir.z
-		local r = tonumber(dist) or 0
+	if fc and buf then
 		local n, m = fc(px, py, pz, r * r, qx, qy, qz, cosang, buf, 32768), 0
 		if LTNEW then out = LTNEW(n, 0) end
 		for k = 0, n - 1 do
-			local v = buf[k]
-			if v >= 2147483648 then
-				local e = wrap(v - 2147483648)
-				if not rawequal(e, NULL) then
-					local cx, cy, cz = w(e)
-					local dx, dy, dz = f32(cx - px), f32(cy - py), f32(cz - pz)
-					local l = math.sqrt(dx * dx + dy * dy + dz * dz)
-					if l == 0 or (dx * qx + dy * qy + dz * qz) / l >= cosang then m = m + 1 out[m] = e end
-				end
-			else
-				local e = wrap(v)
-				if not rawequal(e, NULL) then m = m + 1 out[m] = e end
-			end
+			local e = wrap(buf[k])
+			if not rawequal(e, NULL) then m = m + 1 out[m] = e end
 		end
 		return out
 	end
-	if w and f32 and isvector(pos) and isvector(dir) and type(cosang) == "number" then
-		local px, py, pz, qx, qy, qz = pos.x, pos.y, pos.z, dir.x, dir.y, dir.z
-		local list = ents.FindInSphere(pos, dist)
-		for k = 1, #list do
-			local e = list[k]
-			local cx, cy, cz = w(e)
-			local dx, dy, dz = f32(cx - px), f32(cy - py), f32(cz - pz)
-			local l = math.sqrt(dx * dx + dy * dy + dz * dz)
-			if l == 0 or (dx * qx + dy * qy + dz * qz) / l >= cosang then out[#out + 1] = e end
-		end
-		return out
-	end
-	for _, e in ipairs(ents.FindInSphere(pos, dist)) do
-		local d = e:WorldSpaceCenter() - pos
-		local l = d:Length()
-		if l == 0 or d:Dot(dir) / l >= cosang then out[#out + 1] = e end
+	for _, i in ipairs(E.findents(2, px, py, pz, r * r, qx, qy, qz, cosang)) do
+		local e = wrap(i)
+		if not rawequal(e, NULL) then out[#out + 1] = e end
 	end
 	return out
 end

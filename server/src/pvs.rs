@@ -83,6 +83,25 @@ fn of_player(list: &[(u16, u16)], player: usize) -> impl Iterator<Item = usize> 
     list[from..].iter().take_while(move |e| e.0 as usize == player).map(|e| e.1 as usize)
 }
 
+/// Sorts pairs whose second numbers are already in order. With 100 players there are thousands of them at each tick, and one pass
+/// by the first number is enough.
+fn sort_by_first(list: &mut Vec<(u16, u16)>) {
+    let Some(last) = list.iter().map(|e| e.0 as usize).max() else { return };
+    let mut next = vec![0u32; last + 2];
+    list.iter().for_each(|e| next[e.0 as usize + 1] += 1);
+    for i in 1..next.len() {
+        next[i] += next[i - 1];
+    }
+    let mut sorted = vec![(0, 0); list.len()];
+    for &e in list.iter() {
+        let at = &mut next[e.0 as usize];
+        sorted[*at as usize] = e;
+        *at += 1;
+    }
+    *list = sorted;
+    debug_assert!(list.is_sorted());
+}
+
 fn handle_idx(h: i32) -> Option<usize> {
     let h = h as i64 & EHANDLE_INVALID;
     if h == EHANDLE_INVALID {
@@ -534,9 +553,9 @@ impl Transmit {
                 }
             }
         }
-        ix.own.sort_unstable();
-        ix.private.sort_unstable();
-        ix.attached.sort_unstable();
+        for list in [&mut ix.own, &mut ix.private, &mut ix.attached] {
+            sort_by_first(list);
+        }
         ix
     }
 

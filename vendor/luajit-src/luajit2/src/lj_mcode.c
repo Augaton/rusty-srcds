@@ -98,6 +98,9 @@ static int mcode_setprot(void *p, size_t sz, DWORD prot)
 #define MAP_ANONYMOUS	MAP_ANON
 #endif
 
+/* Size and alignment of a large page. */
+#define MCODE_LARGE	((size_t)2 << 20)
+
 #define MCPROT_RW	(PROT_READ|PROT_WRITE)
 #define MCPROT_RX	(PROT_READ|PROT_EXEC)
 #define MCPROT_RWX	(PROT_READ|PROT_WRITE|PROT_EXEC)
@@ -114,6 +117,12 @@ static void *mcode_alloc_at(jit_State *J, uintptr_t hint, size_t sz, int prot)
     if (!hint) lj_trace_err(J, LJ_TRERR_MCODEAL);
     p = NULL;
   }
+#ifdef MADV_HUGEPAGE
+  /* Lemni: a busy server runs 20 MB of machine code. In pages of 4 KB, the
+  ** processor spends its time looking them up. Best effort, it may fail.
+  */
+  if (p && sz >= MCODE_LARGE) madvise(p, sz, MADV_HUGEPAGE);
+#endif
   return p;
 }
 
@@ -238,6 +247,9 @@ static void *mcode_alloc(jit_State *J, size_t sz)
       hint = lj_prng_u64(&J2G(J)->prng) & ((1u<<LJ_TARGET_JUMPRANGE)-0x10000);
     } while (!(hint + sz < range+range));
     hint = target + hint - range;
+#ifdef MCODE_LARGE
+    if (sz >= MCODE_LARGE) hint &= ~(uintptr_t)(MCODE_LARGE - 1);
+#endif
   }
   lj_trace_err(J, LJ_TRERR_MCODEAL);  /* Give up. OS probably ignores hints? */
   return NULL;

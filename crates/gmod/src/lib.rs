@@ -593,6 +593,11 @@ fn set_real_time() {
     CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Seconds of compilation that a tick may start. A fight that begins has hundreds of functions to compile, and did it in a few
+/// ticks that came up to 80 ms late. Less than this changes nothing more: what is left is the time of the longest pieces. Once a
+/// tick has lasted ten times this, half of what follows may go to the compiler.
+const JIT_BUDGET: f64 = 0.001;
+
 pub struct Runtime {
     pub net: Arc<Mutex<libs::net::NetState>>,
     pub engine: Arc<Mutex<Box<dyn engine::Engine>>>,
@@ -707,8 +712,11 @@ impl Runtime {
         if crate::env_flag("LEMNI_JIT_NOITERN") {
             unsafe { lj_itern_nyi = 1 };
         }
+        // maxrecord: with 8000, one piece of code could take 4 ms to compile, for no gain once all is compiled.
+        // hotexit: with 10, a fight of 40 NPCs still compiled 40 rare branches per second after a minute, for 7% of its time.
+        // sizemcode: the size of a large page (see mcode_alloc_at).
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
-        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=60000\", \"tryside=1\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
+        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=60000\", \"tryside=1\", \"maxrecord=2000\", \"hotexit=250\", \"maxirconst=2000\", \"sizemcode=2048\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
         if crate::env_flag("LEMNI_DEVPROF") {
             crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util, profile = __lemni_jitprofile_early }", "=lemni_devprof").exec()?;
         }
@@ -876,6 +884,7 @@ impl Runtime {
         if flush {
             let _ = crate::iload(&self.lua, include_str!("libs/jitflush.lua"), "=lemni_jitflush").exec();
         }
+        let _ = unsafe { self.lua.exec_raw::<()>((), |l| native::lj::lua_lemni_jitbudget(l as _, JIT_BUDGET, ffiapi::systime)) };
         libs::http::pump(self);
     }
 

@@ -456,6 +456,7 @@ impl Default for PhysWorld {
 impl PhysWorld {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
+        world.narrow_phase = NarrowPhase::with_query_dispatcher(crate::contacts::HullContacts);
         world.gravity = to_m([0.0, 0.0, -600.0]);
         world.integration_parameters.dt = 1.0 / 66.0;
         world.integration_parameters.contact_softness = rapier3d::dynamics::SpringCoefficients::new(DYNAMIC_CONTACT_FREQUENCY, 10.0);

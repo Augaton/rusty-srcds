@@ -749,6 +749,9 @@ pub struct ContactManifoldData {
     /// The effective restitution coefficient of this manifold's contacts.
     #[cfg_attr(feature = "serde-serialize", serde(default))]
     pub restitution: Real,
+    /// The same for the first of several corners that hit.
+    #[cfg_attr(feature = "serde-serialize", serde(default))]
+    pub corner_restitution: Real,
 }
 
 /// A single solver contact.
@@ -973,6 +976,7 @@ impl ContactManifoldData {
             user_data: 0,
             friction: 0.0,
             restitution: 0.0,
+            corner_restitution: 0.0,
         }
     }
 

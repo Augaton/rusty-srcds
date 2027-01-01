@@ -514,6 +514,13 @@ typedef struct jit_State {
 
   TValue errinfo;	/* Additional info element for trace errors. */
 
+  /* Lemni: a compilation limit for each tick, see lua_lemni_jitbudget. */
+  double (*clock)(void);	/* In seconds. NULL: no limit. */
+  double budget;	/* Time for the traces of this tick. */
+  double spent;		/* Time they took so far. */
+  double since;		/* Start of the current trace. */
+  double start;		/* Start of this tick. */
+
 #if LJ_HASPROFILE
   GCproto *prev_pt;	/* Previous prototype. */
   BCLine prev_line;	/* Previous line. */

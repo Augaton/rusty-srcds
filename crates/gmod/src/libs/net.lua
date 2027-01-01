@@ -67,6 +67,11 @@ do
 			end
 			return n
 		end
+		local list = __lemni_filter_players and __lemni_filter_players(v)
+		if list then
+			for k = 1, #list do sbuf[k - 1] = IDX[list[k]] end
+			return #list
+		end
 		return nil
 	end
 	function net.Send(...)

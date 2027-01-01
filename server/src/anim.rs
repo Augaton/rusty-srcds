@@ -1,7 +1,7 @@
 use crate::game::Game;
 use gmod::engine::EVal;
 use mdl::math::{Mat, V3};
-use mdl::studio::{setup_bones_with_manipulations, setup_npc_bones, Ground, Hdr, HdrSource, IkMemory, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
+use mdl::studio::{setup_bones_with_manipulations, setup_npc_bones, BoneManipulation, Ground, Hdr, HdrSource, IkMemory, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
 use sendtable::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -135,11 +135,30 @@ pub struct AnimStore {
 
 /// The bones of an entity, and what they were computed for.
 pub struct CachedBones {
+    /// When they were computed.
     pub time: f64,
+    /// The last tick that found them still right.
+    pub checked: f64,
     pub serial: u32,
     pub model: String,
     pub place: (V3, V3),
+    pub inputs: BoneInputs,
     pub bones: Arc<Vec<Mat>>,
+}
+
+/// How long the bones of an entity that does not change are kept, as on stock. Breathing and the feet on the ground follow at that pace.
+const BONES_KEPT: f64 = 0.1;
+
+/// What the bones of an entity depend on, besides its place, the time, and the entity that it is merged with.
+#[derive(PartialEq)]
+pub struct BoneInputs {
+    sequence: i32,
+    cycle: f32,
+    pose: [f32; MAXSTUDIOPOSEPARAM],
+    controllers: [f32; 4],
+    layers: Vec<Layer>,
+    scale: f32,
+    manipulations: Vec<BoneManipulation>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -536,6 +555,7 @@ fn anim_index(w: &world::World) -> &'static Vec<AnimIdx> {
     })
 }
 
+const CONTROLLER_KEYS: [&str; 4] = ["m_flEncodedController.000", "m_flEncodedController.001", "m_flEncodedController.002", "m_flEncodedController.003"];
 pub const POSE_KEYS: [&str; MAXSTUDIOPOSEPARAM] = ["m_flPoseParameter.000", "m_flPoseParameter.001", "m_flPoseParameter.002", "m_flPoseParameter.003", "m_flPoseParameter.004", "m_flPoseParameter.005", "m_flPoseParameter.006", "m_flPoseParameter.007", "m_flPoseParameter.008", "m_flPoseParameter.009", "m_flPoseParameter.010", "m_flPoseParameter.011", "m_flPoseParameter.012", "m_flPoseParameter.013", "m_flPoseParameter.014", "m_flPoseParameter.015", "m_flPoseParameter.016", "m_flPoseParameter.017", "m_flPoseParameter.018", "m_flPoseParameter.019", "m_flPoseParameter.020", "m_flPoseParameter.021", "m_flPoseParameter.022", "m_flPoseParameter.023"];
 
 pub fn pose_key(i: usize) -> &'static str {
@@ -1004,15 +1024,22 @@ impl Game {
         let serial = self.world.ents.get(idx)?.as_ref()?.serial;
         let model = self.model_name(idx)?;
         let place = self.anim_origin_angles(idx);
-        if let Some(c) = self.anim.bone_cache.lock().get(&idx) {
-            if c.time == now && c.serial == serial && c.model == model && c.place == place {
+        let same = |c: &CachedBones| c.serial == serial && c.model == model && c.place == place;
+        if let Some(c) = self.anim.bone_cache.lock().get(&idx).filter(|c| c.checked == now && same(c)) {
+            return Some(c.bones.clone());
+        }
+        let st = self.studio_for(idx)?;
+        let inputs = self.bone_inputs(idx, &st);
+        if self.bone_merge_parent(idx).is_none() {
+            let mut cache = self.anim.bone_cache.lock();
+            if let Some(c) = cache.get_mut(&idx).filter(|c| (0.0..BONES_KEPT).contains(&(now - c.time)) && same(c) && c.inputs == inputs) {
+                c.checked = now;
                 return Some(c.bones.clone());
             }
         }
-        let st = self.studio_for(idx)?;
         let t0 = std::time::Instant::now();
         let mask = BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT;
-        let mut bones = self.compute_bones(idx, &st, now, mask, true);
+        let mut bones = self.compute_bones(idx, &st, &inputs, now, mask, true);
         let entity = mdl::math::angle_matrix(place.1, place.0);
         for (bone, _) in bones.iter_mut().zip(&st.bone_flags).filter(|(_, flags)| **flags & mask == 0) {
             *bone = entity;
@@ -1020,41 +1047,47 @@ impl Game {
         let bones = Arc::new(bones);
         self.anim.stats_setups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.anim.stats_ns.fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        self.anim.bone_cache.lock().insert(idx, CachedBones { time: now, serial, model, place, bones: bones.clone() });
+        self.anim.bone_cache.lock().insert(idx, CachedBones { time: now, checked: now, serial, model, place, inputs, bones: bones.clone() });
         Some(bones)
     }
 
-    pub fn compute_bones(&self, idx: usize, st: &Studio, now: f64, mask: i32, autoplay: bool) -> Vec<Mat> {
-        let pose = self.anim_poses(idx);
-        let mut ctl = [0.0f32; 4];
-        for (i, c) in ctl.iter_mut().enumerate() {
-            *c = getf(self, idx, &format!("m_flEncodedController.{i:03}")).unwrap_or(0.0);
-        }
-        let layers = self.anim_layers(idx);
-        let (origin, angles) = self.anim_origin_angles(idx);
-        let inp = SetupInput {
+    pub fn bone_inputs(&self, idx: usize, st: &Studio) -> BoneInputs {
+        BoneInputs {
             sequence: self.anim_seq(idx),
             cycle: self.anim_cycle(idx),
-            pose: &pose,
-            controllers: &ctl,
-            layers: &layers,
+            pose: self.anim_poses(idx),
+            controllers: CONTROLLER_KEYS.map(|key| getf(self, idx, key).unwrap_or(0.0)),
+            layers: self.anim_layers(idx),
+            scale: self.anim_model_scale(idx),
+            manipulations: self.bone_manipulations(idx, st.num_bones()),
+        }
+    }
+
+    pub fn compute_bones(&self, idx: usize, st: &Studio, inputs: &BoneInputs, now: f64, mask: i32, autoplay: bool) -> Vec<Mat> {
+        let (origin, angles) = self.anim_origin_angles(idx);
+        let inp = SetupInput {
+            sequence: inputs.sequence,
+            cycle: inputs.cycle,
+            pose: &inputs.pose,
+            controllers: &inputs.controllers,
+            layers: &inputs.layers,
             time: now as f32,
             origin,
             angles,
-            scale: self.anim_model_scale(idx),
+            scale: inputs.scale,
             mask,
             autoplay,
         };
-        let manipulations = self.bone_manipulations(idx, st.num_bones());
+        let manipulations = &inputs.manipulations;
         let mut out = if self.uses_ik(idx) {
             let serial = self.world.ents[idx].as_ref().map_or(0, |e| e.serial);
             let mut memory = self.anim.ik.lock().remove(&idx).filter(|(s, _)| *s == serial).map(|(_, m)| m).unwrap_or_default();
             let ground = |start: V3, end: V3, r: f32| self.foot_ground(idx, start, end, r);
-            let bones = setup_npc_bones(st, &inp, &manipulations, &mut memory, &|| self.stands(idx), &ground);
+            let bones = setup_npc_bones(st, &inp, manipulations, &mut memory, &|| self.stands(idx), &ground);
             self.anim.ik.lock().insert(idx, (serial, memory));
             bones
         } else {
-            setup_bones_with_manipulations(st, &inp, &manipulations, None)
+            setup_bones_with_manipulations(st, &inp, manipulations, None)
         };
         if let Some(p) = self.bone_merge_parent(idx) {
             if let (Some(pst), Some(pb)) = (self.studio_for(p), self.setup_bones(p)) {
@@ -1534,6 +1567,7 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::TABLE_MODELPRECACHE;
 
     /// The clients get the gestures of an NPC, and their progress when it thinks.
     #[test]
@@ -1547,5 +1581,57 @@ mod tests {
         engine_set(&mut g, 100, "anim:layer:0:cycle", &EVal::Float(0.5));
         let sent = ["lengthprop15", "m_AnimOverlay.000.m_nSequence", "m_AnimOverlay.000.m_flCycle", "m_AnimOverlay.000.m_flWeight", "m_AnimOverlay.001.m_nOrder"].map(|k| g.world.get(100, k).cloned());
         assert_eq!(sent, [Some(Value::Int(2)), Some(Value::Int(7)), Some(Value::Float(0.5)), Some(Value::Float(1.0)), Some(Value::Int(MAX_OVERLAYS as i32))]);
+    }
+
+    struct NoFiles;
+    impl HdrSource for NoFiles {
+        fn hdr(&mut self, _: &str) -> Option<Arc<Hdr>> {
+            None
+        }
+    }
+
+    /// A model of one bone.
+    fn one_bone() -> Studio {
+        let mut d = vec![0u8; 4096];
+        for (at, v) in [(0, 0x5453_4449), (4, 48), (76, 4096), (156, 1), (160, 500), (500 + 4, -1), (500 + 160, 0x0007_ff00)] {
+            d[at..at + 4].copy_from_slice(&i32::to_le_bytes(v));
+        }
+        Studio::build(Arc::new(Hdr::parse(d).unwrap()), &mut NoFiles)
+    }
+
+    /// The bones are kept for a tenth of a second, unless the place, the animation or a gesture changes.
+    #[test]
+    fn the_bones_of_an_entity_that_does_not_change_are_kept() {
+        let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+        let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+        let class = g.world.class_index("CNPC_Barney").or_else(|| g.world.class_index("CAI_BaseNPC")).unwrap();
+        g.world.spawn_at(100, class, None);
+        let mut models = stringtable::StringTable::new(TABLE_MODELPRECACHE, "modelprecache", 8, None);
+        models.add("", None, 0).unwrap();
+        let model = models.add("models/one_bone.mdl", None, 0).unwrap() as i32;
+        g.tables.tables = vec![models.clone(), models];
+        g.world.set(100, "m_nModelIndex", Value::Int(model));
+        g.anim.by_mi.lock().insert(model, Some(Arc::new(one_bone())));
+        g.anim_ent(100).unwrap();
+        let mut last = None;
+        let mut fresh = |g: &mut Game, after: f64| {
+            g.curtime += after;
+            let bones = g.setup_bones(100).unwrap();
+            let new = last.as_ref().is_none_or(|l| !Arc::ptr_eq(l, &bones));
+            last = Some(bones);
+            new
+        };
+        assert!(fresh(&mut g, 1.0));
+        assert!(!fresh(&mut g, 0.045) && !fresh(&mut g, 0.045), "nothing changed");
+        assert!(fresh(&mut g, 0.015), "they are a tenth of a second old");
+        g.world.set(100, "m_vecOrigin", Value::Vector([10.0, 0.0, 0.0]));
+        assert!(fresh(&mut g, 0.0), "it moved in this very tick");
+        g.anim_set_cycle(100, 0.5);
+        assert!(fresh(&mut g, 0.015), "the cycle");
+        g.anim_set_pose_norm(100, 2, 0.7);
+        assert!(fresh(&mut g, 0.015), "a pose parameter");
+        g.anim_ent(100).unwrap().layers = vec![Overlay { flags: ANIM_LAYER_ACTIVE, sequence: 0, weight: 1.0, order: 0, ..Overlay::new(0.0) }];
+        assert!(fresh(&mut g, 0.015), "a gesture");
+        assert!(!fresh(&mut g, 0.015), "nothing changed again");
     }
 }

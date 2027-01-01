@@ -107,7 +107,17 @@ fn sat_local(pts: &[Vector], normals: &dyn Fn(&mut dyn FnMut(Vector) -> bool) ->
     if !normals(&mut test) {
         return None;
     }
+    // The twelve edges of a crate have three directions: each one is only tested once.
+    let mut dirs = [Vector::ZERO; 8];
+    let mut known = 0;
     if !edges(&mut |e: Vector| {
+        if dirs[..known].iter().any(|k| k.cross(e).length_squared() < 1e-10) {
+            return true;
+        }
+        if known < dirs.len() {
+            dirs[known] = e;
+            known += 1;
+        }
         for b in axes {
             if !test(e.cross(b)) {
                 return false;

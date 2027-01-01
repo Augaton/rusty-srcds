@@ -43,11 +43,11 @@ local function cur_fov(p)
 	local def = math.floor((E.get(i, "prop:m_iDefaultFOV") or 0) + 0.5)
 	if def <= 0 then def = p:GetInfoNum("fov_desired", 75) end
 	if fov <= 0 then fov = def end
-	local start = math.floor((E.get(i, "prop:m_iFOVStart") or fov) + 0.5)
-	local t0 = E.get(i, "prop:m_flFOVTime") or 0
 	local rate = E.get(i, "prop:m_flFOVRate") or 0
-	if start <= 0 then start = def end
 	if rate > 0 then
+		local start = math.floor((E.get(i, "prop:m_iFOVStart") or fov) + 0.5)
+		local t0 = E.get(i, "prop:m_flFOVTime") or 0
+		if start <= 0 then start = def end
 		local f = (CurTime() - t0) / rate
 		if f < 1 then
 			if f < 0 then f = 0 end
@@ -765,6 +765,20 @@ function __lemni_impulse(idx, imp)
 	if raw_impulse then return raw_impulse(idx, imp) end
 end
 
+-- What a prop that breaks leaves behind.
+local function remains(e)
+	local c = e:GetColor()
+	local col = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216
+	if col >= 2147483648 then col = col - 4294967296 end
+	return { model = e:GetModel(), pos = e:GetPos(), ang = e:GetAngles(), vel = e:GetVelocity(), skin = e:GetSkin(), eff = e:GetEffects(), col = col, scale = e:GetModelScale() }
+end
+
+local function breaks(e, dmg, hp)
+	local amount = dmg:GetDamage()
+	if __lemni_prop_dmgscale then amount = __lemni_prop_dmgscale(e, dmg, amount) end
+	return hp - floor(amount) <= 0
+end
+
 local raw_take = EntityMeta.TakeDamageInfo
 local function take_events(self, dmg)
 	if not valid(self) then return false end
@@ -772,16 +786,9 @@ local function take_events(self, dmg)
 	local hp0 = self:Health()
 	local alive0 = isply and self:Alive() or hp0 > 0
 	local cls0 = I.CLASSES[self] or ""
-	-- What a prop that breaks leaves behind. Reading it costs more than the rest of the damage, so only for those that can.
 	local breakable = not isply and alive0 and (cls0:sub(1, 5) == "prop_" or cls0 == "item_item_crate" or cls0:sub(1, 11) == "func_breaka")
-	local model0, pos0, ang0, vel0, skin0, eff0, col0, sc0
-	if breakable then
-		model0, pos0, ang0, vel0, skin0, eff0 = self:GetModel(), self:GetPos(), self:GetAngles(), self:GetVelocity(), self:GetSkin(), self:GetEffects()
-		local c = self:GetColor()
-		col0 = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216
-		if col0 >= 2147483648 then col0 = col0 - 4294967296 end
-		sc0 = self:GetModelScale()
-	end
+	-- Reading it costs more than the rest of the damage, so only for a hit that can break the prop.
+	local left = breakable and breaks(self, dmg, hp0) and remains(self)
 	local took = raw_take(self, dmg)
 	local attacker = dmg:GetAttacker()
 	local inflictor = dmg:GetInflictor()
@@ -800,7 +807,8 @@ local function take_events(self, dmg)
 			local idx = IDX[self] or 0
 			fire("entity_killed", { entindex_killed = idx, entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 			if breakable then
-				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, self, vel0, skin0, eff0, col0, sc0) end
+				left = left or valid(self) and remains(self)
+				if I.prop_broken and gone and left then I.prop_broken(cls0, left.model, left.pos, left.ang, attacker, self, left.vel, left.skin, left.eff, left.col, left.scale) end
 				fire("break_prop", { entindex = idx, userid = (IsValid(attacker) and attacker:IsPlayer()) and attacker:UserID() or 0 })
 			end
 		end

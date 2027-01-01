@@ -1351,6 +1351,51 @@ mod tests {
         phys_set(g, 5, key, v)
     }
 
+    /// Among drums that overlap, turned in every way, a trace finds the first body on its way, also when a body moves alone.
+    #[test]
+    fn a_trace_among_bodies_finds_the_first() {
+        let (mut g, _) = drum();
+        let class = g.world.class_index("CPhysicsProp").unwrap();
+        let mut seed = 7u32;
+        let mut random = move |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            ((seed >> 16) % n) as f32
+        };
+        let ids: Vec<usize> = (200..240).collect();
+        for &idx in &ids {
+            g.world.spawn_at(idx, class, None);
+            for (name, v) in [("m_nModelIndex", Value::Int(1)), ("m_nSolidType", Value::Int(6)), ("m_vecMins", Value::Vector([-14.0, -14.0, 0.0])), ("m_vecMaxs", Value::Vector([14.0, 14.0, 45.0]))] {
+                g.world.set(idx, name, v);
+            }
+            g.world.set(idx, "m_vecOrigin", Value::Vector([random(200), random(200), random(60)]));
+            g.world.set(idx, "m_angRotation", Value::Vector([random(360), random(360), random(360)]));
+            assert!(g.phys_create(idx, BodyShape::Model, false));
+        }
+        let (mut hits, mut inside) = (0, 0);
+        for round in 0..600 {
+            // Only the body turns: nothing of the entity tells it.
+            let (body, ang) = (g.phys_body(ids[round % 40]).unwrap(), [random(360), random(360), random(360)]);
+            let world = &mut g.phys.as_mut().unwrap().world;
+            world.set_ang(body, ang);
+            let mut point = || [random(300) - 50.0, random(300) - 50.0, random(120) - 30.0];
+            let (start, end) = (point(), point());
+            let hull = [0.0, 6.0][round % 2];
+            let (mins, maxs) = ([-hull; 3], [hull; 3]);
+            let length = (0..3).map(|k| (end[k] - start[k]).powi(2)).sum::<f32>().sqrt();
+            let mut want = (1.0f32, false);
+            for &idx in &ids {
+                if let Some((f, _, solid)) = g.phys.as_ref().unwrap().world.sweep_box_body(g.phys_body(idx).unwrap(), start, end, mins, maxs) {
+                    want = (want.0.min(if solid { 0.0 } else { (f - 0.03125 / length).max(0.0) }), want.1 | solid);
+                }
+            }
+            let r = crate::trace::trace(&g, &gmod::engine::TraceQuery { collision_group: 0, start, end, mins, maxs, mask: 0x200400B, filter: Vec::new(), ignore_world: true, world_only: false, sight: false });
+            assert_eq!((r.fraction, r.startsolid), want, "round {round}");
+            hits += (r.entity > 0) as usize;
+            inside += r.startsolid as usize;
+        }
+        assert!(hits > 300 && inside > 30, "{hits} hits, {inside} from the inside");
+    }
+
     /// Read on the stock server, for an oil drum: neither its weight nor its surface goes to a box or a ball.
     #[test]
     fn bodies_weigh_and_feel_like_those_of_stock() {

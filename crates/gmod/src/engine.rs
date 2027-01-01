@@ -123,6 +123,11 @@ pub struct EffectCmd {
     pub targets: Option<Vec<u32>>,
 }
 
+/// A kind of `Engine::find_ents`: the entities whose parent is the one given, in the order of `ents.GetAll`.
+pub const FIND_CHILDREN: u32 = 4;
+/// Another kind: what can be seen from a point.
+pub const FIND_PVS: u32 = 5;
+
 pub trait Engine: Send {
     fn entities(&self) -> Vec<(u32, u32, String)>;
     fn entity(&self, index: u32) -> Option<(u32, String)>;

@@ -58,7 +58,19 @@ pub enum CoefficientCombineRule {
     WorldGeometricMean = 7,
 }
 
+/// What a body that hits the world with a single corner always keeps of its speed on stock.
+const WORLD_RESTITUTION: crate::math::Real = 0.2;
+
 impl CoefficientCombineRule {
+    /// The restitution of the first of several corners that hit: without the floor of the world.
+    pub(crate) fn combine_corner(coeff1: Real, coeff2: Real, rule1: Self, rule2: Self) -> Real {
+        if rule1 == Self::WorldGeometricMean || rule2 == Self::WorldGeometricMean {
+            Self::combine(coeff1, coeff2, Self::GeometricMean, Self::GeometricMean)
+        } else {
+            Self::combine(coeff1, coeff2, rule1, rule2)
+        }
+    }
+
     /// Combines two coefficients according to the given combine rules.
     ///
     /// If the two combine rules differ, the one with the higher discriminant wins:
@@ -93,7 +105,7 @@ impl CoefficientCombineRule {
             // Negative coefficients are tolerated (see the Min comment above), so clamp
             // before taking the square root to avoid NaN on a negative product.
             CoefficientCombineRule::GeometricMean | MatchedGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt(),
-            CoefficientCombineRule::WorldGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt().clamp(0.2, 1.0),
+            CoefficientCombineRule::WorldGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt().clamp(WORLD_RESTITUTION, 1.0),
         }
     }
 }

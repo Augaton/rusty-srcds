@@ -423,10 +423,8 @@ end
 
 function C.ent_cancelpendingentfires()
 	local M = __lemni_mapapi
-	if not M or not M.QUEUE then return end
-	for i = #M.QUEUE, 1, -1 do
-		if M.QUEUE[i].from_console then table.remove(M.QUEUE, i) end
-	end
+	if not M or not M.drop_events then return end
+	M.drop_events(function(ev) return ev.from_console end)
 end
 
 function C.ent_fire(args)

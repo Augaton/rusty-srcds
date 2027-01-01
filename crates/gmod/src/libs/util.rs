@@ -63,20 +63,12 @@ fn json_string(value: &serde_json::Value, formatter: impl Formatter) -> String {
     String::from_utf8(buffer).unwrap_or_default()
 }
 
-fn vec_parts(lua: &Lua, v: &Value) -> Option<(char, f64, f64, f64)> {
-    let isvec: mlua::Function = crate::ienv(&lua).get("__lemni_isvec").ok()?;
-    let isang: mlua::Function = crate::ienv(&lua).get("__lemni_isang").ok()?;
-    if isvec.call::<bool>(v.clone()).unwrap_or(false) {
-        let f: mlua::Function = lua.load("return function(v) return v.x, v.y, v.z end").eval().ok()?;
-        let (x, y, z): (f64, f64, f64) = f.call(v.clone()).ok()?;
-        return Some(('v', x, y, z));
-    }
-    if isang.call::<bool>(v.clone()).unwrap_or(false) {
-        let f: mlua::Function = lua.load("return function(v) return v.p, v.y, v.r end").eval().ok()?;
-        let (x, y, z): (f64, f64, f64) = f.call(v.clone()).ok()?;
-        return Some(('a', x, y, z));
-    }
-    None
+struct JsonWriter<'a> {
+    lua: &'a Lua,
+    /// `__lemni_vecparts`, looked up once for the whole table.
+    parts: Option<mlua::Function>,
+    /// The tables being written: a table that contains itself would otherwise be expanded without end.
+    path: Vec<usize>,
 }
 
 fn num_json(n: f64) -> serde_json::Value {
@@ -89,8 +81,7 @@ fn num_json(n: f64) -> serde_json::Value {
     }
 }
 
-/// `path` holds the tables being written: a table that contains itself would otherwise be expanded without end.
-fn to_json(lua: &Lua, v: &Value, path: &mut Vec<usize>) -> serde_json::Value {
+fn to_json(w: &mut JsonWriter, v: &Value) -> serde_json::Value {
     match v {
         Value::Nil => serde_json::Value::Null,
         Value::Boolean(b) => serde_json::Value::Bool(*b),
@@ -99,52 +90,49 @@ fn to_json(lua: &Lua, v: &Value, path: &mut Vec<usize>) -> serde_json::Value {
         Value::String(s) => serde_json::Value::String(s.to_string_lossy()),
         Value::Table(t) => {
             let ptr = t.to_pointer() as usize;
-            if path.len() > 64 || path.contains(&ptr) {
+            if w.path.len() > 64 || w.path.contains(&ptr) {
                 return serde_json::Value::Null;
             }
-            path.push(ptr);
-            let len = t.raw_len();
-            let mut count = 0usize;
-            let mut all_seq = true;
-            for (k, _) in t.clone().pairs::<Value, Value>().flatten() {
-                count += 1;
-                match k {
-                    Value::Integer(i) if i >= 1 && (i as usize) <= len => {}
-                    Value::Number(n) if n.fract() == 0.0 && n >= 1.0 && (n as usize) <= len => {}
-                    _ => all_seq = false,
-                }
-            }
-            let out = if all_seq && count == len {
-                let mut arr = Vec::with_capacity(len);
-                for i in 1..=len {
-                    let item: Value = t.raw_get(i).unwrap_or(Value::Nil);
-                    arr.push(to_json(lua, &item, path));
+            w.path.push(ptr);
+            // Going through a table costs more than the rest, so only once.
+            let entries: Vec<(Value, Value)> = t.pairs().flatten().collect();
+            let place = |k: &Value| match k {
+                Value::Integer(i) => usize::try_from(*i).ok(),
+                Value::Number(n) if n.fract() == 0.0 && *n >= 1.0 => Some(*n as usize),
+                _ => None,
+            };
+            let out = if entries.iter().all(|(k, _)| place(k).is_some_and(|i| (1..=entries.len()).contains(&i))) {
+                let mut arr = vec![serde_json::Value::Null; entries.len()];
+                for (k, val) in &entries {
+                    if let Some(i) = place(k) {
+                        arr[i - 1] = to_json(w, val);
+                    }
                 }
                 serde_json::Value::Array(arr)
             } else {
                 let mut map = serde_json::Map::new();
-                for (k, val) in t.clone().pairs::<Value, Value>().flatten() {
+                for (k, val) in &entries {
                     if matches!(val, Value::Function(_) | Value::Thread(_)) {
                         continue;
                     }
-                    let key = match &k {
+                    let key = match k {
                         Value::String(s) => s.to_string_lossy(),
                         Value::Integer(i) => i.to_string(),
-                        Value::Number(n) => lua_tostring(lua, &Value::Number(*n)),
+                        Value::Number(n) => lua_tostring(w.lua, &Value::Number(*n)),
                         Value::Boolean(b) => b.to_string(),
                         _ => continue,
                     };
-                    map.insert(key, to_json(lua, &val, path));
+                    map.insert(key, to_json(w, val));
                 }
                 serde_json::Value::Object(map)
             };
-            path.pop();
+            w.path.pop();
             out
         }
-        other => match vec_parts(lua, other) {
-            Some(('v', x, y, z)) => serde_json::Value::String(format!("[{} {} {}]", fmtn(x), fmtn(y), fmtn(z))),
-            Some((_, x, y, z)) => serde_json::Value::String(format!("{{{} {} {}}}", fmtn(x), fmtn(y), fmtn(z))),
-            None => serde_json::Value::Null,
+        other => match w.parts.as_ref().map(|f| f.call::<(bool, f64, f64, f64)>(other)) {
+            Some(Ok((true, x, y, z))) => serde_json::Value::String(format!("[{} {} {}]", fmtn(x), fmtn(y), fmtn(z))),
+            Some(Ok((false, x, y, z))) => serde_json::Value::String(format!("{{{} {} {}}}", fmtn(x), fmtn(y), fmtn(z))),
+            _ => serde_json::Value::Null,
         },
     }
 }
@@ -159,30 +147,32 @@ fn fmtn(n: f64) -> String {
     }
 }
 
-fn from_json(lua: &Lua, v: &serde_json::Value, convert: bool) -> mlua::Result<Value> {
+/// What makes the vectors and angles written as text, looked up once for the whole table.
+struct Makers {
+    vector: mlua::Function,
+    angle: mlua::Function,
+}
+
+/// `[1 2 3]` is a vector and `{1 2 3}` an angle.
+fn vector_text(s: &str, makers: &Makers) -> Option<mlua::Result<Value>> {
+    let (maker, inner) = match s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        Some(inner) => (&makers.vector, inner),
+        None => (&makers.angle, s.strip_prefix('{').and_then(|r| r.strip_suffix('}'))?),
+    };
+    let mut parts = inner.split_whitespace().filter_map(|x| x.parse::<f64>().ok());
+    let v = (parts.next()?, parts.next()?, parts.next()?);
+    parts.next().is_none().then(|| maker.call(v))
+}
+
+fn from_json(lua: &Lua, v: &serde_json::Value, convert: Option<&Makers>) -> mlua::Result<Value> {
     Ok(match v {
         serde_json::Value::Null => Value::Nil,
         serde_json::Value::Bool(b) => Value::Boolean(*b),
         serde_json::Value::Number(n) => Value::Number(n.as_f64().unwrap_or(0.0)),
-        serde_json::Value::String(s) => {
-            if convert {
-                if let Some(inner) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-                    let p: Vec<f64> = inner.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-                    if p.len() == 3 {
-                        let f: mlua::Function = lua.globals().get("Vector")?;
-                        return f.call((p[0], p[1], p[2]));
-                    }
-                }
-                if let Some(inner) = s.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
-                    let p: Vec<f64> = inner.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-                    if p.len() == 3 {
-                        let f: mlua::Function = lua.globals().get("Angle")?;
-                        return f.call((p[0], p[1], p[2]));
-                    }
-                }
-            }
-            Value::String(lua.create_string(s)?)
-        }
+        serde_json::Value::String(s) => match convert.and_then(|m| vector_text(s, m)) {
+            Some(made) => made?,
+            None => Value::String(lua.create_string(s)?),
+        },
         serde_json::Value::Array(a) => {
             let t = lua.create_table_with_capacity(a.len(), 0)?;
             for (i, item) in a.iter().enumerate() {
@@ -194,13 +184,10 @@ fn from_json(lua: &Lua, v: &serde_json::Value, convert: bool) -> mlua::Result<Va
             let t = lua.create_table_with_capacity(0, m.len())?;
             for (k, item) in m {
                 let val = from_json(lua, item, convert)?;
-                if convert {
-                    if let Some(n) = number_key(k) {
-                        t.raw_set(n, val)?;
-                        continue;
-                    }
+                match convert.and_then(|_| number_key(k)) {
+                    Some(n) => t.raw_set(n, val)?,
+                    None => t.raw_set(k.as_str(), val)?,
                 }
-                t.raw_set(k.as_str(), val)?;
             }
             Value::Table(t)
         }
@@ -224,7 +211,8 @@ fn text_number(s: &str) -> Option<f64> {
 
 /// The number that a key of a table stands for. Stock raises an error for "nan", which stays a text here.
 fn number_key(s: &str) -> Option<f64> {
-    text_number(s).filter(|n| !n.is_nan())
+    // Most keys are names: look at the first letter before anything else.
+    s.starts_with(|c: char| c.is_ascii_digit() || c.is_ascii_whitespace() || "-+.iI".contains(c)).then(|| text_number(s))?.filter(|n| !n.is_nan())
 }
 
 pub fn install(rt: &Runtime) -> mlua::Result<()> {
@@ -252,7 +240,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     u.set(
         "TableToJSON",
         lua.create_function(|lua, (t, pretty): (Value, Option<bool>)| {
-            let j = to_json(lua, &t, &mut Vec::new());
+            let j = to_json(&mut JsonWriter { lua, parts: crate::ienv(lua).get("__lemni_vecparts").ok(), path: Vec::new() }, &t);
             Ok(if pretty.unwrap_or(false) { json_string(&j, PrettyFormatter::new()) } else { json_string(&j, CompactFormatter) })
         })?,
     )?;
@@ -260,7 +248,11 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "JSONToTable",
         lua.create_function(|lua, (s, _ignore_limits, ignore_conv): (mlua::String, Option<bool>, Option<bool>)| {
             match serde_json::from_str::<serde_json::Value>(&s.to_string_lossy()) {
-                Ok(v @ serde_json::Value::Object(_)) | Ok(v @ serde_json::Value::Array(_)) => from_json(lua, &v, !ignore_conv.unwrap_or(false)),
+                Ok(v @ serde_json::Value::Object(_)) | Ok(v @ serde_json::Value::Array(_)) => {
+                    let g = lua.globals();
+                    let makers = if ignore_conv.unwrap_or(false) { None } else { Some(Makers { vector: g.get("Vector")?, angle: g.get("Angle")? }) };
+                    from_json(lua, &v, makers.as_ref())
+                }
                 _ => Ok(Value::Nil),
             }
         })?,

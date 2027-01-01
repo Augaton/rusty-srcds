@@ -75,6 +75,22 @@ pub(crate) fn reduce_manifold_naive(
         }
     }
 
+    // Two of the points on the other side can be as far from the segment, on a face with six corners or
+    // more: keep the one opposite to the point found. A body that lands flat hits with a corner, then
+    // with the opposite one.
+    if min_dot < 0.0 && max_dot > 0.0 {
+        let selected_d = manifold.points[selected[3]].local_p1;
+        let mut furthest_dist = -Real::MAX;
+        for (i, pt) in manifold.points.iter().enumerate() {
+            let dist = (pt.local_p1 - selected_d).length_squared();
+            let dot = (pt.local_p1 - selected_a).dot(tangent);
+            if kept(i) && i != selected[0] && i != selected[1] && dot < 0.9 * min_dot && dist > furthest_dist {
+                furthest_dist = dist;
+                selected[2] = i;
+            }
+        }
+    }
+
     if selected[2] == usize::MAX {
         *num_selected = 2;
     } else if selected[2] == selected[3] {

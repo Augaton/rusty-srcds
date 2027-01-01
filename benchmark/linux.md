@@ -28,6 +28,8 @@ The other pages of this folder were measured on Windows with version 1.2.0. This
 
 A stock server runs almost everything on one thread, so it cannot go much over 100%: with 100 players it is at that limit and its ticks come late, as the next tables show. Rusty spreads the work of each player over several threads.
 
+Version 1.3.14 takes about 9% less than 1.3.13 with 80 players and 150 props: 36.1 to 43.9% against 42.0 to 50.2%, on 1 January 2027. Both ran at the same moment, each on one thread, in four runs with the threads swapped. Stock 64-bit, measured alone on the same day with 100 players on 2 threads, was at 103.8% and its ticks came late.
+
 ### Ticks per second (66 is the target)
 
 | | Stock 32-bit | Stock 64-bit | Before (1.2.4) | Rusty 1.3.2 |
@@ -78,6 +80,16 @@ A regular server gives 15.2 ms.
 | 3000 frozen props, one player | 228 to 230 MB | 255 to 257 MB | 200 to 203 MB | 201 MB |
 | Idle with one bot | 189 to 191 MB | 211 MB | 163 to 168 MB | 164 MB |
 
+### An idle server, 1.3.14
+
+31 December 2026, each server on one thread, both at the same time. Two runs. Stock 32-bit was not measured.
+
+| CPU | Stock 64-bit | Rusty 1.3.14 |
+|---|---:|---:|
+| Nobody | 1.8 to 2.0% | 0.5 to 0.6% |
+| One bot | 2.4 to 2.7% | 0.8% |
+| 300 props at rest | 3.4 to 3.7% | 2.5% |
+
 <a id="npcs-that-fight-134"></a>
 ## NPCs that fight, 1.3.7
 
@@ -124,6 +136,41 @@ Version 1.3.8 takes less, thanks to its Lua compiler. In a simpler fight of 120 
 DrGBase updates the AI of all its NextBots in the same tick, once per second, on the stock server: these are its long ticks. Rusty spreads this work over the second.
 
 **Correction.** This section gave 16% and 28% for the VJ Base humans on Rusty 1.3.3. These numbers were wrong: on that version they stood still instead of fighting, so they cost almost nothing. Version 1.3.4 makes them fight.
+
+### Soldiers and citizens, 1.3.14
+
+20 soldiers against 20 citizens, who never die, in front of one bot, 1 January 2027. Each server on one thread, all at the same time, then again on other threads. Lowest and highest of the runs: two for stock and 1.3.13, four for 1.3.14.
+
+| CPU | Stock 64-bit | Rusty 1.3.13 | Rusty 1.3.14 |
+|---|---:|---:|---:|
+| 5 to 35 s after the start | 13.3 to 15.2% | 24.2 to 27.0% | 14.3 to 16.8% |
+| 60 to 90 s after the start | 11.1 to 11.8% | 13.7 to 14.1% | 10.0 to 12.0% |
+
+### Ticks when a fight begins, 1.3.14
+
+The fight of 40 NPCs of the script above, 1 January 2027, each server on one core. The first seconds of a fight are the worst on Rusty: its Lua compiler meets hundreds of functions at once. Since 1.3.14 a tick starts at most 1 ms of this work. Lowest and highest of all runs (1 to 4).
+
+| | Stock 64-bit | Rusty 1.3.13 | Rusty 1.3.14 |
+|---|---:|---:|---:|
+| VJ Base humans, first 10 s, 99% of ticks under | 15.4 to 16.4 ms | 22.3 ms | 16.4 to 17.0 ms |
+| VJ Base humans, first 10 s, longest tick | 16.8 to 25.9 ms | 39.8 ms | 17.9 to 21.8 ms |
+| VJ Base humans, 20 s later, 99% of ticks under | 15.4 to 15.7 ms | 16.3 ms | 15.4 ms |
+| ZBase humans, first 10 s, 99% of ticks under | 16.4 to 16.7 ms | 29.9 ms | 17.4 to 17.9 ms |
+| ZBase humans, first 10 s, longest tick | 17.1 to 17.6 ms | 58.4 ms | 18.3 to 33.6 ms |
+| ZBase humans, 20 s later, 99% of ticks under | 16.4 ms | 18.2 ms | 17.2 to 17.3 ms |
+
+### Ticks next to a busy program, 1.3.14
+
+Another program works for 4 ms then sleeps for 9 ms, on the same thread as the server, 1 January 2027, Linux 6.12. 99% of the ticks are under:
+
+| | Stock 64-bit | Rusty 1.3.13 | Rusty 1.3.14 |
+|---|---:|---:|---:|
+| 10 bots | 19.0 ms | 18.9 to 19.0 ms | 17.0 ms |
+| 40 NPCs that fight | 18.6 ms | 18.8 to 18.9 ms | 16.9 ms |
+| 150 props falling | 18.8 ms | 18.8 to 18.9 ms | 16.9 ms |
+| 300 scripted entities | 18.4 ms | 18.7 to 19.0 ms | 16.7 ms |
+
+Rusty sleeps until its next tick, and Linux let the other program end its turn first. Since 1.3.14 it asks for short turns on the processor, which Linux 6.12 and later take into account.
 
 ## NPC base, 1.3.4
 
@@ -239,7 +286,27 @@ Script: [bench_blast_still.lua](scripts/bench_blast_still.lua), lowest of 11 run
 | `util.BlastDamage`, 300 props side by side | 2502 | 3227 | 2781 |
 | `util.BlastDamage`, 400 props inside each other | 3673 | 6509 | 5220 |
 
+### Explosions in 1.3.14
+
+Same script, lowest of 6 runs of each server, both at the same time on the same cores, 1 January 2027. The computer was busier than for the table above: compare the two columns, not the two tables. The median of the 6 runs gives a tie side by side (2861 against 2897) and 10% less than stock inside each other.
+
+| | Stock 64-bit | Rusty 1.3.14 |
+|---|---:|---:|
+| `util.BlastDamage`, 300 props side by side | 2801 | 2599 |
+| `util.BlastDamage`, 400 props inside each other | 3861 | 3423 |
+
 The tables above use 600 props inside each other. Stock forgets the entities past the 512th around an explosion, so it does less work there than Rusty, which hurts them all.
+
+### Searches for entities, 1.3.14
+
+1000 props that do not move, except one of them, which moves just before each search. Microseconds per search, lowest of 15, 1 January 2027, all at the same time on different threads. Rusty 1.3.13 went through all the entities again after each move.
+
+| | Stock 64-bit | Rusty 1.3.13 | Rusty 1.3.14 |
+|---|---:|---:|---:|
+| `ents.FindInSphere`, 70 found | 25 | 88 | 11 |
+| `ents.FindInBox`, 130 found | 7 | 88 | 8 |
+| `ents.FindInCone`, 17 found | 7 | 91 | 8 |
+| `ents.FindInPVS`, 1118 found | 135 | 987 | 47 |
 
 ## Stress tests
 
@@ -349,8 +416,8 @@ Other checks on 1.3.3:
 
 ## Where stock is still better
 
-- **Explosions.** One `util.BlastDamage` among hundreds of props takes [11% longer than on stock](#explosions-in-138), and 42% when the props are inside each other. It was 3.5 and 5.7 times as long in 1.2.4.
+- **Writing to the disk.** `file.Write` takes 111 us against 80, because it replaces the whole file safely. One write to the SQL database (`Player:SetPData`, `sql.Query`) takes 1132 us against 218, because it waits for the disk, to survive a power cut.
 - **Players who join.** While 4 players join at once, the longest tick was 48 and 57 ms for the first ones after a start (two runs), against 35 ms on stock 64-bit, and 28 to 58 ms for the next ones, against 36 to 37 ms. The other ticks of that moment are more regular on Rusty: 99% are under 16 to 18 ms, against 19 to 20 ms.
 - **Many HTTP requests that fail at once.** 3000 of them in one tick give a tick of 64 ms, against 21 to 24 ms.
+- **ZBase fights.** 99% of the ticks are [under 17 to 18 ms](#ticks-when-a-fight-begins-1314) against 16.4 to 16.7 ms. The code that ZBase runs for all its NPCs together, three times per second, takes longer than on stock.
 - **CPU during a flood**, as explained above: Rusty reads all the packets, stock does not.
-- **An idle server** costs the same as stock 32-bit. The gain comes with players and props.

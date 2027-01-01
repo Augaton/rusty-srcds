@@ -27,6 +27,7 @@ mod clrefresh;
 mod hibernate;
 mod sentence;
 mod fixture;
+mod find;
 mod game;
 mod mapents;
 mod luasend;
@@ -85,11 +86,6 @@ mod memprof;
 #[global_allocator]
 static GLOBAL: memprof::Prof = memprof::Prof;
 
-#[cfg(not(feature = "sysalloc"))]
-extern "C" {
-    fn mi_option_set(option: i32, value: std::ffi::c_long);
-}
-
 #[cfg(windows)]
 fn enable_vt() {
     use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_OUTPUT_HANDLE};
@@ -106,10 +102,6 @@ fn enable_vt() {
 fn enable_vt() {}
 
 fn main() -> Result<()> {
-    #[cfg(not(feature = "sysalloc"))]
-    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-        unsafe { mi_option_set(15, 0) };
-    }
     set_ftz_daz();
     #[cfg(feature = "memprof")]
     memprof::start();
