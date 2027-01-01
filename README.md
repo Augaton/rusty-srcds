@@ -112,7 +112,7 @@ All the options and console commands are in [Configuration and console commands]
 
 ## Differences with the stock server
 
-The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.13: what was found by playing the same scenes on both servers. It is not a complete list.
+The goal is to behave like the stock server, so that addons and maps need no change. Some things are not there yet. This is the state of version 1.3.14: what was found by playing the same scenes on both servers. It is not a complete list.
 
 **Binary modules**
 
@@ -146,7 +146,7 @@ These appear in some maps and do nothing yet:
 
 **Speed**
 
-- Stock is still faster at a few things, such as writing to the SQL database. See [the list](benchmark/linux.md#where-stock-is-still-better).
+- Stock is still faster at a few things, such as `file.Write`. See [the list](benchmark/linux.md#where-stock-is-still-better).
 
 ## Documentation
 

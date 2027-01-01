@@ -257,6 +257,21 @@ fn sql_cannot_leave_its_file() {
 }
 
 #[test]
+fn what_was_written_is_saved_when_the_lua_state_ends() {
+    let _alone = alone();
+    let e = env("sql_end", cvar::Registry::new());
+    let game = e.root.join("second");
+    std::fs::create_dir_all(game.join("data")).unwrap();
+    let rt = gmod::Runtime::new(Arc::new(vfs::Vfs::new()), cvar::Registry::new(), Arc::new(|_: &str| {}), game.join("data")).unwrap();
+    rt.lua.load(r#"sql.Query("CREATE TABLE t (a INTEGER)") for i = 1, 5 do sql.Query("INSERT INTO t VALUES (" .. i .. ")") end"#).exec().unwrap();
+    let file = rusqlite::Connection::open(game.join("sv.db")).unwrap();
+    let count = || file.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(), 0);
+    drop(rt);
+    assert_eq!(count(), 5);
+}
+
+#[test]
 fn tables_that_contain_themselves() {
     let _alone = alone();
     let e = env("json", cvar::Registry::new());

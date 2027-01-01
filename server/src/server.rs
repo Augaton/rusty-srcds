@@ -3454,6 +3454,7 @@ Server Number: {}
         let mut lately: Vec<(Instant, Option<i32>)> = Vec::new();
         crate::luawatch::forgive_panics(true);
         while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_loop())).is_err() {
+            gmod::commit_writes();
             let player = self.serving.take();
             lately.retain(|(t, _)| t.elapsed() < PANIC_WINDOW);
             lately.push((Instant::now(), player));
@@ -3569,6 +3570,7 @@ Server Number: {}
             // Reading what the players sent is not the work of the Lua that runs next.
             crate::luawatch::beat();
             if self.eng.killed || self.hibernate() {
+                gmod::commit_writes();
                 last = Instant::now();
                 continue;
             }
@@ -3736,6 +3738,10 @@ Server Number: {}
             if self.tick % 66 == 0 {
                 self.drop_timed_out();
             }
+            // The players have their update: the disk can take its time.
+            let sql_at = Instant::now();
+            gmod::commit_writes();
+            let sql_time = sql_at.elapsed();
             let trim_at = Instant::now();
             let trimmed = self.tick % 1980 == 990 && self.cvars.bool("rusty_trim_memory");
             if trimmed {
@@ -3750,12 +3756,13 @@ Server Number: {}
                 let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post"];
                 let parts: Vec<String> = names.iter().enumerate().filter(|(i, _)| self.pdetail[*i] - pd_before[*i] > 0.001).map(|(i, nm)| format!("{nm} {:.1}", (self.pdetail[i] - pd_before[i]) * 1000.0)).collect();
                 crate::conln!(
-                    "rusty_perf: slow tick {:.1} ms | {} | console/outbox {:.1} | frames {:.1} | pre {:.1} | trim {:.1}{}",
+                    "rusty_perf: slow tick {:.1} ms | {} | console/outbox {:.1} | frames {:.1} | pre {:.1} | sql {:.1} | trim {:.1}{}",
                     work.as_secs_f64() * 1000.0,
                     parts.join(", "),
                     (t2 - t1).as_secs_f64() * 1000.0,
                     (t3 - t2).as_secs_f64() * 1000.0,
                     (t0 - work_start).as_secs_f64() * 1000.0,
+                    sql_time.as_secs_f64() * 1000.0,
                     trim_time.as_secs_f64() * 1000.0,
                     if trimmed { " (memory trim)" } else { "" }
                 );

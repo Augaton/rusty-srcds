@@ -2,6 +2,7 @@ pub mod engine;
 mod ffiapi;
 pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
 pub mod fswatch;
+pub use libs::sql::commit_writes;
 pub use libs::game::{EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
 pub use libs::cvars::set_lua_archive_saved;
@@ -1013,6 +1014,7 @@ impl Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         native::shutdown(&self.lua);
+        commit_writes();
     }
 }
 

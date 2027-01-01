@@ -308,6 +308,19 @@ The tables above use 600 props inside each other. Stock forgets the entities pas
 | `ents.FindInCone`, 17 found | 7 | 91 | 8 |
 | `ents.FindInPVS`, 1118 found | 135 | 987 | 47 |
 
+### Writes to the SQL database, 1.3.14
+
+Script: [bench_sql.lua](scripts/bench_sql.lua), 1 January 2027, two runs of each server in turn on one core, on a disk that other programs use. Each write replaces a row, as `Player:SetPData` does. Rusty 1.3.13 waited for the disk at each write. Rusty 1.3.14 waits once, at the end of the tick, when the players have their update.
+
+| | Stock 64-bit | Rusty 1.3.13 | Rusty 1.3.14 |
+|---|---:|---:|---:|
+| 100 writes in one tick, time in the script | 19 to 20 ms | 109 to 117 ms | 1.5 ms |
+| Time until the next tick (15 ms is on time) | 19 to 20 ms | 109 to 117 ms | 15 ms |
+| The same, worst of 20 | 25 to 28 ms | 160 to 205 ms | 15 to 17 ms |
+| 400 writes in every tick, each, all included | 174 to 181 us | 1159 to 1253 us | 43 to 47 us |
+
+The server was also killed 5 times while it moved money between 50 rows 20 times per tick, with one start of the stock server on the same folder in between: the sum never changed, and the database was intact each time.
+
 ## Stress tests
 
 Each test starts a new server, applies one fault for about 6 seconds, then checks that the server still runs at full speed and that 4 new players can join. Cells give the tick rate during the fault and the longest time without a tick. One run each, so read them as an order of magnitude.
@@ -416,7 +429,7 @@ Other checks on 1.3.3:
 
 ## Where stock is still better
 
-- **Writing to the disk.** `file.Write` takes 111 us against 80, because it replaces the whole file safely. One write to the SQL database (`Player:SetPData`, `sql.Query`) takes 1132 us against 218, because it waits for the disk, to survive a power cut.
+- **Writing to the disk.** `file.Write` takes 111 us against 80, because it replaces the whole file safely. A tick that writes a single row to the SQL database (`Player:SetPData`, `sql.Query`) waits about 1.1 ms for the disk once the players have their update, to survive a power cut. Stock takes about 0.2 ms and does not wait. From about 10 writes in a tick, Rusty is faster ([measures](#writes-to-the-sql-database-1314)).
 - **Players who join.** While 4 players join at once, the longest tick was 48 and 57 ms for the first ones after a start (two runs), against 35 ms on stock 64-bit, and 28 to 58 ms for the next ones, against 36 to 37 ms. The other ticks of that moment are more regular on Rusty: 99% are under 16 to 18 ms, against 19 to 20 ms.
 - **Many HTTP requests that fail at once.** 3000 of them in one tick give a tick of 64 ms, against 21 to 24 ms.
 - **ZBase fights.** 99% of the ticks are [under 17 to 18 ms](#ticks-when-a-fight-begins-1314) against 16.4 to 16.7 ms. The code that ZBase runs for all its NPCs together, three times per second, takes longer than on stock.
