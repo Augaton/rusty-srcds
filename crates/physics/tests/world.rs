@@ -584,6 +584,32 @@ fn a_cart_rolls_on_soft_axles() {
     assert!(way > 200.0, "the cart rolled {way} units");
 }
 
+/// A car of 3000 kg on four motor wheels of 100 kg. Its speed cuts the steps finer, and its axles then sagged to three times
+/// their load and more, so it stayed in place.
+#[test]
+fn a_heavy_car_drives_on_motor_wheels() {
+    let mut w = field();
+    let wheel = prism(32, 19.57, 3.4);
+    let plate = w.add_body(&CollisionShape::cuboid([-47.0, -95.0, -1.5], [47.0, 95.0, 1.5]), 3000.0, [0.0, 0.0, 19.7], [0.0; 3], 1).unwrap();
+    let wheels = [(-62.0, -60.0), (-62.0, 60.0), (62.0, -60.0), (62.0, 60.0)].map(|(x, y)| {
+        let e = w.add_body(&wheel, 100.0, [x, y, 19.7], [90.0, 0.0, 0.0], 1).unwrap();
+        w.add_hinge(e, plate, [x, y, 19.7], [1.0, 0.0, 0.0], ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
+        e
+    });
+    let mut sag = 0.0f32;
+    for _ in 0..266 {
+        for e in wheels {
+            let a = w.get_angular_velocity(e).unwrap();
+            w.set_angular_velocity(e, [a[0] - 2000.0 * DT, a[1], a[2]]);
+        }
+        w.step(DT);
+        sag = sag.max(w.get_pos(wheels[0]).unwrap()[2] - w.get_pos(plate).unwrap()[2]);
+    }
+    let way = w.get_pos(plate).unwrap()[1];
+    assert!(way > 80.0, "the car drove {way} units");
+    assert!((1.5..4.0).contains(&sag), "the plate hung {sag} units under its wheels");
+}
+
 #[test]
 fn angles_roundtrip() {
     let mut w = PhysWorld::new();
