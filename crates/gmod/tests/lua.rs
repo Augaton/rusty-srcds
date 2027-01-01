@@ -852,6 +852,42 @@ fn an_index_that_is_no_number_is_out_of_range() {
     );
 }
 
+/// Stock raises an error in a method of an entity that is gone, and addons count on it to stop there. Our own code calls
+/// these methods without looking, and a few methods answer for any entity.
+#[test]
+fn a_method_of_an_entity_that_is_gone_raises_an_error() {
+    let _alone = alone();
+    let e = env("gone", cvar::Registry::new());
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("ENT", wrap.call::<mlua::Value>((300, 1, "prop_physics")).unwrap()).unwrap();
+    e.rt.lua.globals().set("NEXT", wrap.call::<mlua::Value>((300, 2, "prop_physics")).unwrap()).unwrap();
+    gmod::iload(&e.rt.lua, "function FROM_OURS(e) local p = e:GetPos() return p end function ENDS_WITH(e) return e:GetPos() end", "=lemni_test").exec().unwrap();
+    e.run::<()>(
+        r#"
+        local function fails(f, why)
+            local ok, err = pcall(f)
+            assert(not ok and err:find(why, 1, true), tostring(err))
+        end
+        for _, e in ipairs({ NULL, ENT }) do
+            assert(e:EntIndex() == 0 and not e:IsValid() and not e:IsPlayer() and e == NULL)
+            fails(function() e:GetPos() end, "Tried to use a NULL entity!")
+            fails(function() e:SetAngles(5) end, "Tried to use a NULL entity!")
+            fails(function() local get = FindMetaTable("Entity").GetPos get(e) end, "Tried to use a NULL entity!")
+            fails(function() local function last() return e:GetPos() end local p = last() end, "Tried to use a NULL entity!")
+        end
+        -- The entity that took the number is another one.
+        assert(NEXT:EntIndex() == 300 and tostring(ENT) == "[NULL Entity]")
+        fails(function() FindMetaTable("PhysObj").Wake(NULL) end, "PhysObj expected")
+        local E = FindMetaTable("Entity")
+        assert(E.IsValid(nil) == false and E.EntIndex(nil) == 0 and E.IsWorld(nil) == false)
+        assert(FROM_OURS(NULL) == Vector(0, 0, 0))
+        util.ENDS_WITH = ENDS_WITH
+        local p = util.ENDS_WITH(NULL)
+        assert(p == Vector(0, 0, 0))
+        "#,
+    );
+}
+
 /// Addons that send the errors of a server elsewhere listen to this hook.
 #[test]
 fn errors_reach_the_hook_on_lua_error() {

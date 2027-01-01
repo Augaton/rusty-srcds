@@ -272,6 +272,8 @@ do
 		mt = dgetmt(v)
 		return mt ~= nil and rawget(mt, "MetaID") == 9
 	end
+	-- As isEnt, but raises the error of stock when the object is gone.
+	local isSelf, strict = __lemni_isself or isEnt, {}
 	local function isnum(v) local t = rawtype(v) return t == "number" or (t == "string" and tonumber(v) ~= nil) end
 	local CHK = {
 		n = isnum,
@@ -323,7 +325,10 @@ do
 			end
 		end
 	end
-	local function wrapm(meta, name, ...) return wrapg(meta, name, isEnt, "Entity", ...) end
+	local function wrapm(meta, name, ...)
+		wrapg(meta, name, isSelf, "Entity", ...)
+		strict[rawget(meta, name) or 0] = true
+	end
 	local NM = NAVMT
 	for _, k in ipairs({ "AddAttributes", "GetAdjacentAreasAtSide", "GetAdjacentCountAtSide", "GetCorner", "GetIncomingConnectionsAtSide", "GetLaddersAtSide", "GetRandomAdjacentAreaAtSide", "HasAttributes", "MarkAsDamaging", "PlaceOnGround", "RemoveAttributes", "SetAttributes", "SetCostSoFar", "SetTotalCost" }) do wrapg(NM, k, isNav, "CNavArea", 2, "n") end
 	for _, k in ipairs({ "GetAdjacentAreaDistances", "GetHidingSpots", "GetIncomingConnectionDistances", "IsBlocked", "MarkAsBlocked", "MarkAsUnblocked" }) do wrapg(NM, k, isNav, "CNavArea", 2, "n?") end
@@ -445,7 +450,10 @@ do
 	wrapl(FMT, "WriteUInt64", anyself, "File", { { 2, "s" } })
 	__lemni_npc_ai.names()
 	local NPCM = FindMetaTable("NPC")
-	local function npc(k, spec) wrapl(NPCM, k, isEnt, "Entity", spec) end
+	local function npc(k, spec)
+		wrapl(NPCM, k, isSelf, "Entity", spec)
+		strict[rawget(NPCM, k) or 0] = true
+	end
 	for _, k in ipairs({ "CapabilitiesAdd", "CapabilitiesHas", "CapabilitiesRemove", "ClearCondition", "ConditionName", "HasCondition", "IsCurrentSchedule", "SetActivity", "SetArrivalActivity", "SetArrivalDistance", "SetArrivalSequence", "SetArrivalSpeed", "SetCondition", "SetCurrentWeaponProficiency", "SetFOV", "SetHullType", "SetIdealActivity", "SetIdealSequence", "SetIdealYaw", "SetMaxLookDistance", "SetMoveDelay", "SetMoveInterval", "SetMovementActivity", "SetMovementSequence", "SetNPCState", "SetNavType", "SetSchedule", "SetTaskStatus" }) do npc(k, { { 2, "n" } }) end
 	for _, k in ipairs({ "SetIdealYawAndUpdate", "StartEngineTask" }) do npc(k, { { 2, "n" }, { 3, "n?" } }) end
 	for _, k in ipairs({ "ClearEnemyMemory", "DropWeapon", "GetEnemyFirstTimeSeen", "GetEnemyLastKnownPos", "GetEnemyLastSeenPos", "GetEnemyLastTimeSeen", "GetLastTimeTookDamageFromEnemy", "GetTimeEnemyLastReacquired", "HasEnemyEluded", "HasEnemyMemory", "MarkEnemyAsEluded", "SetEnemy" }) do npc(k, { { 2, "E?" } }) end
@@ -456,7 +464,7 @@ do
 	for _, k in ipairs({ "AddEntityRelationship", "IgnoreEnemyUntil" }) do npc(k, { { 3, "n" }, { 2, "E" } }) end
 	npc("AutoMovement", { { 2, "n" }, { 3, "E?" } })
 	npc("SetGoalTolerance", { { 2, "n" } })
-	wrapl(FindMetaTable("Entity"), "SelectWeightedSequenceFromModifiers", isEnt, "Entity", { { 2, "n" }, { 3, "t" } })
+	wrapl(FindMetaTable("Entity"), "SelectWeightedSequenceFromModifiers", isSelf, "Entity", { { 2, "n" }, { 3, "t" } })
 	npc("CanBuildRoute", { { 2, "V" }, { 3, "V?" }, { 4, "n?" }, { 5, "E?" } })
 	npc("BecomeRagdoll", { { 2, "D" } })
 	npc("MoveClimbExec", { { 6, "n" } })
@@ -472,6 +480,24 @@ do
 	wrapl(PFM, "GetClosestPosition", anyself, "PathFollower", { { 2, "V" } })
 	for _, k in ipairs({ "GetPositionOnPath", "MoveCursor", "MoveCursorTo", "SetGoalTolerance", "SetMinLookAheadDistance" }) do wrapl(PFM, k, anyself, "PathFollower", { { 2, "n" } }) end
 	wrapl(PFM, "MoveCursorToClosestPosition", anyself, "PathFollower", { { 3, "n?" }, { 2, "V" } })
+	-- The methods that have no check of their own yet. On stock too, these ones answer for an object that is gone.
+	local QUIET = {}
+	for _, k in ipairs({ "ConCommand", "EntIndex", "GetInfo", "GetInfoNum", "GetTable", "GetTouchTrace", "GetWorkshopID", "IsLineOfSightClear", "IsNPC", "IsNextBot", "IsPlayer", "IsRagdoll", "IsValid", "IsValidVehicle", "IsVehicle", "IsWeapon", "IsWorld", "SetBoneMatrix", "StopLoopingSound" }) do QUIET[k] = true end
+	for _, class in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot" }) do
+		local meta = FindMetaTable(class)
+		for k, f in pairs(meta) do
+			if rawtype(f) == "function" and not QUIET[k] and not strict[f] and k:sub(1, 2) ~= "__" then
+				local src = debug.getinfo(f, "S").source
+				if src == "=[C]" or src:sub(1, 6) == "=lemni" and src ~= "=lemni_methcheck_ent" then
+					meta[k] = function(...)
+						local s = ...
+						if not isSelf(s) then argerr(1, "Entity", s, select("#", ...) >= 1, 2) end
+						return f(...)
+					end
+				end
+			end
+		end
+	end
 end
 
 if jit and jit.util then
