@@ -248,35 +248,34 @@ fn cost_of_moving_corpses() {
     println!("{n} corpses, {} bodies: {:.2} ms per step, joints open by {:.3} in on average and {worst:.2} at most", all.iter().flatten().count(), spent.as_secs_f64() * 1000.0 / 800.0, sum / count as f64);
 }
 
-/// Not a test either: how far the joints open on corpses held by one bone that goes round fast, as with a physics gun.
+/// A corpse held by one bone that goes round, as with a physics gun: its joints open less than on the stock server, where the same
+/// scene gave these averages, in inches.
 #[test]
-#[ignore]
-fn gaps_of_held_corpses() {
+fn joints_of_held_corpses_open_less_than_on_stock() {
     let Some(fs) = fs() else { return };
-    for speed in [0.0, 300.0, 1000.0] {
-        for m in ["combine_soldier", "humans/group03/male_07", "zombie/classic", "antlion"] {
+    for (m, stock) in [("combine_soldier", [0.187, 1.380, 4.211]), ("humans/group03/male_07", [0.087, 0.309, 0.901])] {
+        for (speed, stock) in [0.0, 300.0, 1000.0].into_iter().zip(stock) {
             let mut w = world(&fs);
             let doll = Doll::load(&fs, &format!("models/{m}.mdl")).unwrap();
             let b = doll.spawn(&mut w, [0.0, 0.0, 400.0], 0.0, 1);
             let held = *b.last().unwrap();
             let from = w.get_pos(held).unwrap();
-            let (mut worst, mut sum, mut n) = (0.0f32, 0.0, 0);
-            for step in 0..400 {
+            let (mut sum, mut n) = (0.0f32, 0);
+            for step in 0..260 {
                 let a = step as f32 * DT * speed / 60.0;
                 let to = [from[0] + 60.0 * a.cos() - 60.0, from[1] + 60.0 * a.sin(), from[2]];
                 let at = w.get_pos(held).unwrap();
                 w.wake(held);
                 w.set_velocity(held, [(to[0] - at[0]) / DT, (to[1] - at[1]) / DT, (to[2] - at[2]) / DT]);
                 w.step(DT);
-                if step >= 100 {
-                    for g in doll.gaps(&w, &b) {
-                        worst = worst.max(g);
-                        sum += g;
-                        n += 1;
-                    }
+                if step >= 66 {
+                    let gaps = doll.gaps(&w, &b);
+                    n += gaps.len();
+                    sum += gaps.iter().sum::<f32>();
                 }
             }
-            println!("{m} held at {speed} in/s: joints open by {:.3} in on average and {worst:.2} at most", sum / n as f32);
+            let open = sum / n as f32;
+            assert!(open < stock, "{m} held at {speed} in/s: joints open by {open:.3} in on average, {stock} on stock");
         }
     }
 }
