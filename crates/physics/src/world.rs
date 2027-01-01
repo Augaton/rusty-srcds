@@ -14,11 +14,12 @@ mod terrain_recovery;
 const DEG: f32 = std::f32::consts::PI / 180.0;
 const MAX_SUBSTEP: f32 = 1.0 / 60.0 + 1e-4;
 const JOINT_EXTRA_ITERATIONS: usize = 4;
-/// How a hinge between two free bodies gives, as on stock, where it makes up for half of its gap at each tick of 15 ms: a plate of
-/// 128 kg hangs half a unit under wheels of 40 kg. With stiff axles, a wheel that meets its next edge has to lift the whole cart at
-/// once, and the cart stops early. A hinge on a fixed or frozen body does not give, there either.
-const HINGE_FREQUENCY: f32 = 15.0;
-const HINGE_DAMPING: f32 = 2.5;
+/// How a hinge between two free bodies gives, as on stock, where it makes up for half of its gap at each tick of 15 ms: a spring
+/// of 7.5 Hz, which hangs 0.27 unit times 1 + load / mass of the wheel. It is a little stiffer here, as the solver leaves a part
+/// of the load aside. With stiff axles, a wheel that meets its next edge has to lift the whole cart at once, and the cart stops
+/// early. A hinge on a fixed or frozen body does not give, there either.
+const HINGE_FREQUENCY: f32 = 8.5;
+const HINGE_DAMPING: f32 = 1.5;
 const WATER_DENSITY: f32 = 1000.0;
 const WATER_LIN_DRAG: f32 = 1.0;
 const WATER_ANG_DRAG: f32 = 2.0;

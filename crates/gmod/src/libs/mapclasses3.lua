@@ -647,10 +647,17 @@ local function snap_axis(v)
 	end
 	return v
 end
+-- What a force or a keep upright acts on: the physics object that Lua gave with SetPhysConstraintObjects, as
+-- constraint.Motor and constraint.Keepupright write no name, or else the entity that the map names. A phys_motor only
+-- takes the name, on stock too.
+local function attach(s, kv)
+	if isvalid(s.target) then return end
+	if IsValid(s.cobj1) then s.target, s.phys = s.cobj1:GetEntity(), s.cobj1 else s.target = find_by_name(kv.attach1 or "")[1] end
+end
 local function attached_phys(s)
 	local o = s.target
 	if not isvalid(o) then return nil end
-	local ph = o:GetPhysicsObject()
+	local ph = s.phys or o:GetPhysicsObject()
 	if not IsValid(ph) then return nil end
 	return ph, o
 end
@@ -707,7 +714,7 @@ FORCE.init = function(e, s, kv)
 	s.local_orient = hasf(s, 8)
 end
 FORCE.activate = function(e, s, kv)
-	if not isvalid(s.target) then s.target = find_by_name(kv.attach1 or "")[1] end
+	attach(s, kv)
 	local o = s.target
 	s.local_origin = Vector(0, 0, 0)
 	if isvalid(o) then
@@ -854,7 +861,7 @@ UPRIGHT.init = function(e, s, kv)
 	s.goal = e:GetAngles():Up()
 end
 UPRIGHT.activate = function(e, s, kv)
-	if not isvalid(s.target) then s.target = find_by_name(kv.attach1 or "")[1] end
+	attach(s, kv)
 	if not attached_phys(s) then timer.Simple(0, function() if IsValid(e) then e:Remove() end end) return end
 	M.CONT[e] = true
 end

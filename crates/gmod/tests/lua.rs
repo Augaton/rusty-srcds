@@ -5488,3 +5488,46 @@ fn the_events_of_a_weapon_come_in_the_order_of_stock() {
         assert_eq!(e.run::<String>(&format!("{what} return events()")), seen, "{what}");
     }
 }
+
+/// The motors of the Motor and Wheel tools, and keep upright, have no name to find their object by: Lua gives them its
+/// physics object. They found nothing, so wheels never turned.
+#[test]
+fn forces_act_on_the_object_that_lua_gives() {
+    let _alone = alone();
+    let e = npc_env("lua_forces");
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("WRAP", wrap).unwrap();
+    e.run::<()>(
+        r#"
+        local M, EM, PM = __lemni_mapapi_test, __lemni_metas.Entity, __lemni_metas.PhysObj
+        I.E.c_physvalid = function() return 1 end
+        EM.WorldToLocal, PM.WorldToLocalVector = function(_, v) return v end, function(_, v) return v end
+        local spin
+        PM.AddAngleVelocity = function(_, v) spin = spin + v.z end
+        local wheel = B:GetPhysicsObject()
+        local function make(idx, class, kv)
+            local c = WRAP(idx, 1, class)
+            local s, def = I.state(c), M.MC[class]
+            c:SetPhysConstraintObjects(wheel, wheel)
+            def.init(c, s, kv)
+            def.activate(c, s, kv)
+            return c, s, def
+        end
+        local motor, s, def = make(300, "phys_torque", { force = "500", axis = "0 0 10" })
+        -- What the wheel tool does with its motor, then one second.
+        function DRIVE(scale)
+            spin = 0
+            def.input.scale(motor, s, scale)
+            def.input.activate(motor, s)
+            for _ = 1, 100 do if M.CONT[motor] then def.cont(motor, s, 0, 0.01) end end
+            return spin
+        end
+        function UPRIGHT() local c = make(301, "phys_keepupright", { angularlimit = "5" }) return M.CONT[c] == true end
+        "#,
+    );
+    for (scale, want) in [("0", 0.0), ("1", 500.0), ("-0.5", -250.0), ("0", 0.0)] {
+        let spin = e.run::<f64>(&format!("return DRIVE('{scale}')"));
+        assert!((spin - want).abs() < 0.1, "scale {scale}: {spin}");
+    }
+    assert!(e.run::<bool>("return UPRIGHT()"), "keep upright has its object");
+}

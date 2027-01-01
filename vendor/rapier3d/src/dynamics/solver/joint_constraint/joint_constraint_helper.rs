@@ -72,6 +72,13 @@ impl AngularLimitParams<Real> {
     }
 }
 
+/// What the second pass of the solver, which drops the pull that closes the gap of a joint, keeps of this pull. A stiff joint
+/// needs none of it. A soft one is a spring, whose pull is what carries the load: without it, the joint sagged, and more so
+/// as the steps were shorter.
+fn spring_bias<N: ScalarType>(rhs_bias: N, cfm_coeff: N) -> N {
+    rhs_bias.select(N::splat(1.0e-3).simd_lt(cfm_coeff), N::zero())
+}
+
 #[derive(Debug, Copy, Clone)]
 pub struct JointConstraintHelper<N: ScalarType> {
     pub basis: N::Matrix,
@@ -201,7 +208,8 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         let rhs_bias = (((dist - limits[1]).simd_max(zero) - (limits[0] - dist).simd_max(zero))
             * erp_inv_dt)
             .simd_clamp(-max_bias, max_bias);
-        constraint.rhs = constraint.rhs_wo_bias + rhs_bias;
+        constraint.rhs = rhs_bias;
+        constraint.rhs_wo_bias = zero;
         constraint.cfm_coeff = cfm_coeff;
         constraint.impulse_bounds = [
             N::splat(-Real::INFINITY).select(min_enabled, zero),
@@ -441,8 +449,8 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         #[cfg(feature = "dim3")]
         let ang_jac2 = self.cmat2_basis.column(locked_axis).into();
 
-        let rhs_wo_bias = N::zero();
         let rhs_bias = lin_jac.gdot(self.lin_err) * erp_inv_dt;
+        let rhs_wo_bias = spring_bias(rhs_bias, cfm_coeff);
 
         let ii_ang_jac1 = body1.ii.transform_vector(ang_jac1);
         let ii_ang_jac2 = body2.ii.transform_vector(ang_jac2);
@@ -463,7 +471,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
             inv_lhs: N::zero(), // Will be set during orthogonalization.
             cfm_coeff,
             cfm_gain: N::zero(),
-            rhs: rhs_wo_bias + rhs_bias,
+            rhs: rhs_bias,
             rhs_wo_bias,
             writeback_id,
         }
@@ -653,11 +661,11 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         #[cfg(feature = "dim3")]
         let ang_jac = self.ang_basis.column(_locked_axis).into();
 
-        let rhs_wo_bias = N::zero();
         #[cfg(feature = "dim2")]
         let rhs_bias = self.ang_err.imag() * erp_inv_dt;
         #[cfg(feature = "dim3")]
         let rhs_bias = self.ang_err.imag()[_locked_axis] * erp_inv_dt;
+        let rhs_wo_bias = spring_bias(rhs_bias, cfm_coeff);
 
         let ii_ang_jac1 = body1.ii.transform_vector(ang_jac);
         let ii_ang_jac2 = body2.ii.transform_vector(ang_jac);
@@ -678,7 +686,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
             inv_lhs: N::zero(), // Will be set during orthogonalization.
             cfm_coeff,
             cfm_gain: N::zero(),
-            rhs: rhs_wo_bias + rhs_bias,
+            rhs: rhs_bias,
             rhs_wo_bias,
             writeback_id,
         }
