@@ -26,6 +26,9 @@ const POUNDS_TO_KILOGRAMS: f32 = 0.45359237;
 const SOURCE_PHYSICS_INTERVAL: f32 = 0.015;
 const JOINT_SUBSTEPS_FAST: usize = 8;
 const JOINT_FAST_SPEED: f32 = 500.0;
+/// How many joints a step may solve through its extra parts. A contraption with more of them has most of its props held
+/// several times over, so it stays stiff without these parts.
+const JOINT_WORK: usize = 3000;
 const VEHICLE_SUBSTEPS: usize = 3;
 const SLICK_WALL_FRICTION: f32 = 0.2;
 pub(crate) const WHEEL_GROUND_DOT: f32 = 0.5;
@@ -2089,6 +2092,13 @@ impl PhysWorld {
         } else {
             1
         };
+        let joint_steps = if joint_steps > 1 {
+            let moving = self.world.islands.active_bodies().filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll));
+            let ends: usize = moving.map(|h| self.world.impulse_joints.attached_joints(h).count()).sum();
+            joint_steps.min((JOINT_WORK / (ends / 2).max(1)).max(1))
+        } else {
+            1
+        };
         let base_steps = (dt / MAX_SUBSTEP).ceil().max(1.0) as usize;
         let refinements = if driving { VEHICLE_SUBSTEPS } else { joint_steps };
         let n = base_steps * refinements;
@@ -3050,3 +3060,37 @@ mod ragdoll;
 mod sat;
 pub use player::{BodyHull, PlayerCtl};
 pub use ragdoll::{BodyHit, RagdollJoint};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_with_very_many_welds_falls_in_few_parts_and_stays_stiff() {
+        const N: usize = 40;
+        let mut w = PhysWorld::new();
+        w.add_static(&CollisionShape::cuboid([-4000.0, -4000.0, -64.0], [4000.0, 4000.0, 0.0]), [0.0; 3], [0.0; 3], 0);
+        let shape = CollisionShape::cuboid([-14.0; 3], [14.0; 3]);
+        let bodies: Vec<BodyId> = (0..N).map(|i| w.add_body(&shape, 30.0, [(i % 7) as f32 * 50.0, (i / 7) as f32 * 50.0, 400.0 + (i % 7) as f32 * 30.0], [0.0; 3], i as u32 + 1).unwrap()).collect();
+        for i in 1..N {
+            for j in 0..i {
+                w.add_source_weld(bodies[i], bodies[j], ConstraintParams { force_limit: 0.0, torque_limit: 0.0, nocollide: false, user_data: 1 }).unwrap();
+            }
+        }
+        let gaps = |w: &PhysWorld| -> Vec<f32> {
+            let at = |b: &BodyId| Vector::from(w.get_pos(*b).unwrap());
+            bodies.iter().map(|b| at(b).distance(at(&bodies[0]))).collect()
+        };
+        let before = gaps(&w);
+        for _ in 0..132 {
+            let parts = w.step_id;
+            w.step(1.0 / 66.0);
+            // 780 welds: at the speed of this fall, a small contraption takes JOINT_SUBSTEPS_FAST parts.
+            assert!(w.step_id - parts <= 3, "{} parts in one step", w.step_id - parts);
+            for (a, b) in gaps(&w).iter().zip(&before) {
+                assert!((a - b).abs() < 1.0, "a prop moved by {} units in the block", (a - b).abs());
+            }
+        }
+        assert!(w.get_pos(bodies[0]).unwrap()[2] < 300.0, "the block did not fall");
+    }
+}

@@ -82,7 +82,7 @@ end
 
 local BONES = setmetatable({}, { __mode = "k" })
 local function bones(e) local b = BONES[e] if not b then b = { pos = {}, ang = {}, scale = {}, jiggle = {} } BONES[e] = b end return b end
-local function bone_id(b) b = tonumber(b) if not b then return nil end b = floor(b) if b < 0 or b > 255 then return nil end return b end
+local function bone_id(b) b = tonumber(b) if not b then return nil end b = floor(b) if not (b >= 0 and b <= 255) then return nil end return b end
 
 function EntityMeta:ManipulateBonePosition(b, v)
 	b = bone_id(b)
@@ -133,7 +133,7 @@ function EntityMeta:SetFlexWeight(i, w)
 	i = tonumber(i)
 	if not i or not ix(self) then return end
 	i = floor(i)
-	if i < 0 or i > 95 then return end
+	if not (i >= 0 and i <= 95) then return end
 	w = tonumber(w) or 0
 	local t = FLEX[self] or { w = {}, scale = 1 }
 	FLEX[self] = t
@@ -203,7 +203,7 @@ function EntityMeta:SetSubMaterial(idx, m)
 	local s = state(self)
 	if idx == nil then s.submat = nil push_submats(self, i) return end
 	idx = floor(tonumber(idx) or -1)
-	if idx < 0 or idx > 31 then return end
+	if not (idx >= 0 and idx <= 31) then return end
 	m = m ~= nil and tostring(m) or ""
 	if blocked_material(m) then return end
 	s.submat = s.submat or {}
@@ -1141,7 +1141,7 @@ function EntityMeta:SetBoneController(i, v)
 	local x = ix(self)
 	if not x then return end
 	i = floor(tonumber(i) or 0)
-	if i < 0 or i > 3 then return end
+	if not (i >= 0 and i <= 3) then return end
 	state(self).bonectl = state(self).bonectl or {}
 	state(self).bonectl[i] = tonumber(v) or 0
 	E.setnum(x, fmt("prop:m_flEncodedController.%03d", i), tonumber(v) or 0)

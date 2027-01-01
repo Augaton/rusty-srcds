@@ -390,7 +390,7 @@ function Entity(i)
 	i = tonumber(i)
 	if not i then return NULL end
 	i = floor(i)
-	if i < 0 or i >= 8192 then return NULL end
+	if not (i >= 0 and i < 8192) then return NULL end
 	return wrap(i)
 end
 
@@ -5779,7 +5779,7 @@ function EntityMeta:GetPhysicsObjectNum(n)
 	n = math.floor(tonumber(n) or 0)
 	if n == 0 then local p = self:GetPhysicsObject() if IsValid(p) then return p end return nil end
 	local i = IDX[self]
-	if not i or n < 0 or n >= self:GetPhysicsObjectCount() then return nil end
+	if not i or not (n >= 0 and n < self:GetPhysicsObjectCount()) then return nil end
 	local s = state(self)
 	s.bonephys = s.bonephys or {}
 	if not s.bonephys[n] then

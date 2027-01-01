@@ -834,6 +834,24 @@ fn an_absurd_shot_bias_does_not_hang_the_server() {
     }
 }
 
+/// The dupe of a player may hold any number: as the index of a bone or of a slot, NaN is out of range, not an error.
+#[test]
+fn an_index_that_is_no_number_is_out_of_range() {
+    let _alone = alone();
+    let e = npc_env("npc_nan");
+    e.run::<()>(
+        r#"
+        local nan = 0 / 0
+        assert(NPC:GetPhysicsObjectNum(nan) == nil)
+        NPC:ManipulateBoneScale(nan, Vector(1, 1, 1))
+        NPC:ManipulateBonePosition(nan, Vector(1, 1, 1))
+        NPC:SetFlexWeight(nan, 1)
+        NPC:SetLayerWeight(nan, 1)
+        assert(not IsValid(Entity(nan)))
+        "#,
+    );
+}
+
 /// With `rusty_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
 /// to it: an enemy wakes it up at once.
 #[test]

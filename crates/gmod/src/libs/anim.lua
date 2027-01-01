@@ -38,7 +38,7 @@ end
 local function st(ply) return AS[ply] or new_state(ply) end
 
 local function verify_slot(s, slot)
-	if slot < 0 or slot >= GESTURE_SLOT_COUNT then return false end
+	if not (slot >= 0 and slot < GESTURE_SLOT_COUNT) then return false end
 	local i = pidx(s.ply)
 	if not i then return false end
 	return (aget(i, "anim:numlayers") or 0) >= slot + 1
@@ -74,14 +74,14 @@ end
 
 local function slot_active(s, slot) return s.slots[slot] and s.slots[slot].active end
 local function slot_playing(s, slot, act)
-	if slot < 0 or slot >= GESTURE_SLOT_COUNT or not verify_slot(s, slot) then return false end
+	if not (slot >= 0 and slot < GESTURE_SLOT_COUNT) or not verify_slot(s, slot) then return false end
 	if not slot_active(s, slot) then return false end
 	return s.slots[slot].act == act
 end
 
 local function add_to_slot(s, slot, act, autokill)
 	local i = pidx(s.ply)
-	if not i or slot < 0 or slot >= GESTURE_SLOT_COUNT then return end
+	if not i or not (slot >= 0 and slot < GESTURE_SLOT_COUNT) then return end
 	if not verify_slot(s, slot) then return end
 	local seq = s.ply:SelectWeightedSequence(act)
 	if not seq or seq <= 0 then return end
@@ -92,7 +92,7 @@ end
 
 local function restart_gesture(s, slot, act, autokill)
 	if autokill == nil then autokill = true end
-	if slot < 0 or slot >= GESTURE_SLOT_COUNT or not verify_slot(s, slot) then return end
+	if not (slot >= 0 and slot < GESTURE_SLOT_COUNT) or not verify_slot(s, slot) then return end
 	if not slot_playing(s, slot, act) then
 		add_to_slot(s, slot, translate(s, act), autokill)
 		return
@@ -104,7 +104,7 @@ end
 
 local function add_vcd(s, slot, seq, cycle, autokill)
 	local i = pidx(s.ply)
-	if not i or slot < 0 or slot >= GESTURE_SLOT_COUNT or not verify_slot(s, slot) then return end
+	if not i or not (slot >= 0 and slot < GESTURE_SLOT_COUNT) or not verify_slot(s, slot) then return end
 	local g = s.slots[slot]
 	g.slot, g.act, g.autokill, g.active = slot, ACT_MP_VCD_, autokill and true or false, true
 	E.animop(i, 3, slot, ACT_MP_VCD_, seq, cycle or 0, autokill and 1 or 0, CurTime())
@@ -302,14 +302,14 @@ function PlayerMeta:AnimResetGestureSlot(slot) reset_slot(st(self), floor(tonumb
 function PlayerMeta:AnimSetGestureSequence(slot, seq)
 	local i = pidx(self)
 	slot = floor(tonumber(slot) or 0)
-	if not i or slot < 0 or slot >= GESTURE_SLOT_COUNT then return end
+	if not i or not (slot >= 0 and slot < GESTURE_SLOT_COUNT) then return end
 	st(self)
 	E.setnum(i, "anim:layer:" .. slot .. ":seq:raw", floor(tonumber(seq) or 0))
 end
 function PlayerMeta:AnimSetGestureWeight(slot, w)
 	local i = pidx(self)
 	slot = floor(tonumber(slot) or 0)
-	if not i or slot < 0 or slot >= GESTURE_SLOT_COUNT then return end
+	if not i or not (slot >= 0 and slot < GESTURE_SLOT_COUNT) then return end
 	st(self)
 	E.setnum(i, "anim:layer:" .. slot .. ":weight:raw", tonumber(w) or 0)
 end
