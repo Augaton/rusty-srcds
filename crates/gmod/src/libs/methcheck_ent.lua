@@ -214,10 +214,10 @@ do local t = metas.Entity local f = t and rawget(t, "DestroyBoneFollowers") if f
 	return f(...)
 end end end
 do local t = metas.Entity local f = t and rawget(t, "DispatchTraceAttack") if f then t.DispatchTraceAttack = function(...)
-	local a1, a2, a3 = ...
+	local a1, a2, a3, a4 = ...
 	if not isSelf(a1) then argerr(1, "Entity", a1, select("#", ...) >= 1, 2) end
 	if not isD(a2) then argerr(2, "CTakeDamageInfo", a2, select("#", ...) >= 2, 2) end
-	if not isTab(a3) then argerr(3, "table", a3, select("#", ...) >= 3, 2) end
+	if not isTab(a3) and not (isV(a3) and isV(a4)) then argerr(3, "table", a3, select("#", ...) >= 3, 2) end
 	return f(...)
 end end end
 do local t = metas.Entity local f = t and rawget(t, "Dissolve") if f then t.Dissolve = function(...)

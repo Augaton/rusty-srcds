@@ -2548,8 +2548,9 @@ end
 function I.ball_wants(p, x, c)
 	if x:Health() <= 0 or x:IsEffectActive(32) then return false end -- EF_NODRAW
 	if p.npc then return IsValid(p.ply) and x:GetClass() ~= p.ply:GetClass() end
+	if x:IsPlayer() then return false end
 	local cls = x:Classify()
-	if cls >= 1 and cls <= 3 or x:GetClass() == "npc_bullseye" then return false end -- players and their allies
+	if cls >= 1 and cls <= 3 or x:GetClass() == "npc_bullseye" then return false end -- the allies of players
 	local tr = util.TraceLine({ start = p.e:GetPos(), endpos = c, mask = MASK_SOLID_, filter = p.e })
 	return tr.Fraction >= 1 or tr.Entity == x
 end

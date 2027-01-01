@@ -164,6 +164,8 @@ end
 function __lemni_argerr(narg, expected, v, present, level, mm)
 	local info = getinfo(level or 2, "n")
 	local name = info and info.name
+	-- The name under which our own code calls a method, see kept.rs.
+	if name and name:sub(1, 8) == "__lemni_" then name = name:sub(9) end
 	if info and info.namewhat == "metamethod" and name then
 		if name:sub(1, 2) ~= "__" then name = "__" .. name end
 	elseif not name and mm then

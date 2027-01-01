@@ -29,6 +29,8 @@ fn env_printing(name: &str, cvars: cvar::Registry, vfs: Arc<vfs::Vfs>, print: gm
     std::fs::create_dir_all(game.join("data")).unwrap();
     std::fs::create_dir_all(game.join("cfg")).unwrap();
     let rt = gmod::Runtime::new(vfs, cvars, print, game.join("data")).unwrap();
+    // A table that stands for an entity: our own code calls some methods by another name, see kept.rs.
+    rt.lua.load("function FAKE(t) return setmetatable(t, { __index = function(t, k) return rawget(t, type(k) == 'string' and k:match('^__lemni_(.+)') or k) end }) end").exec().unwrap();
     Env { rt, root }
 }
 
@@ -525,7 +527,7 @@ fn heavy_units_resist_like_stock() {
         e.run(&format!(
             r#"
             local d = DamageInfo() d:SetDamage({amount}) d:SetMaxDamage({amount}) d:SetDamageType({types}) d:SetDamagePosition(Vector({x}, 0, 0))
-            local st = {{ mode = "{mode}", e = {{ GetMaxHealth = function() return 100 end, LookupBone = function() return 0 end, GetBonePosition = function() return Vector() end }} }}
+            local st = {{ mode = "{mode}", e = FAKE({{ GetMaxHealth = function() return 100 end, LookupBone = function() return 0 end, GetBonePosition = function() return Vector() end }}) }}
             return DEFS.{class}.resist(st, d, {amount})"#
         ))
     };
@@ -596,7 +598,7 @@ fn npcs_come_within_range() {
         r#"
         function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
         local function body(x)
-            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end }
+            return FAKE({ IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end })
         end
         local here = body(0)
         function AI.find_lateral_los() return here:GetPos() end
@@ -625,7 +627,7 @@ fn npcs_fire_rockets_at_the_rhythm_of_stock() {
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL and e.gone == nil end
         local function body(x, z)
-            return { GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end, OBBMaxs = function() return Vector(16, 16, 72) end }
+            return FAKE({ GetPos = function() return Vector(x, 0, z or 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, GetMaxHealth = function() return 50 end, IsPlayer = function() return false end, IsNPC = function() return false end, OBBMaxs = function() return Vector(16, 16, 72) end })
         end
         function N.alive() return true end
         function N.disp() return D_HT end
@@ -978,6 +980,106 @@ fn a_method_of_an_entity_that_is_gone_raises_an_error() {
         assert(p == Vector(0, 0, 0))
         "#,
     );
+}
+
+/// On stock the engine never calls what an addon puts in place of a function of the game: nor does our own code.
+#[test]
+fn what_an_addon_replaces_does_not_reach_our_own_code() {
+    let _alone = alone();
+    let e = env("kept", cvar::Registry::new());
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    for (name, class) in [("PROP", "prop_physics"), ("NPC", "npc_citizen"), ("PLY", "player")] {
+        e.rt.lua.globals().set(name, wrap.call::<mlua::Value>((if class == "player" { 1 } else { 300 }, 1, class)).unwrap()).unwrap();
+    }
+    gmod::iload(&e.rt.lua, "function OURS(e, v) e:SetHealth(7) e:EmitSound('a') return e:GetClass(), e:IsPlayer(), util.CRC('a'), math.floor(1.5), pcall(type, 1) end function NOTHING(e) return e.SetHealthy end", "=lemni_test").exec().unwrap();
+    let before: (String, bool, String, i32, bool, String) = e.run("return OURS(PROP)");
+    // Until then, our libraries and the tests may still change these functions.
+    e.run::<()>("OLD = FindMetaTable('Entity').GetClass FindMetaTable('Entity').GetClass = function() return 'changed' end assert(OURS(PROP) == 'changed') FindMetaTable('Entity').GetClass = OLD");
+    e.rt.keep_own_functions().unwrap();
+    e.run::<()>(
+        r#"
+        SEEN = {}
+        local function replace(t, name) local old = t[name] t[name] = function(...) SEEN[#SEEN + 1] = name return old(...) end end
+        for _, class in ipairs({ "Entity", "Player", "NPC" }) do local m = FindMetaTable(class) for _, n in ipairs({ "SetHealth", "EmitSound", "GetClass", "IsPlayer" }) do if rawget(m, n) then replace(m, n) end end end
+        replace(util, "CRC") replace(math, "floor") replace(_G, "pcall") replace(_G, "type")
+        "#,
+    );
+    assert_eq!(e.run::<(String, bool, String, i32, bool, String)>("return OURS(PROP)"), before);
+    e.run::<()>(
+        r#"
+        OURS(NPC) OURS(PLY)
+        assert(#SEEN == 0, table.concat(SEEN, " "))
+        assert(PLY:IsPlayer() and PROP:GetClass() == "prop_physics" and math.floor(2.5) == 2)
+        assert(#SEEN == 3, "addons still see what they replace: " .. table.concat(SEEN, " "))
+        assert(NOTHING(PROP) == nil)
+        -- The files of the game and some addons look for the methods themselves.
+        for _, class in ipairs({ "Entity", "Player", "NPC" }) do
+            local meta, entity = FindMetaTable(class), FindMetaTable("Entity")
+            meta.__index = function(e, k) local v = meta[k] if v == nil then v = entity[k] end if v == nil then v = entity.GetTable(e)[k] end return v end
+        end
+        SEEN = {}
+        OURS(NPC) OURS(PLY) OURS(PROP)
+        assert(#SEEN == 0, table.concat(SEEN, " "))
+        -- An addon that replaces `pcall` and asks who calls it does not go round in circles.
+        local function who() return debug.getinfo(2, "S").short_src end
+        local old = pcall function pcall(...) who() return old(...) end
+        assert(pcall(function() end) and debug.getinfo(1, "S").what ~= "C")
+        pcall = old
+        "#,
+    );
+    // The other objects with methods of the same name answer to our code too.
+    let missing: String = gmod::iload(
+        &e.rt.lua,
+        r#"
+        local out = ""
+        for class, meta in pairs(__lemni_metas) do
+            if rawget(meta, "MetaID") ~= 9 or class == "PhysObj" then
+                for ours, name in pairs(__lemni_own) do
+                    if rawget(meta, name) and (type(rawget(meta, "__index")) ~= "table" or meta.__index[ours] ~= rawget(meta, name)) then out = out .. class .. ":" .. name .. " " end
+                end
+            end
+        end
+        return out
+        "#,
+        "=lemni_test",
+    )
+    .eval()
+    .unwrap();
+    assert_eq!(missing, "");
+}
+
+/// The ball of a player that bounces towards another player does not follow that player, and goes on.
+#[test]
+fn the_ball_of_a_player_does_not_seek_players() {
+    let _alone = alone();
+    let e = npc_env("npc_ball");
+    let out: String = gmod::iload(
+        &e.rt.lua,
+        r#"
+        local I, EM = __lemni_int, __lemni_metas.Entity
+        EM.Health, EM.IsEffectActive = function() return 100 end, function() return false end
+        EM.WorldSpaceCenter = function() return Vector(100, 0, 0) end
+        ents.FindInSphere = function() return FOUND end
+        util.TraceLine = function() return { Fraction = 1 } end
+        local function seek(found)
+            FOUND = { found }
+            local p = { vel = Vector(995, 100, 0), e = NPC }
+            I.ball_seeks(p, Vector(0, 0, 0))
+            return p.vel.y < 1 and "follows" or "straight on"
+        end
+        EM.IsPlayer, EM.IsNPC = function() return true end, function() return false end
+        __lemni_metas.NPC.IsPlayer, __lemni_metas.NPC.IsNPC = EM.IsPlayer, EM.IsNPC
+        local player = seek(NPC)
+        EM.IsPlayer, EM.IsNPC = EM.IsNPC, EM.IsPlayer
+        __lemni_metas.NPC.IsPlayer, __lemni_metas.NPC.IsNPC = EM.IsPlayer, EM.IsNPC
+        __lemni_metas.NPC.Classify = function() return 9 end
+        return player .. ", " .. seek(NPC)
+        "#,
+        "=lemni_test",
+    )
+    .eval()
+    .unwrap();
+    assert_eq!(out, "straight on, follows");
 }
 
 /// Addons that send the errors of a server elsewhere listen to this hook.
@@ -1830,7 +1932,7 @@ fn the_list_of_sounds_is_that_of_stock() {
     e.run::<()>(
         r#"
         SPEED, KEYS, FLAGS = 300, 0, 0
-        local P = {}
+        local P = FAKE({})
         function P:IsFlagSet(f) return bit.band(FLAGS, f) ~= 0 end
         function P:KeyDown(k) return bit.band(KEYS, k) ~= 0 end
         function P:Alive() return true end
@@ -3001,7 +3103,7 @@ fn weapons_have_a_maximum_range() {
     e.run::<()>(
         r#"
         function IsValid(e) return e ~= nil and e ~= NULL end
-        local function body(x, z) return { GetPos = function() return Vector(x, 0, z or 0) end, EyePos = function() return Vector(x, 0, (z or 0) + 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end } end
+        local function body(x, z) return FAKE({ GetPos = function() return Vector(x, 0, z or 0) end, EyePos = function() return Vector(x, 0, (z or 0) + 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end }) end
         function N.alive() return true end
         function N.disp() return 1 end
         function N.nearest_player() end
@@ -3070,8 +3172,8 @@ fn npcs_see_in_front_of_them() {
         -- What an NPC knows of an enemy at this angle, last in line of sight `ago` seconds before, and what it does.
         function LOOK(class, angle, ago)
             local a = math.rad(angle)
-            local en = { GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, EyePos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end }
-            local e = { GetPos = function() return Vector(0, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end }
+            local en = FAKE({ GetPos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 0) end, EyePos = function() return Vector(700 * math.cos(a), 700 * math.sin(a), 64) end, GetForward = function() return Vector(1, 0, 0) end, OBBMaxs = function() return Vector(16, 16, 72) end })
+            local e = FAKE({ GetPos = function() return Vector(0, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end })
             local st = { e = e, idx = 5, class = class, fovdot = E.FOV[class] or 0.5, enemy = en, prev_enemy = en, mem = { [en] = { first = 0, last = -ago } }, def = {}, wdef = { t = "rpg", range = 6000 }, npcstate = 3 }
             local C = AI.gather(st, 0)
             local o = {} for _, c in ipairs({ "SEE_ENEMY", "HAVE_ENEMY_LOS", "ENEMY_OCCLUDED", "CAN_RANGE_ATTACK1" }) do if C["COND_" .. c] then o[#o + 1] = c end end
@@ -3110,12 +3212,12 @@ fn the_police_chooses_its_own_schedules() {
         function N.alive() return true end
         function N.disp() return D_HT end
         function N.has_act() return false end
-        FOE = { GetPos = function() return Vector(700, 0, 0) end, IsNPC = function() return false end }
+        FOE = FAKE({ GetPos = function() return Vector(700, 0, 0) end, IsNPC = function() return false end })
         -- One of the police with this weapon, the conditions it is given and what differs from full health and a full clip.
         function COP(weapon, more)
             local st = { class = "npc_metropolice", enemy = FOE, npcstate = 3, mem = {}, memory = {}, def = {}, hp = 40, wdef = N.NW[weapon], clip = N.NW[weapon].clip, conds = {} }
-            st.weapon = { GetClass = function() return weapon end }
-            st.e = { GetPos = function() return Vector(0, 0, 0) end, Health = function() return st.hp end, GetMaxHealth = function() return 40 end }
+            st.weapon = FAKE({ GetClass = function() return weapon end })
+            st.e = FAKE({ GetPos = function() return Vector(0, 0, 0) end, Health = function() return st.hp end, GetMaxHealth = function() return 40 end })
             for k, v in pairs(more or {}) do st[k] = v end
             return st
         end
@@ -3165,10 +3267,10 @@ fn npcs_remember_their_enemies_like_stock() {
         function IsValid(e) return e ~= nil and e ~= NULL and not e.gone end
         -- The NPC stands at 0 and last saw its enemy at 500, at time 0. The enemy is now at 900. What it knows after `ago` seconds.
         function RECALL(class, ago, more)
-            local foe = { GetPos = function() return Vector(900, 0, 0) end, IsFlagSet = function() return more and more.notarget or false end, gone = more and more.gone }
+            local foe = FAKE({ GetPos = function() return Vector(900, 0, 0) end, IsFlagSet = function() return more and more.notarget or false end, gone = more and more.gone })
             local m = { first = 0, last = 0, pos = Vector(500, 0, 0), unforgettable = more and more.unforgettable }
             local st = { class = class, enemy = foe, mem = { [foe] = m }, unreachable = more and more.unreachable and { [foe] = { t = ago + 1, pos = Vector(900, 0, 0) } }, nav_target = more and more.tol and foe, goal_tol = more and more.tol }
-            st.e = { GetPos = function() return Vector(more and more.at or 0, 0, 0) end, VisibleVec = function() return more and more.sees or false end }
+            st.e = FAKE({ GetPos = function() return Vector(more and more.at or 0, 0, 0) end, VisibleVec = function() return more and more.sees or false end })
             E.recall(st, ago)
             if not st.mem[foe] then return "forgotten" end
             return (m.eluded and "gone from " or "at ") .. m.pos.x
@@ -3299,7 +3401,7 @@ fn npcs_give_up_enemies_they_cannot_reach() {
         TRIES = 0
         function N.move_to(_, _, _, _, target) if target == FOE then TRIES = TRIES + 1 end return false end
         for _, f in ipairs({ "find_lateral_los", "find_los_node", "find_cover_node", "find_lateral_cover" }) do AI[f] = function() end end
-        FOE = { at = Vector(700, 0, 0) }
+        FOE = FAKE({ at = Vector(700, 0, 0) })
         function FOE:GetPos() return self.at end
         FOE.EyePos = FOE.GetPos
         -- What an NPC of this class has as an enemy after 6 seconds, thinking ten times a second.
@@ -3308,7 +3410,7 @@ fn npcs_give_up_enemies_they_cannot_reach() {
             local st = { class = class, enemy = FOE, npcstate = 3, yaw = 0, mem = { [FOE] = { first = -9, last = 0, pos = FOE.at } }, memory = {}, def = { zap = class == "npc_vortigaunt" and {} or nil }, melee = { range = 50 }, radius = 16, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72) }
             if class == "npc_alyx" then st.wdef = N.NW.weapon_pistol st.clip = 18 end
             if nest then st.nest = { n = nest } end
-            st.e = { GetPos = function() return Vector(0, 0, 0) end, Health = function() return 40 end, GetMaxHealth = function() return 40 end }
+            st.e = FAKE({ GetPos = function() return Vector(0, 0, 0) end, Health = function() return 40 end, GetMaxHealth = function() return 40 end })
             for _ = 1, 60 do
                 NOW = NOW + 0.1
                 st.conds = { COND_SEE_ENEMY = sees, COND_ENEMY_OCCLUDED = not sees, COND_ENEMY_UNREACHABLE = IsValid(st.enemy) and N.unreachable(st, FOE, NOW) }
@@ -3353,7 +3455,7 @@ fn fast_zombies_chase_below_their_shortest_leap() {
         r#"
         function IsValid(e) return e ~= nil and e.IsValid ~= nil and e:IsValid() end
         local function body(x)
-            return { IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, OBBMaxs = function() return Vector(16, 16, 72) end }
+            return FAKE({ IsValid = function() return true end, GetPos = function() return Vector(x, 0, 0) end, GetForward = function() return Vector(1, 0, 0) end, EyePos = function() return Vector(x, 0, 64) end, Health = function() return 50 end, OBBMaxs = function() return Vector(16, 16, 72) end })
         end
         function N.alive() return true end
         function N.disp() return 1 end
@@ -3435,9 +3537,9 @@ fn a_rocket_flies_like_stock() {
         util.TraceHull = function(q) return { Hit = WALL ~= nil and q.endpos.x > WALL, HitPos = q.endpos } end
         util.BlastDamage = function(inflictor, attacker, pos, radius, damage) BLASTS = { inflictor == ROCKET, attacker == OWNER, pos == ROCKET.pos, radius, damage } end
         util.Effect, util.Decal, sound.Play = function() end, function() end, function() end
-        ROCKET = { SetPos = function(e, pos) e.pos = pos end, GetPos = function(e) return e.pos end, Remove = function() end }
+        ROCKET = FAKE({ SetPos = function(e, pos) e.pos = pos end, GetPos = function(e) return e.pos end, Remove = function() end })
         for _, name in ipairs({ "SetModel", "SetAngles", "SetOwner", "Spawn", "EmitSound" }) do ROCKET[name] = function() end end
-        SMOKE = { SetKeyValue = function(e, k, v) e[k] = v end, SetParent = function(e, parent) e.parent = parent end }
+        SMOKE = FAKE({ SetKeyValue = function(e, k, v) e[k] = v end, SetParent = function(e, parent) e.parent = parent end })
         for _, name in ipairs({ "SetPos", "Spawn", "AddEffects" }) do SMOKE[name] = function() end end
         I.IDX[SMOKE] = 8000 -- No entity has this index: its network fields go nowhere.
         ents.Create = function(class)
@@ -3446,7 +3548,7 @@ fn a_rocket_flies_like_stock() {
             SMOKED = TICK
             return SMOKE
         end
-        OWNER = { WorldSpaceCenter = function() return Vector(-2000, 3800, -12764) end }
+        OWNER = FAKE({ WorldSpaceCenter = function() return Vector(-2000, 3800, -12764) end })
         local function laser() return TICK < 60 and Vector(15360, 3800, -10910.4) or Vector(15360, 7490, -10869.7), false end
         -- The commands of a player run about four ticks ahead of the clock of the server.
         TICK = 3.9
@@ -3689,12 +3791,12 @@ fn a_rocket_that_an_addon_creates_flies_like_stock() {
         GetConVar, GetConVarNumber = function() end, function() return 600 end
         I.missile_smoke = function() end
         I.explode = function(_, who, with, dmg, radius) BLAST, WHO = { dmg, radius }, who == OWNER and "owner" or who.blast and "env_explosion" or "rocket" end
-        ents.Create = function(class) assert(class == "env_explosion") return { blast = true, SetPos = function() end, Remove = function() end } end
+        ents.Create = function(class) assert(class == "env_explosion") return FAKE({ blast = true, SetPos = function() end, Remove = function() end }) end
         local function clear(q) return { Hit = WALL ~= nil and q.endpos.x > WALL, HitPos = q.endpos } end
         util.TraceHull = clear
         util.TraceLine = function(q) LINES = true return clear(q) end
-        OWNER = { WorldSpaceCenter = function() return Vector(-3000, -2100, 18) end }
-        DOT = { GetPos = function() return Vector(1500, 1200, 60) end, GetOwner = function() return OWNER end, GetInternalVariable = function() return LIT end }
+        OWNER = FAKE({ WorldSpaceCenter = function() return Vector(-3000, -2100, 18) end })
+        DOT = FAKE({ GetPos = function() return Vector(1500, 1200, 60) end, GetOwner = function() return OWNER end, GetInternalVariable = function() return LIT end })
         ents.FindByClass = function(class) return class == "env_laserdot" and { DOT } or {} end
         local time = 0
         CurTime = function() return time end
@@ -3932,7 +4034,7 @@ fn bombs_that_addons_create_go_off_like_stock() {
         util.TraceLine = function(q) if q.endpos == Vector(0, 0, 2048) then return BEAM end return { Hit = false } end
         util.Decal, ParticleEffect, Color = function() end, function() end, function() end
         OWNER = { who = "owner" }
-        ents.Create = function(class) if class == "env_sprite" or class == "info_particle_system" then return NULL end return { who = class, SetPos = function() end, SetColor = function() end, SetCollisionBounds = function() end, Remove = function() end } end
+        ents.Create = function(class) if class == "env_sprite" or class == "info_particle_system" then return NULL end return FAKE({ who = class, SetPos = function() end, SetColor = function() end, SetCollisionBounds = function() end, Remove = function() end }) end
         I.explode = function(_, who, with, damage, radius) BOOM[#BOOM + 1] = (who == BOMB and "itself" or who.who) .. " " .. damage .. " " .. radius end
         local function make(class)
             n, health, saved, skin, BOOM, GONE, TOUCH, BLINKS, time = n + 1, 0, {}, 0, {}, false, nil, 0, 0
@@ -3966,7 +4068,7 @@ fn bombs_that_addons_create_go_off_like_stock() {
                 if GONE then return math.floor(time * 10) / 10 .. " s: " .. table.concat(BOOM, ", ") end
             end
         end
-        function thing(player, npc, move) return { IsPlayer = function() return player end, IsNPC = function() return npc end, IsNextBot = function() return false end, GetMoveType = function() return move end } end
+        function thing(player, npc, move) return FAKE({ IsPlayer = function() return player end, IsNPC = function() return npc end, IsNextBot = function() return false end, GetMoveType = function() return move end }) end
         -- When a charge explodes, and how, if `event` happens to it after `at` seconds.
         function waits(class, at, event)
             BEAM = { Fraction = 0.5, HitPos = Vector(0, 0, 1024), Entity = NULL }
@@ -4402,8 +4504,8 @@ fn a_grenade_bounces_on_characters() {
         I.E.serial = function() return 1 end
         IsValid = function(e) return e ~= nil and e ~= NULL end
         engine.TickInterval = function() return 0.015 end
-        BODY = { TakeDamageInfo = function(_, d) HURT = { d:GetDamage(), d:GetDamageType(), d:GetDamageForce().x } end }
-        PH = { IsAsleep = function() return false end, GetVelocity = function() return VEL end, SetVelocity = function(_, v) VEL = v end, GetMass = function() return 1 end }
+        BODY = FAKE({ TakeDamageInfo = function(_, d) HURT = { d:GetDamage(), d:GetDamageType(), d:GetDamageForce().x } end })
+        PH = FAKE({ IsAsleep = function() return false end, GetVelocity = function() return VEL end, SetVelocity = function(_, v) VEL = v end, GetMass = function() return 1 end })
         PH.GetAngleVelocity, PH.SetAngleVelocity = function() return Vector(100, 0, 0) end, function(_, v) SPIN = v.x end
         EM.GetPhysicsObject, EM.GetPos = function() return PH end, function() return Vector(-15, 0, 25) end
         EM.GetOwner, EM.GetCollisionGroup = function() return NULL end, function() return 11 end
@@ -4559,7 +4661,7 @@ fn a_bullet_without_damage_does_the_one_of_its_ammo() {
         local settings = { sk_plr_dmg_ar2 = 8, sk_npc_dmg_ar2 = 3, sk_plr_dmg_sniper_round = 20, sk_npc_dmg_sniper_round = 100, sk_npc_dmg_helicopter_to_plr = 3, sk_npc_dmg_helicopter = 6, sk_npc_dmg_gunship_to_plr = 3, sk_npc_dmg_gunship = 40 }
         function GetConVarNumber(name) return settings[name] end
         function IsValid(e) return e ~= nil end
-        PLAYER, NPC = { IsPlayer = function() return true end }, { IsPlayer = function() return false end }
+        PLAYER, NPC = FAKE({ IsPlayer = function() return true end }), FAKE({ IsPlayer = function() return false end })
         "#,
     );
     for (ammo, attacker, victim, damage) in [
@@ -4690,6 +4792,31 @@ fn the_pellets_of_a_shot_do_one_damage() {
     }
 }
 
+/// The crowbar and the knife of TTT give the two ends of their blow instead of a trace.
+#[test]
+fn a_blow_between_two_places_hurts() {
+    let _alone = alone();
+    let e = npc_env("npc_twoplaces");
+    let out: String = e.run(
+        r#"
+        local EM, SEEN = __lemni_metas.Entity, {}
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        EM.IsPlayer, EM.IsNPC = function() return true end, function() return false end
+        __lemni_metas.NPC.IsPlayer, __lemni_metas.NPC.IsNPC, EM.SetLastHitGroup = EM.IsPlayer, EM.IsNPC, function() end
+        EM.TakeDamageInfo = function(_, d) SEEN[#SEEN + 1] = "damage " .. d:GetDamage() end
+        hook = { Call = function(ev, _, ply, a, dir, tr)
+            if ev == "PlayerTraceAttack" then SEEN[#SEEN + 1] = string.format("dir %g %g %g, %s, %s, %g, ends at %g", dir.x, dir.y, dir.z, tr.Hit and "hit" or "no hit", tr.Entity == NULL and "nobody" or "somebody", tr.Fraction, tr.HitPos.x) end
+        end }
+        local d = DamageInfo() d:SetDamage(20)
+        NPC:DispatchTraceAttack(d, Vector(100, 0, 45), Vector(-100, 0, 45))
+        NPC:DispatchTraceAttack(d, {})
+        for _, bad in ipairs({ { Vector(1, 2, 3) }, { 5 }, { Vector(1, 2, 3), {} } }) do assert(not pcall(NPC.DispatchTraceAttack, NPC, d, unpack(bad))) end
+        return table.concat(SEEN, "; ")
+        "#,
+    );
+    assert_eq!(out, "dir -1 0 0, no hit, nobody, 1, ends at -100; damage 20; dir 0 0 0, hit, nobody, 0, ends at 0; damage 20");
+}
+
 /// The numbers are those of the stock server, for an attacker 200 units away.
 #[test]
 fn damage_pushes_a_player_away_from_the_inflictor() {
@@ -4702,7 +4829,7 @@ fn damage_pushes_a_player_away_from_the_inflictor() {
         r#"
         IsValid = function(e) return e ~= nil and e ~= NULL end
         function thing(center)
-            return { WorldSpaceCenter = function() return center end, GetSolidFlags = function() return flags or 0 end }
+            return FAKE({ WorldSpaceCenter = function() return center end, GetSolidFlags = function() return flags or 0 end })
         end
         world = thing(Vector(0, 0, 0))
         game.GetWorld = function() return world end
@@ -4745,7 +4872,7 @@ fn a_trace_attack_runs_the_hooks_of_stock_in_order() {
         function GetConVar() end
         function attack(kind, group, answers)
             local seen, setint = {}, I.E.setint
-            local ent = { IsPlayer = function() return kind == "player" end, IsNPC = function() return kind:sub(1, 3) == "npc" end, GetClass = function() return kind end }
+            local ent = FAKE({ IsPlayer = function() return kind == "player" end, IsNPC = function() return kind:sub(1, 3) == "npc" end, GetClass = function() return kind end })
             ent.SetLastHitGroup = function(_, g) seen[#seen + 1] = "last " .. g end
             ent.TakeDamageInfo = function(_, d) seen[#seen + 1] = "damage " .. d:GetDamage() .. " max " .. d:GetMaxDamage() end
             if kind == "scripted" then I.TABLES[ent] = { OnTraceAttack = function(_, d) seen[#seen + 1] = "OnTraceAttack" d:ScaleDamage(0.5) return true end } end
