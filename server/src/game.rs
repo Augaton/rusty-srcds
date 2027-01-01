@@ -670,6 +670,10 @@ impl GameEngine {
             "die" | "respawn" | "ragdoll" | "fixangle" => {
                 return player_life(&mut g, idx, key, v);
             }
+            "loadweapon" => {
+                g.load_weapon(idx);
+                return true;
+            }
             "clearragdoll" => {
                 if let Some(Some(p)) = g.players.get_mut(idx.wrapping_sub(1)) {
                     p.ragdoll = None;
@@ -2124,7 +2128,6 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
                 p.mv.dead = true;
                 p.damage_accum = 0.0;
             }
-            g.set_active_weapon(slot, None);
             true
         }
         "respawn" => {

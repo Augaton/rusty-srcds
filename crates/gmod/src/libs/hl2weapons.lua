@@ -647,7 +647,7 @@ local function next_best(ply, cur)
 	end
 	local best, bw = nil, -1
 	for _, w in ipairs(ply:GetWeapons()) do
-		if IsValid(w) and not (IsValid(cur) and not allows_to(w)) then
+		if IsValid(w) and not w:IsMarkedForDeletion() and not (IsValid(cur) and not allows_to(w)) then
 			local wt = weight_of(w)
 			if wt > -1 and wt == cw and w ~= cur then
 				if can_switch_to(ply, w) then return w end
@@ -657,6 +657,11 @@ local function next_best(ply, cur)
 		end
 	end
 	return best
+end
+-- Somebody who lost the weapon in their hands takes the best that is left (CBaseCombatCharacter::SwitchToNextBestWeapon).
+function E.next_weapon(ply)
+	local best = next_best(ply, nil)
+	if IsValid(best) then __lemni_select_weapon_raw(ply, best) end
 end
 local function switch_best(W)
 	local ply = W.ply
@@ -2785,8 +2790,7 @@ function __lemni_engine_deploy(ply, w, before)
 	deploy(W)
 	W.P.vmvis = true
 	leave(W, own)
-	local vm = ply:GetViewModel(0)
-	if IsValid(vm) and hook and hook.Run then hook.Run("OnViewModelChanged", vm, nil, vm:GetModel()) end
+	E.view_changed(ply:GetViewModel(0))
 	return true
 end
 
@@ -3030,16 +3034,27 @@ function __lemni_engine_equip(w, ply, noammo)
 	elseif D.def1 > D.clip1 then
 		w:SetClip1(D.clip1)
 		if a1 > 0 then ply:GiveAmmo(D.def1 - D.clip1, a1, true) end
-	else
-		w:SetClip1(D.def1)
 	end
 	if D.clip2 == -1 then
 		if D.def2 > 0 and a2 > 0 then ply:GiveAmmo(D.def2, a2, true) end
 	elseif D.def2 > D.clip2 then
 		w:SetClip2(D.clip2)
 		if a2 > 0 then ply:GiveAmmo(D.def2 - D.clip2, a2, true) end
-	else
-		w:SetClip2(D.def2)
 	end
+end
+-- Their default ammunition is in them from the start.
+function E.full_clip(w)
+	ensure_defs()
+	E.setint(IDX[w], "loadweapon", 1)
+	if not engine_w(w) then return end
+	local D = DEF[CLASSES[w]]
+	w:SetClip1(D.clip1 == -1 and -1 or D.def1)
+	w:SetClip2(D.clip2 == -1 and -1 or D.def2)
+end
+-- What a weapon without a magazine gives to somebody who has one like it.
+function E.clipless_ammo(w, slot)
+	local D, t = wdef(w), I.TABLES[w]
+	local info = t and (slot == 1 and t.Primary or slot == 2 and t.Secondary)
+	return D and tonumber(slot == 1 and D.def1 or slot == 2 and D.def2) or info and tonumber(info.DefaultClip) or 0
 end
 

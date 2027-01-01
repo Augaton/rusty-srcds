@@ -139,6 +139,15 @@ MC.prop_physics = PHYSPROP
 MC.prop_physics_override = PHYSPROP
 MC.prop_physics_multiplayer = PHYSPROP
 MC.prop_physics_respawnable = PHYSPROP
+-- A ball of 12 units whatever its model is (CPhysSphere).
+MC.prop_sphere = { input = PHYSPROP.input, brushphys = false, init = function(e)
+	e:SetCollisionBounds(Vector(-12, -12, -12), Vector(12, 12, 12))
+	e:PhysicsInitSphere(12, "default")
+	e:SetSolid(2)
+	e:SetMoveType(6)
+	local ph = e:GetPhysicsObject()
+	if IsValid(ph) then ph:SetMass(1) ph:SetDamping(0.1, 0.1) ph:EnableDrag(false) ph:Wake() end
+end }
 
 local PDOOR = { input = {} }
 local DOOR_CLOSED, DOOR_OPENING, DOOR_OPEN, DOOR_CLOSING, DOOR_AJAR = 0, 1, 2, 3, 4
@@ -451,57 +460,53 @@ local function ground_weapon(e)
 	setprop(e, "m_triggerBloat", 36)
 	if getprop(e, "m_nSolidType", 0) == 0 then setprop(e, "m_nSolidType", 2) end
 end
+-- A weapon that lies somewhere (CBaseCombatWeapon::FallInit): its body, what it collides with and what picks it up.
+-- `still`: it has no body yet.
+function E.weapon_falls(e, still)
+	ground_weapon(e)
+	e:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+	addfx(e, EF_BONEMERGE_FASTCULL)
+	if still or not e.PhysicsInit then return end
+	local flags = e:GetSolidFlags()
+	e:PhysicsInit(6)
+	e:SetSolidFlags(flags)
+	local ph = e:GetPhysicsObject()
+	if IsValid(ph) then ph:Wake() end
+end
 local WEAPON = { input = {} }
 WEAPON.init = function(e, s, kv)
 	s.mapweapon = kv.origin ~= nil
 	s.home = e:GetPos()
 	s.homeang = e:GetAngles()
-	local m = e:GetModel()
-	if (not m or m == "") and WORLD_MODELS[CLASSES[e]] then e:SetModel(WORLD_MODELS[CLASSES[e]]) end
-	ground_weapon(e)
-	if not isvalid(e:GetOwner()) then
-		e:SetCollisionGroup(COLLISION_GROUP_WEAPON)
-		addfx(e, EF_BONEMERGE_FASTCULL)
-	end
-	if not isvalid(e:GetOwner()) then
-		if e:GetSolid() == 0 then e:SetSolid(6) end
-		if not hasf(s, 1) and e.PhysicsInit then
-			local flags = e:GetSolidFlags()
-			e:PhysicsInit(6)
-			e:SetSolidFlags(flags)
-			local ph = e:GetPhysicsObject()
-			if IsValid(ph) then ph:Wake() end
-		end
-	end
+	if (getprop(e, "m_nModelIndex", 0) or 0) == 0 and WORLD_MODELS[CLASSES[e]] then e:SetModel(WORLD_MODELS[CLASSES[e]]) end
+	E.full_clip(e)
+	if isvalid(e:GetOwner()) then ground_weapon(e) return end
+	if e:GetSolid() == 0 then e:SetSolid(6) end
+	E.weapon_falls(e, hasf(s, 1))
 end
 WEAPON.input.hideweapon = function(e) addfx(e, EF_NODRAW) end
 local function weapon_touch(w, p)
-	if not isvalid(w) or not isvalid(p) or not p:Alive() then return end
+	if not isvalid(w) or not isvalid(p) or not p:Alive() or w:IsMarkedForDeletion() then return end
 	if isvalid(w:GetOwner()) then return end
 	local s = state(w)
 	if s.pickup_after and now() < s.pickup_after then return end
 	if not s.groundweapon then return end
 	if band(getprop(w, "m_usSolidFlags", 0), FSOLID_TRIGGER) == 0 then return end
-	if hook.Run("PlayerCanPickupWeapon", p, w) == false then return end
+	if hook.Run("PlayerCanPickupWeapon", p, w) == false or not isvalid(w) then return end
 	local cls = w:GetClass()
 	local respawn = s.mapweapon and not s.dropped
 	if p:HasWeapon(cls) then
-		local id1 = w.GetPrimaryAmmoType and w:GetPrimaryAmmoType() or -1
-		local c1 = w.Clip1 and w:Clip1() or 0
-		local gave = false
-		if id1 and id1 > 0 then
-			local amt = (c1 and c1 > 0) and c1 or ((TABLES[w] and TABLES[w].Primary and TABLES[w].Primary.DefaultClip) or 0)
-			if amt and amt > 0 and p:GetAmmoCount(id1) < game.GetAmmoMax(id1) then p:GiveAmmo(amt, id1) gave = true end
-		end
-		if not gave then return end
+		if not E.take_ammo(p, w) then return end
+		call_ent(w, "EquipAmmo", p)
+		if not isvalid(w) or w:Clip1() > 0 then return end
 		if respawn then
 			local ne = ents.Create(cls)
 			if isvalid(ne) then ne:SetPos(s.home) ne:SetAngles(s.homeang) ne:SetKeyValue("origin", format("%g %g %g", s.home.x, s.home.y, s.home.z)) timer.Simple(item_respawn_time() * 2 / 3, function() if isvalid(ne) then ne:Spawn() end end) end
 		end
-		w:Remove()
+		E.util_remove(w)
 		return
 	end
-	if not __lemni_pickup_weapon(p, w) then return end
+	if not E.take_weapon(p, w) then return end
 	if respawn then
 		local home, homeang, round = s.home, s.homeang, CLEANUPS
 		timer.Simple(20, function()
@@ -521,17 +526,6 @@ end
 __lemni_weapon_touch = weapon_touch
 table.insert(MC.__prefix, { "weapon_", WEAPON })
 MC.weapon_striderbuster = { init = function(e) if (e:GetModel() or "") == "" then e:SetModel("models/magnusson_device.mdl") end end }
-local base_wspawn = EntityMeta.Spawn
-function EntityMeta:Spawn()
-	base_wspawn(self)
-	if IsValid(self) and self:IsWeapon() and not isvalid(self:GetOwner()) then
-		local s = state(self)
-		if not s.groundweapon and not s.wsetup then
-			s.wsetup = true
-			timer.Simple(0, function() if isvalid(self) and not isvalid(self:GetOwner()) then ground_weapon(self) end end)
-		end
-	end
-end
 
 function __lemni_mark_dropped_weapon(w, delay)
 	local s = state(w)
@@ -541,13 +535,6 @@ function __lemni_mark_dropped_weapon(w, delay)
 	ground_weapon(w)
 end
 
-local base_drop = PlayerMeta.DropWeapon
-function PlayerMeta:DropWeapon(w, target, vel)
-	w = w or self:GetActiveWeapon()
-	if not isvalid(w) then return end
-	base_drop(self, w, target, vel)
-	if isvalid(w) then __lemni_mark_dropped_weapon(w, 1) end
-end
 
 local EQUIP = { input = {} }
 local function equip_player(e, s, p)

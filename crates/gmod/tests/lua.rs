@@ -5410,3 +5410,81 @@ fn small_library_functions_follow_stock() {
         "#,
     );
 }
+
+/// Our Lua and the engine share one table of functions. A function of ours that takes the name of one of the engine replaces it
+/// without a word: kicking a player once pushed an NPC.
+#[test]
+fn no_library_takes_the_name_of_an_engine_function() {
+    // These call the function that they replace.
+    const WRAPPED: &[&str] = &["effect", "get", "list", "pvs", "setbool", "setint", "setnum", "setvec", "sound", "trace_n"];
+    fn files(dir: &std::path::Path, ext: &str, out: &mut Vec<String>) {
+        for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()) {
+            if f.is_dir() {
+                files(&f, ext, out);
+            } else if f.extension().is_some_and(|x| x == ext) {
+                out.push(String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned());
+            }
+        }
+    }
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut rust, mut lua) = (Vec::new(), Vec::new());
+    files(&src, "rs", &mut rust);
+    files(&src, "lua", &mut lua);
+    let word = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("").to_string();
+    let engine: std::collections::HashSet<String> = rust.iter().flat_map(|s| s.split("e.set(").skip(1)).filter_map(|s| s.trim_start().strip_prefix('"').map(word)).collect();
+    assert!(engine.contains("kick") && engine.contains("remove"));
+    for text in &lua {
+        for line in text.lines() {
+            for (at, _) in line.match_indices("E.").filter(|(at, _)| !line[..*at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')) {
+                let name = word(&line[at + 2..]);
+                let (before, after) = (line[..at].trim_end().trim_end_matches("__lemni_int."), line[at + 2 + name.len()..].trim_start());
+                let given = before.ends_with("function") || after.starts_with('=') && !after.starts_with("==") && !before.ends_with("local");
+                assert!(!given || !engine.contains(&name) || WRAPPED.contains(&name.as_str()), "{line}");
+            }
+        }
+    }
+}
+
+/// The order in which a weapon, its owner and the hooks learn what happens, recorded on the stock server.
+#[test]
+fn the_events_of_a_weapon_come_in_the_order_of_stock() {
+    let _alone = alone();
+    let e = env("weapon_events", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_player_gone"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, E, seen, active = __lemni_int, __lemni_int.E, {}, NULL
+        owner = NULL
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        function told(event) seen[#seen + 1] = event .. (owner == ply and " held" or " free") end
+        function events() local s = table.concat(seen, ", ") seen = {} return s end
+        ply = FAKE({ IsPlayer = function() return true end, GetActiveWeapon = function() return active end })
+        gun = FAKE({ IsPlayer = function() return false end, IsWeapon = function() return true end, GetOwner = function() return owner end, Clip1 = function() return 3 end, Clip2 = function() return -1 end })
+        gun.SetPos, gun.SetAngles, gun.GetPhysicsObject = function() end, function() end, function() return NULL end
+        gun.SetClip1 = function(_, n) told("magazine " .. n) end
+        for i, e in pairs({ [1] = ply, [300] = gun }) do I.IDX[e], I.SERIAL[e], I.TABLES[e] = i, 1, {} end
+        I.SCRIPTED[300] = gun
+        for _, name in ipairs({ "OwnerChanged", "Equip", "OnDrop", "Holster", "OnRemove" }) do I.TABLES[gun][name] = function(_, who) told(name .. (who == ply and " by" or "")) end end
+        hook = { Call = function(event) told(event) end }
+        E.SERP, E.serial = nil, function() return 1 end
+        E.weapon_falls = function() told("falls") end
+        E.setint = function(_, key, v)
+            if key == "give" then owner, active = ply, gun elseif key == "activeweapon" and v == -1 then active = NULL end
+            return true
+        end
+        "#,
+    );
+    ienv.set("__lemni_mark_dropped_weapon", e.rt.lua.load("return function() end").eval::<mlua::Function>().unwrap()).unwrap();
+    ienv.set("__lemni_should_autoswitch", e.rt.lua.load("return function() return false end").eval::<mlua::Function>().unwrap()).unwrap();
+    for (what, seen) in [
+        ("__lemni_int.E.take_weapon(ply, gun)", "WeaponEquip free, OwnerChanged held, Equip by held"),
+        ("owner = NULL __lemni_int.E.take_weapon(ply, gun, true)", "WeaponEquip free, OwnerChanged held, Equip by held, magazine 0 held"),
+        ("owner = NULL __lemni_int.E.drop_weapon(gun, ply, Vector(), Angle(), Vector(), 1)", "falls free, OwnerChanged free, PlayerDroppedWeapon free, OnDrop by free"),
+        ("owner = ply __lemni_player_gone(ply, { ply, gun })", "Holster held, EntityRemoved held, OnRemove held, EntityRemoved held"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("{what} return events()")), seen, "{what}");
+    }
+}

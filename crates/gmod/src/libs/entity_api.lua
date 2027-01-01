@@ -1437,9 +1437,12 @@ function EntityMeta:Weapon_SetActivity(act, dur)
 	state(self).wepact = { act = act, untilt = CurTime() + (tonumber(dur) or 0) }
 end
 function EntityMeta:SetWeaponModel(model, wep)
-	local w = IsEntity(wep) and IsValid(wep) and wep or (self.GetActiveWeapon and self:GetActiveWeapon())
-	local wi = w and ix(w)
-	if wi then E.setstr(wi, "weaponmodels", "|" .. tostring(model or "")) end
+	-- Without a weapon, the view model shows nothing.
+	if self:GetClass() ~= "predicted_viewmodel" then return end
+	local w = IsValid(wep) and ix(wep) or -1
+	E.setint(ix(self), "handle:m_hWeapon", w)
+	if w >= 0 and tostring(model or "") ~= "" then self:SetModel(tostring(model)) else E.setint(ix(self), "prop:m_nModelIndex", 0) end
+	if w >= 0 then E.view_changed(self) end
 end
 
 local LOOPS = setmetatable({}, { __mode = "k" })

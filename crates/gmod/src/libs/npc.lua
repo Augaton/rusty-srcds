@@ -1819,7 +1819,7 @@ end
 
 -- What gives a speed to an NPC that walks, a script or the gravity gun: it does not walk until it has lost it.
 -- `loose`: it leaves the ground at once, where its feet would brake it.
-function E.kick(st, v, loose)
+function E.npc_throw(st, v, loose)
 	if not st.kick then
 		local now = CurTime()
 		if st.moving or not st.vel then st.vel, st.step_last, st.step_at = V(0, 0, 0), now, now + 0.1 end
@@ -3088,27 +3088,32 @@ function E.npc_hold(st, w, wd)
 	st.next_fire, st.burst_left = CurTime() + 0.5, nil
 end
 
-local function drop_weapon(st, w, vel)
+local drop_weapon
+do
+-- Where the hand of an NPC holds the weapon: on the first bone that both have (CBaseCombatCharacter::Weapon_Drop).
+-- To call once the weapon no longer follows anybody: it goes to the origin of the world.
+local function hand_place(e, w)
+	w:SetPos(V(0, 0, 0))
+	w:SetAngles(A(0, 0, 0))
+	for b = 0, (w:GetBoneCount() or 0) - 1 do
+		local name = w:GetBoneName(b)
+		local o = name and e:LookupBone(name)
+		local hand, root = o and e:GetBoneMatrix(o), o and w:GetBoneMatrix(b)
+		if hand and root and root:Invert() then
+			hand = hand * root
+			return hand:GetTranslation(), hand:GetAngles()
+		end
+	end
+end
+drop_weapon = function(st, w, vel, target)
 	w = w or st.weapon
 	if not IsValid(w) then return end
-	local wi = IDX[w]
-	local e = st.e
-	local pos = e:GetPos()
+	local wi, e = IDX[w], st.e
 	E.setint(wi, "parent", -1)
 	E.setint(wi, "effects", 0)
 	E.setint(wi, "handle:m_hOwner", -1)
 	w:SetOwner(NULL)
 	setpropi(wi, "m_iState", 0)
-	w:SetPos(V(pos.x, pos.y, pos.z + (st.eye or 40) - 20) + fwd_of(st.yaw) * 10)
-	w:SetAngles(A(0, st.yaw, 0))
-	w:SetCollisionGroup(11)
-	w:SetSolid(6)
-	w:RemoveSolidFlags(4)
-	w:SetMoveType(6)
-	E.setint(wi, "physinit_model", 1)
-	if __lemni_phys_reset then __lemni_phys_reset(w) end
-	local ph = w:GetPhysicsObject()
-	if IsValid(ph) and vel then ph:SetVelocity(vel) end
 	E.npc_weps_sent(st)
 	if w == st.weapon then
 		E.setint(st.idx, "handle:m_hActiveWeapon", -1)
@@ -3118,8 +3123,21 @@ local function drop_weapon(st, w, vel)
 		st.melee = st.def.melee
 		st.actkey = nil
 	end
-	if __lemni_mark_dropped_weapon then __lemni_mark_dropped_weapon(w, 0) end
-	call_ent(w, "OnDrop")
+	-- It gives full magazines, but only what kills two like itself with a submachine gun.
+	local t = TABLES[w]
+	if not t or not t.Primary then
+		E.full_clip(w)
+		local dmg = w:GetClass() == "weapon_smg1" and cvnum("sk_plr_dmg_smg1", 4) or 0
+		if dmg > 0 then w:SetClip1(floor(e:GetMaxHealth() / dmg * 2)) end
+	else
+		if (tonumber(t.Primary.ClipSize) or -1) >= 0 then w:SetClip1(tonumber(t.Primary.DefaultClip) or 0) end
+		if t.Secondary and (tonumber(t.Secondary.ClipSize) or -1) >= 0 then w:SetClip2(tonumber(t.Secondary.DefaultClip) or 0) end
+	end
+	local pos, ang = hand_place(e, w)
+	if not pos then pos, ang = e:GetPos() + V(0, 0, (st.eye or 40) - 20) + fwd_of(st.yaw) * 10, A(0, st.yaw, 0) end
+	vel = vel or target and E.toss(e, pos, target) or e:GetForward() * random(64, 128)
+	E.drop_weapon(w, e, pos, ang, vel, 0)
+end
 end
 
 local function weapon_def_for(w, class)
@@ -3135,19 +3153,13 @@ local function weapon_def_for(w, class)
 	return d
 end
 
-local function npc_give(st, class)
-	local e = st.e
-	local w = ents.Create(class)
-	if not IsValid(w) then return NULL end
-	if not w:IsWeapon() then w:Remove() return NULL end
-	for _, o in ipairs(E.npc_weps(st)) do if o:GetClass() == class then o:Remove() end end
-	local wi = IDX[w]
-	local ei = st.idx
+function E.npc_take(st, w)
+	local e, class = st.e, w:GetClass()
+	for _, o in ipairs(E.npc_weps(st)) do if o ~= w and o:GetClass() == class then o:Remove() end end
+	local wi, ei, t = IDX[w], st.idx, TABLES[w]
 	w:SetOwner(e)
-	w:SetPos(e:GetPos())
-	w:Spawn()
 	local wd = weapon_def_for(w, class)
-	local wm = wd.model or (TABLES[w] and TABLES[w].WorldModel)
+	local wm = wd.model or (t and t.WorldModel)
 	if wm and wm ~= "" then
 		w:SetModel(wm)
 		setpropi(wi, "m_iWorldModelIndex", util.PrecacheModel(wm) or 0)
@@ -3156,29 +3168,46 @@ local function npc_give(st, class)
 	E.setint(wi, "handle:m_hOwner", ei)
 	E.setint(wi, "effects", EF_BONEMERGE + EF_BONEMERGE_FASTCULL)
 	w:SetMoveType(0)
-	w:SetSolid(0)
-	w:AddSolidFlags(4)
+	if w:GetSolid() == 0 then w:SetSolid(2) end
+	w:SetSolidFlags(132) -- FSOLID_NOT_SOLID and FSOLID_USE_TRIGGER_BOUNDS
 	w:SetCollisionGroup(11)
 	E.setint(wi, "parent", ei)
 	setpropi(wi, "m_iParentAttachment", 0)
-	w:SetClip1(wd.clip or -1)
+	E.first_ammo(w, e)
+	if not t or not t.Primary then w:SetClip1(wd.clip or -1) end
 	table.insert(E.npc_weps(st), w)
 	E.npc_weps_sent(st)
 	E.npc_hold(st, w, wd)
+	return wd
+end
+-- It has the weapon in hand: what the weapon may have changed in Equip counts, such as its hold type, its clip or its bursts.
+function E.npc_equipped(st, w)
+	local e = st.e
 	call_ent(w, "Equip", e)
-	if SCRIPTED[wi] then
-		-- The weapon learns its owner, and may then change its hold type, its clip or its bursts.
-		call_ent(w, "OwnerChanged")
-		if not IsValid(w) or st.weapon ~= w then return IsValid(w) and w or NULL end
-		wd = weapon_def_for(w, class)
+	if not IsValid(w) or st.weapon ~= w then return IsValid(w) and w or NULL end
+	if SCRIPTED[IDX[w]] then
+		local wd = weapon_def_for(w, w:GetClass())
 		E.npc_gun(st, wd)
-		w:SetClip1(w:GetMaxClip1() > 0 and w:GetMaxClip1() or wd.clip)
-		st.clip = w:Clip1()
+		if w:GetMaxClip1() <= 0 then w:SetClip1(wd.clip) elseif w:Clip1() <= 0 then w:SetClip1(w:GetMaxClip1()) end
 	end
+	st.clip = w:Clip1()
 	call_ent(w, "OnNPCEquip")
-	hook.Run("WeaponEquip", w, e)
 	if st.scripted then call_ent(e, "OnActiveWeaponChanged", NULL, w) end
-	return w
+	return IsValid(w) and w or NULL
+end
+local function npc_give(st, class)
+	local e = st.e
+	local w = ents.Create(class)
+	if not IsValid(w) then return NULL end
+	if not w:IsWeapon() then w:Remove() return NULL end
+	-- The weapon knows its owner before Initialize, as on stock.
+	w:SetOwner(e)
+	w:SetPos(e:GetPos())
+	call_ent(w, "OwnerChanged")
+	if IsValid(w) then w:Spawn() end
+	if not IsValid(w) then return NULL end
+	E.npc_take(st, w)
+	return E.npc_equipped(st, w)
 end
 
 local function become_ragdoll(st, e, dmg, electric)
@@ -3219,7 +3248,10 @@ local function npc_die(st, dmg)
 	end
 	if IsValid(st.weapon) then
 		local w = st.weapon
-		if e:HasSpawnFlags(8192) then w:Remove() else drop_weapon(st, w, st.vel) end
+		if e:HasSpawnFlags(8192) then w:Remove() else
+			local ph = e:GetPhysicsObject()
+			drop_weapon(st, w, dmg and E.death_push(e, dmg) / (IsValid(ph) and max(ph:GetMass(), 1) or 85) or V(0, 0, 0))
+		end
 		if dissolve and IsValid(w) then w:Dissolve(dissolve, 0, V(0, 0, 0)) end
 	end
 	for _, w in ipairs(E.npc_weps(st)) do w:Remove() end
@@ -3937,7 +3969,7 @@ end
 local function take_given(st)
 	local v = st.given
 	st.given = nil
-	E.kick(st, v * (1 + 0.5 * E.TICK))
+	E.npc_throw(st, v * (1 + 0.5 * E.TICK))
 end
 
 local function npc_tick(st, now, dt)
@@ -4317,13 +4349,15 @@ function NPCMeta:GetActiveWeapon() local st = npc_st(self) return st and IsValid
 function NPCMeta:GetWeapons() local st = npc_st(self) return st and { unpack(E.npc_weps(st)) } or {} end
 function NPCMeta:GetWeapon(class) for _, w in ipairs(self:GetWeapons()) do if w:GetClass() == class then return w end end return NULL end
 function NPCMeta:Give(class) local st = npc_st(self) if not st then return NULL end return npc_give(st, tostring(class or "")) end
-function NPCMeta:DropWeapon(w, target, vel) local st = npc_st(self) if st then drop_weapon(st, w, vel) end end
+function NPCMeta:DropWeapon(w, target, vel) local st = npc_st(self) if st then drop_weapon(st, w, vel and V(vel.x, vel.y, vel.z), target) end end
 function NPCMeta:PickupWeapon(w)
 	local st = npc_st(self)
-	if not st or not IsValid(w) then return false end
-	local c = w:GetClass()
-	w:Remove()
-	return IsValid(npc_give(st, c))
+	if not st or not IsValid(w) or not w:IsWeapon() or w:IsMarkedForDeletion() then return false end
+	local o = w:GetOwner()
+	if IsValid(o) and w:GetParent() == o then return false end
+	E.npc_take(st, w)
+	call_ent(w, "OwnerChanged")
+	return IsValid(w) and IsValid(E.npc_equipped(st, w))
 end
 function NPCMeta:SelectWeapon(class)
 	local st = npc_st(self)
@@ -4723,7 +4757,7 @@ end
 function E.npc_goes(e, v)
 	local st = walker(e)
 	if not st then return e:IsNPC() end
-	if not st.kick then E.kick(st, v) end
+	if not st.kick then E.npc_throw(st, v) end
 	st.vel = V(v.x, v.y, v.z)
 	return true
 end

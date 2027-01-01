@@ -35,7 +35,7 @@ pub fn engine_weapon(class: &str) -> Option<EngineWeapon> {
         "weapon_bugbait" => w("models/weapons/c_bugbait.mdl", "models/weapons/w_bugbait.mdl", -1, -1, -1, -1),
         "weapon_physcannon" => w("models/weapons/c_physcannon.mdl", "models/weapons/w_physics.mdl", -1, -1, -1, -1),
         "weapon_physgun" => EngineWeapon { skin: 1, ..w("models/weapons/c_superphyscannon.mdl", "models/weapons/w_physics.mdl", -1, -1, -1, -1) },
-        "weapon_alyxgun" => w("models/weapons/w_alyx_gun.mdl", "models/weapons/w_alyx_gun.mdl", 3, -1, 30, -1),
+        "weapon_alyxgun" => w("models/weapons/w_alyx_gun.mdl", "models/weapons/w_alyx_gun.mdl", 12, -1, 30, -1),
         "weapon_annabelle" => w("models/weapons/w_annabelle.mdl", "models/weapons/w_annabelle.mdl", 5, -1, 2, -1),
         _ => return None,
     })
@@ -157,6 +157,16 @@ impl Game {
         (0, 0)
     }
 
+    /// The ammunition types and the magazines that an engine weapon has from the start, whoever holds it.
+    pub fn load_weapon(&mut self, w: usize) {
+        let Some(ew) = engine_weapon(&self.classname(w)) else { return };
+        if geti(self, w, "m_iPrimaryAmmoType") == 0 {
+            for (k, v) in [("m_iPrimaryAmmoType", ew.ammo1), ("m_iSecondaryAmmoType", ew.ammo2), ("m_iClip1", ew.clip1 + 1), ("m_iClip2", ew.clip2 + 1)] {
+                self.world.set(w, k, Value::Int(v));
+            }
+        }
+    }
+
     pub fn equip(&mut self, slot: usize, w: usize) -> bool {
         let p = slot + 1;
         if self.world.ents.get(w).map(|e| e.is_none()).unwrap_or(true) || self.world.ents[p].is_none() {
@@ -200,14 +210,7 @@ impl Game {
         } else if wm > 0 {
             self.world.set(w, "m_nModelIndex", Value::Int(wm));
         }
-        if let Some(ew) = engine_weapon(&cls) {
-            if geti(self, w, "m_iPrimaryAmmoType") == 0 {
-                self.world.set(w, "m_iPrimaryAmmoType", Value::Int(ew.ammo1));
-                self.world.set(w, "m_iSecondaryAmmoType", Value::Int(ew.ammo2));
-                self.world.set(w, "m_iClip1", Value::Int(ew.clip1 + 1));
-                self.world.set(w, "m_iClip2", Value::Int(ew.clip2 + 1));
-            }
-        }
+        self.load_weapon(w);
         for k in ["m_iPrimaryAmmoType", "m_iSecondaryAmmoType"] {
             if geti(self, w, k) == 0 {
                 self.world.set(w, k, Value::Int(-1));
@@ -216,16 +219,19 @@ impl Game {
         self.world.set(w, "m_vecOrigin", Value::Vector([0.0; 3]));
         self.world.set(w, "m_angRotation", Value::Vector([0.0; 3]));
         let wh = self.handle(w) as i32;
+        // The list keeps the order of the slots: a weapon takes the first free one, as on stock.
+        let mut place = usize::MAX;
         for i in 0..MAX_WEAPONS {
             let name = format!("m_hMyWeapons.{i:03}");
             let cur = geti(self, p, &name);
             if cur & 0x7f_ffff == EHANDLE_INVALID as i32 || cur == 0 {
                 self.world.set(p, &name, Value::Int(wh));
+                place = i;
                 break;
             }
         }
         if let Some(Some(pl)) = self.players.get_mut(slot) {
-            pl.weapons.push(w);
+            pl.weapons.insert(place.min(pl.weapons.len()), w);
         }
         self.world.hot_bump(p, world::HOT_WGEN);
         true

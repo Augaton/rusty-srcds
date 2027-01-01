@@ -1366,8 +1366,10 @@ function EntityMeta:Spawn()
 		local wm = t.WorldModel
 		if wm and wm ~= "" then
 			E.setstr(i, "weaponmodels", tostring(t.ViewModel or "") .. "|" .. tostring(wm))
-			if (self:GetModel() or "") == "" then self:SetModel(wm) end
+			self:SetModel(wm)
 		end
+		s.worldmodel = wm or ""
+		E.weapon_falls(self)
 	end
 	if SCRIPTED[i or -1] and not self:IsWeapon() then
 		local t = TABLES[self]
@@ -1611,6 +1613,40 @@ function EntityMeta:Remove()
 	local p = E.RMPEND
 	p[#p + 1] = self
 end
+-- Who listens learns that the entity goes, once.
+function E.tell_removed(self)
+	local s = state(self)
+	if s.told then return end
+	s.told = true
+	call_ent(self, "OnRemove", false)
+	__lemni_hrun("EntityRemoved", self, false)
+end
+-- What the engine removes itself (UTIL_Remove) is announced at once, and goes at the end of the tick like the rest.
+function E.util_remove(self)
+	if not valid(self) then return end
+	local s = state(self)
+	local removing = s.removing
+	s.removing = true
+	E.tell_removed(self)
+	s.removing = removing
+	self:Remove()
+end
+-- What goes with an entity: what DeleteOnRemove named, and its children.
+function E.take_along(self, i, s)
+	local dor = s.dor
+	if dor then
+		s.dor = nil
+		for _, e in ipairs(dor) do if IsValid(e) then e:Remove() end end
+	end
+	local kids = E.CHILDREN[i]
+	if kids then
+		E.CHILDREN[i] = nil
+		for c in pairs(kids) do
+			local ci = IDX[c]
+			if ci and ci > 0 and valid(c) and not c:IsPlayer() and E.get(ci, "parent") == i then c:Remove() end
+		end
+	end
+end
 function __lemni_remove_now(self)
 	local i = IDX[self]
 	if not i or i <= 0 or not valid(self) then return end
@@ -1619,13 +1655,8 @@ function __lemni_remove_now(self)
 	local detached = s.removing
 	s.removing = true
 	s.removed = true
-	call_ent(self, "OnRemove")
-	__lemni_hrun("EntityRemoved", self, false)
-	local dor = s.dor
-	if dor then
-		s.dor = nil
-		for _, e in ipairs(dor) do if IsValid(e) then e:Remove() end end
-	end
+	E.tell_removed(self)
+	E.take_along(self, i, s)
 	SCRIPTED[i] = nil
 	THINK_NEXT[i] = nil
 	local q = E.RMQ
@@ -1633,12 +1664,23 @@ function __lemni_remove_now(self)
 	q[#q + 1] = SERIAL[self]
 	q[#q + 1] = self
 	if not detached and E.c_physvalid and E.c_physvalid(i) ~= 0 then E.setint(i, "phys_detach", 1) end
-	local kids = E.CHILDREN[i]
-	if kids then
-		E.CHILDREN[i] = nil
-		for c in pairs(kids) do
-			local ci = IDX[c]
-			if ci and ci > 0 and valid(c) and not c:IsPlayer() and E.get(ci, "parent") == i then c:Remove() end
+end
+-- Somebody left: what they held is put away, then all that goes with them is announced, in the order of stock: the view
+-- models, the hands, the player and the weapons. The engine removes them right after.
+function __lemni_player_gone(ply, gone)
+	local w = ply:GetActiveWeapon()
+	if IsValid(w) then
+		call_ent(w, "Holster", NULL)
+		E.setint(IDX[ply], "activeweapon", -1)
+	end
+	for _, e in ipairs(gone) do
+		if valid(e) then
+			if e:IsPlayer() then
+				__lemni_hrun("EntityRemoved", e, false)
+				E.take_along(e, IDX[e], state(e))
+			else
+				__lemni_remove_now(e)
+			end
 		end
 	end
 end
@@ -2085,6 +2127,67 @@ function PlayerMeta:SwitchToDefaultWeapon()
 	if def and def ~= "" and self:HasWeapon(def) then self:SelectWeapon(def) end
 end
 
+do
+-- What a weapon brings the first time somebody takes it: a full magazine, and the rest of its ammunition in reserve.
+local function first_ammo(w, ply, noAmmo)
+	local t, s = TABLES[w], state(w)
+	local load_default = s.load_default_ammo
+	s.load_default_ammo = nil
+	for slot, info in ipairs({ t and t.Primary or false, t and t.Secondary or false }) do
+		if info then
+			local id = E.swep_ammo_type(IDX[w], slot, info)
+			if not noAmmo and load_default and load_default[slot] then
+				local size = tonumber(info.ClipSize) or -1
+				local default = tonumber(info.DefaultClip) or -1
+				local reserve = default
+				if size >= 0 then
+					local clip = math.min(default, size)
+					if slot == 1 then w:SetClip1(clip) else w:SetClip2(clip) end
+					reserve = default - clip
+				end
+				if id > 0 and reserve > 0 and ply:IsPlayer() then ply:GiveAmmo(reserve, id, true) end
+			end
+		end
+	end
+	if ply:IsPlayer() and __lemni_engine_equip then __lemni_engine_equip(w, ply, noAmmo) end
+end
+E.first_ammo = first_ammo
+
+-- `ply` takes the weapon (CBaseCombatCharacter::Weapon_Equip). Its owner changes before Equip.
+function E.take_weapon(ply, w, noAmmo)
+	__lemni_prun("WeaponEquip", w, ply)
+	if not IsValid(ply) or not IsValid(w) or not E.setint(IDX[ply], "give", IDX[w]) then return false end
+	first_ammo(w, ply, noAmmo)
+	call_ent(w, "OwnerChanged")
+	if IsValid(w) then call_ent(w, "Equip", ply) end
+	if not IsValid(w) or not IsValid(ply) or w:GetOwner() ~= ply then return true end
+	local cur = ply:GetActiveWeapon()
+	if not IsValid(cur) or (__lemni_should_autoswitch and __lemni_should_autoswitch(cur, w)) then __lemni_select_weapon_raw(ply, w) end
+	if noAmmo and IsValid(w) and SCRIPTED[IDX[w]] then
+		if w:Clip1() >= 0 then w:SetClip1(0) end
+		if w:Clip2() >= 0 then w:SetClip2(0) end
+	end
+	return true
+end
+-- Its ammunition goes to somebody who already has one like it. What does not fit stays in the magazine.
+function E.take_ammo(ply, w)
+	local took = false
+	for slot = 1, 2 do
+		local id = slot == 1 and w:GetPrimaryAmmoType() or w:GetSecondaryAmmoType()
+		if slot == 2 and id == w:GetPrimaryAmmoType() then id = -1 end
+		local clip = slot == 1 and w:Clip1() or w:Clip2()
+		local n = clip >= 0 and clip or E.clipless_ammo(w, slot)
+		if id and id > 0 and n > 0 then
+			local got = ply:GiveAmmo(n, id)
+			if got > 0 then
+				took = true
+				if clip > 0 then if slot == 1 then w:SetClip1(clip - got) else w:SetClip2(clip - got) end end
+			end
+		end
+	end
+	return took
+end
+
 function PlayerMeta:Give(class, noAmmo)
 	local i = eidx(self)
 	if not i then return NULL end
@@ -2097,104 +2200,99 @@ function PlayerMeta:Give(class, noAmmo)
 	local t = TABLES[w]
 	if t and (t.ViewModel or t.WorldModel) then
 		E.setstr(IDX[w], "weaponmodels", tostring(t.ViewModel or "") .. "|" .. tostring(t.WorldModel or ""))
-		if t.WorldModel and t.WorldModel ~= "" then w:SetModel(t.WorldModel) end
 	end
 	w:SetPos(self:GetPos())
 	w:Spawn()
-	if not w:IsWeapon() then return w end
-	if __lemni_prun("PlayerCanPickupWeapon", self, w) == false then w:Remove() return NULL end
-	__lemni_prun("WeaponEquip", w, self)
+	if not IsValid(w) or not w:IsWeapon() then return w end
+	-- A refused weapon is still returned, but goes at the end of the tick.
+	if __lemni_prun("PlayerCanPickupWeapon", self, w) == false then if IsValid(w) then E.util_remove(w) end return w end
 	if not IsValid(w) then return NULL end
-	if not E.setint(i, "give", IDX[w]) then w:Remove() return NULL end
-	if t then
-		local s = state(w)
-		local load_default = s.load_default_ammo
-		s.load_default_ammo = nil
-		for slot, info in ipairs({ t.Primary or false, t.Secondary or false }) do
-			if info then
-				local id = E.swep_ammo_type(IDX[w], slot, info)
-				if not noAmmo and load_default and load_default[slot] then
-					local size = tonumber(info.ClipSize) or -1
-					local default = tonumber(info.DefaultClip) or -1
-					local reserve = default
-					if size >= 0 then
-						local clip = math.min(default, size)
-						if slot == 1 then w:SetClip1(clip) else w:SetClip2(clip) end
-						reserve = default - clip
-					end
-					if id > 0 and reserve > 0 then self:GiveAmmo(reserve, id, true) end
-				end
-			end
-		end
-	end
-	if __lemni_engine_equip then __lemni_engine_equip(w, self, noAmmo) end
-	call_ent(w, "Equip", self)
-	call_ent(w, "OwnerChanged")
-	local cur = self:GetActiveWeapon()
-	if not IsValid(cur) or (__lemni_should_autoswitch and __lemni_should_autoswitch(cur, w)) then __lemni_select_weapon_raw(self, w) end
-	if t and noAmmo then
-		if w:Clip1() >= 0 then w:SetClip1(0) end
-		if w:Clip2() >= 0 then w:SetClip2(0) end
-	end
+	if not E.take_weapon(self, w, noAmmo) then if IsValid(w) then w:Remove() end return NULL end
 	return w
 end
-
-function PlayerMeta:StripWeapon(class)
-	local w = self:GetWeapon(class)
-	if IsValid(w) then
-		E.setint(IDX[self], "strip", IDX[w])
-		w:Remove()
+function PlayerMeta:PickupWeapon(w, ammoOnly)
+	if not IsValid(w) or not w:IsWeapon() then return false end
+	local o = w:GetOwner()
+	if IsValid(o) and w:GetParent() == o then return false end
+	if self:HasWeapon(w:GetClass()) then
+		if not ammoOnly then return false end
+		E.take_ammo(self, w)
+		E.util_remove(w)
+		return true
 	end
+	return not ammoOnly and not w:IsMarkedForDeletion() and E.take_weapon(self, w)
 end
-function PlayerMeta:StripWeapons()
-	for _, w in ipairs(self:GetWeapons()) do
-		E.setint(IDX[self], "strip", IDX[w])
-		w:Remove()
+
+-- The weapon leaves `owner` and falls from `pos` (CBaseCombatCharacter::Weapon_Drop). Who listens sees it already thrown.
+-- Nobody takes it back before `delay` seconds.
+function E.drop_weapon(w, owner, pos, ang, vel, delay)
+	w:SetPos(pos)
+	w:SetAngles(ang)
+	E.weapon_falls(w)
+	__lemni_mark_dropped_weapon(w, delay)
+	local ph = w:GetPhysicsObject()
+	if IsValid(ph) then
+		if vel:LengthSqr() > 160000 then vel = vel:GetNormalized() * 400 end
+		ph:Wake()
+		ph:SetVelocity(vel)
+		ph:AddAngleVelocity(Vector(200, 200, 200))
 	end
+	if IsValid(owner) then call_ent(w, "OwnerChanged") end
+	if IsValid(w) then __lemni_prun("PlayerDroppedWeapon", owner, w) end
+	if IsValid(w) then call_ent(w, "OnDrop", owner) end
+end
+-- How fast to throw something from `a` to fall on `b`, or not at all (VecCheckToss).
+function E.toss(e, a, b)
+	local still = Vector(0, 0, 0)
+	if b.z - a.z > 500 then return still end
+	local g = GetConVarNumber("sv_gravity")
+	local mid = (a + b) * 0.5
+	local tr = util.TraceLine({ start = mid, endpos = mid + Vector(0, 0, 300), mask = MASK_SOLID_BRUSHONLY, filter = e })
+	local z = tr.HitPos.z - (tr.Fraction < 1 and 15 or 0)
+	z = math.min(z, math.max(a.z, b.z) + 0.2 * a:Distance(b))
+	if z < a.z or z < b.z or g <= 0 then return still end
+	local up, down = math.sqrt((z - a.z) * 2 / g), math.sqrt((z - b.z) * 2 / g)
+	if up < 0.1 then return still end
+	local vel = (b - a) / (up + down)
+	vel.z = g * up
+	local top = a + vel * up
+	top.z = z
+	local function free(from, mask) return util.TraceLine({ start = from, endpos = top, mask = bit.band(mask, bit.bnot(8)), filter = e }).Fraction >= 1 end
+	return free(a, MASK_SOLID) and free(b, MASK_SOLID_BRUSHONLY) and vel or still
+end
+
+local function let_go(ply, w, target, vel)
+	local owner = w:GetOwner()
+	E.setint(IDX[IsValid(owner) and owner:IsPlayer() and owner or ply], "strip", IDX[w])
+	local pos = ply:GetShootPos() - Vector(0, 0, 12)
+	if vel then
+		vel = Vector(vel)
+		if vel:LengthSqr() > 160000 then vel = vel:GetNormalized() * 400 end
+	else
+		vel = target and E.toss(ply, pos, target) or ply:GetAimVector() * 400
+	end
+	E.drop_weapon(w, owner, pos, Angle(0, ply:EyeAngles().y, 0), vel, 1)
 end
 function PlayerMeta:DropWeapon(w, target, vel)
 	w = w or self:GetActiveWeapon()
-	if not IsValid(w) then return end
-	E.setint(IDX[self], "strip", IDX[w])
-	call_ent(w, "OnDrop")
-	if not IsValid(w) then return end
-	w:SetPos(self:GetShootPos() + self:GetAimVector() * 32)
-	w:SetCollisionGroup(COLLISION_GROUP_WEAPON or 11)
-	w:PhysicsInit(SOLID_VPHYSICS or 6)
-	local v
-	if vel then
-		v = Vector(vel)
-		if v:Length() > 400 then v = v:GetNormalized() * 400 end
-	elseif target then
-		v = (target - w:WorldSpaceCenter()):GetNormalized() * 400
-	else
-		v = self:GetAimVector() * 400
-	end
-	local ph = w:GetPhysicsObject()
-	if IsValid(ph) then
-		ph:Wake()
-		ph:AddVelocity(v)
-		ph:AddAngleVelocity(Vector(200, 200, 200))
-	else
-		w:SetVelocity(v)
-	end
-	if not IsValid(self:GetActiveWeapon()) then self:SwitchToDefaultWeapon() end
+	if not IsValid(w) or not w:IsWeapon() then return end
+	let_go(self, w, target, vel)
+	if IsValid(self) and not IsValid(self:GetActiveWeapon()) then E.next_weapon(self) end
 end
-function PlayerMeta:DropNamedWeapon(class) self:DropWeapon(self:GetWeapon(class)) end
-function __lemni_pickup_weapon(ply, w)
-	if not IsValid(ply) or not IsValid(w) then return false end
-	__lemni_prun("WeaponEquip", w, ply)
-	if IsValid(ply) and IsValid(w) and E.setint(IDX[ply], "give", IDX[w]) then
-		if __lemni_engine_equip then __lemni_engine_equip(w, ply, false) end
-		call_ent(w, "Equip", ply)
-		return true
-	end
-	return false
+function PlayerMeta:DropNamedWeapon(class, target, vel) self:DropWeapon(self:GetWeapon(class), target, vel) end
+-- A weapon that is taken away is dropped first, and then removed.
+function PlayerMeta:StripWeapon(class)
+	local w = self:GetWeapon(class)
+	if not IsValid(w) then return end
+	self:DropWeapon(w)
+	if IsValid(w) then E.util_remove(w) end
 end
-function PlayerMeta:PickupWeapon(w)
-	if not IsValid(w) then return false end
-	if __lemni_prun("PlayerCanPickupWeapon", self, w) == false then return false end
-	return __lemni_pickup_weapon(self, w)
+function PlayerMeta:StripWeapons()
+	for _, w in ipairs(self:GetWeapons()) do
+		if IsValid(w) then let_go(self, w) end
+		if IsValid(w) then E.util_remove(w) end
+	end
+end
 end
 
 function __lemni_select_weapon(pidx, widx)
@@ -2601,6 +2699,15 @@ function WeaponMeta:SendWeaponAnim(act)
 	if wi and seq and seq >= 0 then E.setnum(wi, "prop:m_flTimeWeaponIdle", CurTime() + (vm:SequenceDuration(seq) or 0)) end
 end
 
+-- Called when a view model shows another weapon. The hook runs only for another model, and gets the new one twice, as on stock.
+function E.view_changed(vm)
+	if not IsValid(vm) then return end
+	local s, m = state(vm), vm:GetModel() or ""
+	if (s.shown or "") == m then return end
+	s.shown = m
+	__lemni_prun("OnViewModelChanged", vm, m, m)
+end
+
 function __lemni_pre_deploy(ply, now, before)
 	if not IsValid(now) or now == before then return end
 	if __lemni_engine_deploy and __lemni_engine_deploy(ply, now, before) then return end
@@ -2634,7 +2741,7 @@ function __lemni_pre_deploy(ply, now, before)
 		if now:GetNextPrimaryFire() < ready then now:SetNextPrimaryFire(ready) end
 		if now:GetNextSecondaryFire() < ready then now:SetNextSecondaryFire(ready) end
 	end
-	__lemni_prun("OnViewModelChanged", vm, nil, vm:GetModel())
+	E.view_changed(vm)
 end
 
 local TQ = {}
@@ -3298,6 +3405,13 @@ E.poisoned = function(ply, amount)
 	timer.Simple(1.95, recover)
 end
 
+-- The force that killed somebody, for what they held: a push of 300 per point of damage when nothing gave one.
+E.death_push = function(e, dmg)
+	local f, from = dmg:GetDamageForce(), dmg:GetInflictor()
+	if f:LengthSqr() > 0 or not IsValid(from) or from == e then return f end
+	return (e:GetPos() - from:GetPos()):GetNormalized() * dmg:GetDamage() * 300
+end
+
 local function player_die(ply, dmg)
 	local i = IDX[ply]
 	if not i or not E.alive_i(i) then return end
@@ -3314,25 +3428,26 @@ local function player_die(ply, dmg)
 		local body = ply:GetRagdollEntity()
 		if IsValid(body) then body:Dissolve(0, 0, Vector(0, 0, 0)) end
 	end
-	local drop = __lemni_prun("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
+	local drop = ply.m_bDropWeapon
 	ply:SetMoveType(MOVETYPE_FLYGRAVITY or 5)
 	ply:RemoveFlags(FL_ONGROUND or 1)
 	if IsValid(active) then
-		if drop then
-			E.setint(i, "strip", IDX[active])
-			active:SetPos(ply:GetPos() + Vector(0, 0, 40))
-		else
-			timer.Simple(engine.TickInterval() * 2, function()
-				if IsValid(active) then
-					local oi = IDX[ply]
-					if oi and IsValid(ply) then E.setint(oi, "strip", IDX[active]) end
-					active:Remove()
-				end
-			end)
+		call_ent(active, "Holster", NULL)
+		if drop and IsValid(active) and TABLES[active] and type(TABLES[active].ShouldDropOnDie) == "function" then drop = call_ent(active, "ShouldDropOnDie") end
+		if not drop and IsValid(active) then
+			E.setint(i, "activeweapon", -1)
+			E.util_remove(active)
 		end
 	end
 	__lemni_hrun("PlayerDeath", ply, inflictor, attacker)
-	if IsValid(active) then __lemni_prun("PlayerSwitchWeapon", ply, active, NULL) end
+	if drop and IsValid(active) and active:GetOwner() == ply then
+		call_ent(active, "Holster", NULL)
+		if IsValid(active) then
+			E.setint(i, "strip", IDX[active])
+			E.drop_weapon(active, ply, ply:GetPos() + Vector(0, 0, 2), Angle(0, ply:EyeAngles().y, 0), E.death_push(ply, dmg) / 85, 1)
+		end
+	end
+	if IsValid(ply) and not ply:Alive() and not IsValid(ply:GetActiveWeapon()) then E.next_weapon(ply) end
 	__lemni_prun("PostPlayerDeath", ply)
 	if ply:Health() < 0 then E.setint(i, "health", 0) end
 	ply.m_flDeathTime = CurTime()
@@ -3510,7 +3625,12 @@ function PlayerMeta:KillSilent()
 	__lemni_prun("PlayerSilentDeath", self)
 	E.setint(i, "health", 0)
 	E.setint(i, "die", 1)
-	for _, w in ipairs(self:GetWeapons()) do E.setint(i, "strip", IDX[w]) w:Remove() end
+	local active = self:GetActiveWeapon()
+	if IsValid(active) then call_ent(active, "Holster", NULL) end
+	for _, w in ipairs(self:GetWeapons()) do
+		E.util_remove(w)
+		E.setint(i, "strip", IDX[w])
+	end
 	self:SetMoveType(MOVETYPE_NONE or 0)
 	self:RemoveFlags(FL_ONGROUND or 1)
 	self:SetNoDraw(false)
@@ -3531,11 +3651,11 @@ function PlayerMeta:GetAbsVelocity() return player_ent_velocity(self) end
 end
 do
 local ent_getmodel = EntityMeta.GetModel
+-- Always the model that the world sees, whatever SetModel gave to it, as on stock.
 function WeaponMeta:GetModel()
-	local o = self:GetOwner()
-	if IsValid(o) and o:IsPlayer() then
-		return string.lower(self:GetWeaponWorldModel() or "")
-	end
+	local s = STATE[self]
+	local m = s and s.worldmodel or self:GetWeaponWorldModel()
+	if m and (m ~= "" or SCRIPTED[IDX[self] or -1]) then return string.lower(m) end
 	return ent_getmodel(self)
 end
 end
@@ -4986,8 +5106,10 @@ end
 local function collide_side(self, other, idx, sign, speed, dt, sa, sb, pos, n, ov, tv, oav, tav, onv, tnv, hs, bone, other_bone)
 	if idx <= 0 or not IsValid(self) then return false end
 	local t = TABLES[self]
-	local has = SCRIPTED[idx] and t ~= nil and type(rawget(t, "PhysicsCollide")) == "function"
-	local cbt = CALLBACKS[self]
+	-- The stock server tells a scripted entity through its method only, and a scripted weapon through its callbacks only.
+	local method = SCRIPTED[idx] and not self:IsWeapon()
+	local has = method and t ~= nil and type(rawget(t, "PhysicsCollide")) == "function"
+	local cbt = not (method and t ~= nil and t.Type == "anim") and CALLBACKS[self]
 	local cbs = cbt and cbt.PhysicsCollide
 	if not has and not cbs then return false end
 	local po = struck_object(self, bone)

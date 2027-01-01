@@ -1963,10 +1963,8 @@ Server Number: {}
     fn fire_player_removed(&mut self, slot: usize) {
         let order = self.game.lock().player_removal_order(slot);
         if let Some(rt) = &self.lua {
-            for i in order {
-                let v = rt.entity_value(i as u32);
-                rt.hook_call("EntityRemoved", v);
-            }
+            let gone: Vec<_> = order.into_iter().map(|i| rt.entity_value(i as u32)).collect();
+            let _ = rt.call_global("__lemni_player_gone", (rt.entity_value(slot as u32 + 1), gone));
         }
     }
 

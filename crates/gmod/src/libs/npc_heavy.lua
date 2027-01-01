@@ -66,7 +66,7 @@ do
 		TRACED[c] = function(dmg, t, _, st)
 			if not st or band(t, DMG_PHYSGUN) == 0 then return end
 			dmg:SetDamage(st.e:GetMaxHealth() / part)
-			if part == 3 and not st.leap then E.kick(st, dmg:GetDamageForce() * 1000, true) end
+			if part == 3 and not st.leap then E.npc_throw(st, dmg:GetDamageForce() * 1000, true) end
 		end
 	end
 	-- It throws an antlion on its back.
@@ -74,7 +74,7 @@ do
 		TRACED[c] = function(dmg, t, _, st)
 			if not st or band(t, DMG_PHYSGUN) == 0 or st.leap then return end
 			if st.onground and st.sched then AI.set_sched(st, "SCHED_ANTLION_FLIP", CurTime()) end
-			E.kick(st, dmg:GetDamageForce() * random(500, 1000) + V(0, 0, 64), true)
+			E.npc_throw(st, dmg:GetDamageForce() * random(500, 1000) + V(0, 0, 64), true)
 		end
 	end
 	E.npc_traced = function(ent, dmg, group)
