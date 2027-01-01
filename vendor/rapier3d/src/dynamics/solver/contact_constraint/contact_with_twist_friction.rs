@@ -55,14 +55,16 @@ pub(crate) struct ContactWithTwistFrictionBuilder<N: ScalarType> {
     /// The pair's restitution coefficient (needed by `update` to recompute the
     /// restitution rhs seed).
     restitution: N,
+    /// The same for the first of several corners that hit.
+    corner_restitution: N,
     /// One on the lanes where the bodies collide, zero on the others.
     impact: N,
 }
 
 /// Approach speed from which a new contact is a collision, in meters per second.
 const IMPACT_SPEED: Real = 0.5;
-/// The most corners that hit one after the other in one collision.
-const IMPACT_ROUNDS: usize = 8;
+/// The most hits in one collision.
+const IMPACT_ROUNDS: usize = 16;
 /// Corners that touch within this time of each other, in seconds, touch together: rounding errors
 /// must not choose the corner of a flat face that hits first.
 const IMPACT_SAME_TIME: Real = 1.0e-4;
@@ -70,15 +72,26 @@ const IMPACT_SAME_TIME: Real = 1.0e-4;
 /// can hit.
 const IMPACT_AS_FAST: Real = 0.7;
 /// The number of pieces of the push that a corner gets.
-const IMPACT_PIECES: usize = 6;
-// The corners that follow the first one bounce more and rub less. These three values, and the
-// number of pieces, come from the speed and the spin of four boxes thrown in three ways on stock.
-/// The share of the speed lost by the material that a following corner keeps.
-const IMPACT_NEXT_BOUNCE: Real = 0.22;
-/// The share of the approach speed of the first corner that each following one adds, times its rank.
-const IMPACT_ADDED_BOUNCE: Real = 0.04;
-/// The share of its friction that a following corner has.
+const IMPACT_PIECES: usize = 10;
+// What follows the first hit was measured on stock, from ten shapes (cans, barrel, crate, boxes)
+// dropped and thrown flat at 180 speeds, up to 1000 units per second: these values give the speed
+// and the spin of all of them.
+/// How far a corner goes in, in meters, before it hits after another one.
+const IMPACT_DEPTH: Real = 0.0038;
+/// What a hit after the first one adds to what the material gives back: a speed, in meters per
+/// second, a share of the approach speed of the first corner, and the same again for each hit before.
+const IMPACT_NEXT_SPEED: Real = 0.432;
+const IMPACT_NEXT_BOUNCE: Real = 0.018;
+const IMPACT_ADDED_BOUNCE: Real = 0.019;
+/// The share of its friction that a hit after the first one has.
 const IMPACT_NEXT_FRICTION: Real = 0.8;
+/// A corner that has hit does so again until it leaves at this speed, in meters per second, and at
+/// this share of the approach speed of the first corner.
+const IMPACT_LEAVES: Real = 0.32;
+const IMPACT_LEAVES_SHARE: Real = 0.112;
+/// How much of the push on a corner moves the body and does not turn it, for a corner right under
+/// its center.
+const IMPACT_CENTRAL: Real = 0.95;
 
 impl ContactWithTwistFrictionBuilder<SimdReal> {
     pub fn generate(
@@ -179,6 +192,8 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         out_constraint.ii2 = poses2.ii;
         out_builder.local_n1 = poses1.rotation.inverse() * force_dir1;
         out_builder.restitution = restitution;
+        out_builder.corner_restitution =
+            SimdReal::from(array![|ii| manifolds[ii].data.corner_restitution]).simd_min(restitution);
         out_constraint.solver_vel1 = ids1;
         out_constraint.solver_vel2 = ids2;
         out_constraint.manifold_id = manifold_id;
@@ -645,6 +660,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                 self.infos.map(|info| info.restitution_toc),
                 heights,
                 self.restitution,
+                self.corner_restitution,
                 impact,
                 step_dt,
                 again,
@@ -873,9 +889,12 @@ pub(crate) struct ContactWithTwistFriction<N: ScalarType> {
 impl ContactWithTwistFriction<SimdReal> {
     /// Solves again the collisions of a step, on some `lanes`, with their friction and from the
     /// speeds that the bodies had before: one corner after the other, in the order in which they
-    /// touch, like vphysics. `tocs` is the time that each point needed to touch, and `heights` gives
-    /// how far its surface is from the center of each body along the normal. `again` is for the bodies
-    /// that touch at several places: the impulses stay, and what has touched can hit again.
+    /// touch, like vphysics. A body that lands flat hits with one corner, then turns and hits with
+    /// the opposite one, and these two push in turn until both leave: the others do not touch.
+    /// `tocs` is the time that each point needed to touch, and `heights` gives how far its surface is
+    /// from the center of each body along the normal. `corner_restitution` is for the first of
+    /// several corners, `restitution` for a body that hits with a single one. `again` is for the
+    /// bodies that touch at several places: the impulses stay, and what has touched can hit again.
     ///
     /// The substeps do not know when the bodies met. A body that landed near the end of the step
     /// was not slowed down by the ground, and one that landed at its start bounced too high,
@@ -886,6 +905,7 @@ impl ContactWithTwistFriction<SimdReal> {
         tocs: [SimdReal; MAX_MANIFOLD_POINTS],
         heights: impl Fn() -> [[SimdReal; 2]; MAX_MANIFOLD_POINTS],
         restitution: SimdReal,
+        corner_restitution: SimdReal,
         lanes: <SimdReal as SimdValue>::SimdBool,
         step_dt: SimdReal,
         again: bool,
@@ -952,22 +972,61 @@ impl ContactWithTwistFriction<SimdReal> {
         let mut left = step_dt;
         let mut first = zero;
         let mut known_heights = None;
+        // One for the corners that have hit, and how the bodies have turned since the first hit.
+        let mut hit = gaps.map(|gap| if again { one.select(gap.simd_le(zero), zero) } else { zero });
+        let mut last = [zero; MAX_MANIFOLD_POINTS];
+        let mut turned1 = <SimdReal as ScalarType>::AngVector::default();
+        let mut turned2 = <SimdReal as ScalarType>::AngVector::default();
+        let depth = SimdReal::splat(IMPACT_DEPTH);
+        let mut colliding = lanes;
         for round in 0..IMPACT_ROUNDS {
             let mut next = never;
+            let mut others = never;
+            let leaves = if again {
+                still
+            } else {
+                (first * SimdReal::splat(IMPACT_LEAVES_SHARE)).simd_max(SimdReal::splat(IMPACT_LEAVES))
+            };
             let mut speeds = [zero; MAX_MANIFOLD_POINTS];
             let mut times = [never; MAX_MANIFOLD_POINTS];
+            // Of the corners that have hit, only the slowest one can push again, and not twice in a row.
+            let mut slowest = never;
             for (k, part) in parts.iter().enumerate() {
                 speeds[k] = speed(part, solver_vel1, solver_vel2);
-                times[k] = (gaps[k] / -speeds[k].simd_min(still))
-                    .select(speeds[k].simd_lt(still) & part.r.simd_gt(zero), never);
-                next = next.simd_min(times[k]);
+                slowest = slowest.simd_min(speeds[k].select(hit[k].simd_gt(zero), never));
             }
-            let hits = lanes & next.simd_le(left);
+            for (k, part) in parts.iter().enumerate() {
+                let has_hit = hit[k].simd_gt(zero);
+                // After the first hit, a corner goes in a little before it hits.
+                let sinks = if round > 0 && !again { depth } else { zero };
+                let falls = -speeds[k].simd_min(still);
+                let arrives = ((gaps[k] + sinks) / falls)
+                    .select(speeds[k].simd_lt(still) & gaps[k].simd_le(left * falls), never);
+                let pushes = speeds[k].simd_lt(leaves) & speeds[k].simd_le(slowest) & last[k].simd_le(zero);
+                times[k] = zero
+                    .select(pushes, never)
+                    .select(has_hit, arrives)
+                    .select(part.r.simd_gt(zero), never);
+                next = next.simd_min(times[k]);
+                others = others.simd_min(never.select(has_hit, times[k]));
+            }
+            // A body that has hit with a single corner is done. When that corner is right under its
+            // center, it leaves faster than from the first of several corners.
+            let has_hit = hit.iter().fold(zero, |any, hit| any.simd_max(*hit)).simd_gt(zero);
+            let single = colliding & has_hit & others.simd_ge(never);
+            let single = if round == 1 && !again { single } else { single & !single };
+            if single.any() {
+                for (time, hit) in times.iter_mut().zip(hit) {
+                    *time = zero.select(single & hit.simd_gt(zero), *time);
+                }
+                next = zero.select(single, next);
+            }
+            let hits = colliding & next.simd_lt(never);
             if !hits.any() {
                 break;
             }
             let heights = *known_heights.get_or_insert_with(&heights);
-            left -= next.select(hits, zero);
+            left = (left - next.select(hits, zero)).simd_max(zero);
             let soon = next + SimdReal::splat(IMPACT_SAME_TIME);
             if round == 0 {
                 // Of the corners that touch first, the one at the front of the lighter body hits.
@@ -996,11 +1055,11 @@ impl ContactWithTwistFriction<SimdReal> {
             }
             // The corner that hits goes in fast: after a first corner it is the opposite one. Any
             // other order pushes a body that lands flat aside.
-            let mut fastest = zero;
+            let mut fastest = never;
             for (time, speed) in times.iter().zip(speeds) {
-                fastest = fastest.simd_min(speed.select(time.simd_le(soon), zero));
+                fastest = fastest.simd_min(speed.select(time.simd_le(soon), never));
             }
-            let fast = fastest * SimdReal::splat(IMPACT_AS_FAST);
+            let fast = (fastest * SimdReal::splat(IMPACT_AS_FAST)).simd_max(fastest);
             let mut chosen = [zero; MAX_MANIFOLD_POINTS];
             let mut free = one.select(hits, zero);
             let mut normal1 = <SimdReal as ScalarType>::AngVector::default();
@@ -1010,11 +1069,30 @@ impl ContactWithTwistFriction<SimdReal> {
                 gaps[k] = (gaps[k] + speeds[k] * next).simd_max(zero).select(hits, gaps[k]);
                 chosen[k] = free.select(times[k].simd_le(soon) & speeds[k].simd_le(fast), zero);
                 free -= chosen[k];
+                hit[k] = hit[k].simd_max(chosen[k]);
                 normal1 += part.torque_dir1 * chosen[k];
                 normal2 += part.torque_dir2 * chosen[k];
                 height[0] += heights[k][0] * chosen[k];
                 height[1] += heights[k][1] * chosen[k];
             }
+            if round > 0 && !again {
+                // The bodies turn until the corner is deep enough to hit, which brings it closer to
+                // the center of a high body.
+                let turns = next.select(hits, zero);
+                turned1 += solver_vel1.angular * turns;
+                turned2 += solver_vel2.angular * turns;
+                let turn = |normal: &mut <SimdReal as ScalarType>::AngVector,
+                            height: &mut SimdReal,
+                            turned: <SimdReal as ScalarType>::AngVector| {
+                    let lever = dir1.gcross(*normal) + *dir1 * *height;
+                    let lever = lever + turned.gcross(lever);
+                    *normal = lever.gcross(*dir1);
+                    *height = lever.gdot(*dir1);
+                };
+                turn(&mut normal1, &mut height[0], turned1);
+                turn(&mut normal2, &mut height[1], turned2);
+            }
+            last = chosen;
             let arms1 = arms(normal1, height[0]);
             let arms2 = arms(normal2, height[1]);
             let turns1 = arms1.map(|arm| ii1.transform_vector(arm));
@@ -1030,22 +1108,33 @@ impl ContactWithTwistFriction<SimdReal> {
                     + arms1[i].gdot(turns1[j])
                     + arms2[i].gdot(turns2[j])
             };
+            let gains: [[SimdReal; 3]; 3] =
+                core::array::from_fn(|i| core::array::from_fn(|j| gain(i, j)));
             // The speed that the corner leaves with. Nothing is added for a material that loses no
             // speed, or a box of it would bounce higher each time.
-            let (target, friction) = if round == 0 {
+            let back = -vel[0].simd_min(zero) * corner_restitution;
+            let (target, friction) = if again {
+                (back, self.limit)
+            } else if round == 0 {
                 first = -vel[0];
-                (first * restitution, self.limit)
+                (back, self.limit)
             } else {
-                let lost = one - restitution;
-                let bounce = restitution + lost * SimdReal::splat(IMPACT_NEXT_BOUNCE);
-                let added = lost * SimdReal::splat(IMPACT_ADDED_BOUNCE * round as Real);
-                (first * added - vel[0] * bounce, self.limit * SimdReal::splat(IMPACT_NEXT_FRICTION))
+                let added = SimdReal::splat(IMPACT_NEXT_SPEED)
+                    + first
+                        * SimdReal::splat(IMPACT_NEXT_BOUNCE + IMPACT_ADDED_BOUNCE * (round - 1) as Real);
+                let friction = self.limit * SimdReal::splat(IMPACT_NEXT_FRICTION);
+                // The body has turned instead, unless the corner is right under its center.
+                let straight = dir1.gdot(dir1.component_mul(im1) + dir1.component_mul(im2));
+                let central = straight.simd_ge(gains[0][0] * SimdReal::splat(IMPACT_CENTRAL));
+                let single_target = vel[0].simd_max((first * restitution).select(central, vel[0]));
+                (
+                    single_target.select(single, back + added * (one - corner_restitution)),
+                    self.limit.select(single, friction),
+                )
             };
             // The push comes in small pieces, each against the speed that the corner has by then,
             // and friction holds it as much as the material can. So a corner that starts to go
             // aside because the body turns is held too.
-            let gains: [[SimdReal; 3]; 3] =
-                core::array::from_fn(|i| core::array::from_fn(|j| gain(i, j)));
             let piece = (target - vel[0]) * SimdReal::splat(1.0 / IMPACT_PIECES as Real);
             let mut vel = vel;
             let mut impulse = [zero; 3];
@@ -1057,7 +1146,7 @@ impl ContactWithTwistFriction<SimdReal> {
                 let changes =
                     gains.map(|gain| gain[0] + gain[1] * along[1] + gain[2] * along[2]);
                 // On a thin edge friction can push the corner in as fast as the normal pushes it out.
-                let push = piece / changes[0].simd_max(gains[0][0] * SimdReal::splat(0.7));
+                let push = piece / changes[0].simd_max(gains[0][0] * SimdReal::splat(0.3));
                 for i in 0..3 {
                     impulse[i] += along[i] * push;
                     vel[i] += changes[i] * push;
@@ -1075,6 +1164,7 @@ impl ContactWithTwistFriction<SimdReal> {
             }
             tangent_part.impulse[0] += impulse[1];
             tangent_part.impulse[1] += impulse[2];
+            colliding = colliding & !single;
         }
 
         // What still touches must not go in.
