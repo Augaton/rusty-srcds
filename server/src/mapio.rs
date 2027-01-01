@@ -460,10 +460,13 @@ impl Server {
     }
 
     pub fn dispatch_physics_events(&mut self) {
-        let (contacts, scrapes, broken) = {
+        let (contacts, scrapes, broken, bones) = {
             let mut g = self.game.lock();
             let Some(p) = g.phys.as_mut() else { return };
-            (std::mem::take(&mut p.contacts), std::mem::take(&mut p.scrapes), std::mem::take(&mut p.broken))
+            let contacts = std::mem::take(&mut p.contacts);
+            let bone = |entity: u32, body| p.ragdolls.get(&(entity as usize)).and_then(|r| r.bodies.iter().position(|b| *b == body)).unwrap_or(0);
+            let bones: Vec<[usize; 2]> = contacts.iter().map(|c| [bone(c.user_a, c.a), bone(c.user_b, c.b)]).collect();
+            (contacts, std::mem::take(&mut p.scrapes), std::mem::take(&mut p.broken), bones)
         };
         self.play_scrape_sounds(&scrapes);
         if contacts.is_empty() && broken.is_empty() {
@@ -485,6 +488,7 @@ impl Server {
                         for v in [c.pos, c.normal, c.pre_vel_a, c.pre_vel_b, c.pre_angvel_a, c.pre_angvel_b, c.post_vel_a, c.post_vel_b, c.contact_speed] {
                             args.extend(v.iter().map(|x| LuaValue::Number(*x as f64)));
                         }
+                        args.extend(bones[k].iter().map(|b| LuaValue::Integer(*b as i64)));
                         match f.call::<Option<i64>>(mlua::MultiValue::from_iter(args.drain(..))) {
                             Ok(r) => handled[k] = r.unwrap_or(0) as u8,
                             Err(e) => rt.report_error(&e),

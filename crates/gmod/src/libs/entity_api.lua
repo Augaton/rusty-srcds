@@ -1587,18 +1587,19 @@ function EntityMeta:GetTouchTrace()
 	local p = self:WorldSpaceCenter()
 	return util.TraceLine({ start = p, endpos = p, filter = self })
 end
-function EntityMeta:SetPhysicsAttacker(ply, t)
-	if not IsValid(ply) or not ply:IsPlayer() then return end
-	local s = state(self)
-	s.physattacker = ply
-	s.physattacker_t = CurTime()
-	s.physattacker_dur = tonumber(t) or 5
+-- The player who moved this object last, which answers for what it strikes.
+E.thrown_by = function(ent, ply, t)
+	if not IsValid(ent) then return end
+	local s = state(ent)
+	s.physattacker, s.physattacker_t = ply, CurTime() + (t or 0)
+end
+-- On stock it lasts 5 seconds whatever the time given, and who asks adds the time that it gives.
+function EntityMeta:SetPhysicsAttacker(ply)
+	if IsValid(ply) and ply:IsPlayer() then E.thrown_by(self, ply, 5) end
 end
 function EntityMeta:GetPhysicsAttacker(t)
 	local s = STATE[self]
-	if not s or not IsValid(s.physattacker) then return NULL end
-	t = tonumber(t) or s.physattacker_dur or 5
-	if CurTime() - s.physattacker_t > t then return NULL end
+	if not s or not IsValid(s.physattacker) or CurTime() - (tonumber(t) or 1) > s.physattacker_t then return NULL end
 	return s.physattacker
 end
 

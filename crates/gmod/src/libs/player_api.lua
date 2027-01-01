@@ -577,7 +577,7 @@ function PlayerMeta:PickupObject(ent)
 	CARRY[self] = c
 	state(self).carry = c
 	E.setint(ent:EntIndex(), "phys_held", 1)
-	ent:SetPhysicsAttacker(self)
+	E.thrown_by(ent, self)
 	if ent.OnPhysgunPickup then pcall(ent.OnPhysgunPickup, ent, self) end
 	__lemni_hrun("OnPlayerPhysicsPickup", self, ent)
 end
@@ -591,7 +591,7 @@ function __lemni_carry_use(ply)
 end
 function PlayerMeta:SimulateGravGunPickup(ent, light)
 	if not IsValid(ent) then return end
-	ent:SetPhysicsAttacker(self)
+	E.thrown_by(ent, self)
 	__lemni_hrun("GravGunOnPickedUp", self, ent)
 end
 function PlayerMeta:SimulateGravGunDrop(ent)
@@ -817,6 +817,7 @@ local function take_events(self, dmg)
 end
 function EntityMeta:TakeDamageInfo(dmg)
 	if not IsValid(self) and self ~= game.GetWorld() then return end
+	dmg = E.copy_dmg(dmg) -- what the hooks change must not reach the next target of the caller
 	if __lemni_prun("EntityTakeDamage", self, dmg) == true then return end
 	local took = take_events(self, dmg) == true
 	__lemni_prun("PostEntityTakeDamage", self, dmg, took)
@@ -1197,7 +1198,7 @@ local function attach(w, ply, s, ent)
 		ent:SetOwner(ply)
 		s.reset_owner = true
 	end
-	ent:SetPhysicsAttacker(ply)
+	E.thrown_by(ent, ply)
 	__lemni_hrun("GravGunOnPickedUp", ply, ent)
 	s.next2 = CurTime() + 0.4
 	effect(w, EF_HOLDING)
@@ -1258,7 +1259,7 @@ local function punt_vphysics(w, ply, s, ent, forward, tr)
 			p:ApplyForceCenter(f * 15000 * ratio)
 			p:ApplyForceOffset(f * mass * 600 * ratio, tr.HitPos)
 		end
-		ent:SetPhysicsAttacker(ply)
+		E.thrown_by(ent, ply)
 	end
 	ply:ViewPunch(A(math.Rand(1, 2), math.Rand(-1, 1), 0))
 	launch_effect(w, ply, tr.HitPos)

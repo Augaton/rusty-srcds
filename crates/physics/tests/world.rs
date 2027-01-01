@@ -1392,3 +1392,22 @@ fn a_body_put_to_sleep_keeps_its_joints_while_the_others_move() {
     w.step(DT);
     assert!(b.iter().all(|h| w.is_asleep(*h)) && !w.any_active());
 }
+
+/// Two corpses go through each other, but the limbs of one do not.
+#[test]
+fn debris_of_one_entity_touch_one_another() {
+    let apart = |ids: [u32; 2]| {
+        let mut w = PhysWorld::new();
+        let cube = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
+        let [a, b] = [0, 1].map(|k| w.add_body(&cube, 10.0, [6.0 * k as f32, 0.0, 0.0], [0.0; 3], ids[k]).unwrap());
+        for body in [a, b] {
+            w.set_collision_group(body, 1);
+        }
+        for _ in 0..20 {
+            w.step(DT);
+        }
+        w.get_pos(b).unwrap()[0] - w.get_pos(a).unwrap()[0]
+    };
+    assert!(apart([5, 5]) > 9.0, "{}", apart([5, 5]));
+    assert!((apart([5, 6]) - 6.0).abs() < 0.01, "{}", apart([5, 6]));
+}

@@ -2553,6 +2553,21 @@ function I.ball_wants(p, x, c)
 	local tr = util.TraceLine({ start = p.e:GetPos(), endpos = c, mask = MASK_SOLID_, filter = p.e })
 	return tr.Fraction >= 1 or tr.Entity == x
 end
+-- What the ball of an NPC does to those that are not friends of its owner.
+function I.ball_burns(p, ent, owner, from)
+	local e = p.e
+	if IsValid(owner) and (ent:IsNPC() and ent:Disposition(owner) or owner:Disposition(ent)) == 3 then return false end
+	e:EmitSound("NPC_CombineBall.KillImpact")
+	local d = __lemni_newdmg()
+	d:SetDamage(__lemni_npc.cvnum("sk_npc_dmg_combineball", 15))
+	d:SetAttacker(IsValid(owner) and owner or e)
+	d:SetInflictor(e)
+	d:SetDamageType(DMG_DISSOLVE_)
+	d:SetDamagePosition(from)
+	d:SetDamageForce(p.vel)
+	ent:TakeDamageInfo(d)
+	return true
+end
 STEP.cball = function(p, dt, t)
 	local e = p.e
 	if t > p.die or p.most and p.bounces > p.most then I.burst_ball(e) return false end
@@ -2570,19 +2585,8 @@ STEP.cball = function(p, dt, t)
 		local living = IsValid(ent) and (ent:IsPlayer() or ent:IsNPC())
 		if living and p.npc then
 			if tr.StartSolid then e:SetPos(to) return true end
-			-- The ball of an NPC hurts at each contact and bounces, but spares the friends of its owner.
-			if t >= (p.hurt_at or 0) and not (ent:IsNPC() and IsValid(p.ply) and ent:Disposition(p.ply) == 3) then
-				p.hurt_at = t + 0.1
-				e:EmitSound("NPC_CombineBall.KillImpact")
-				local d = __lemni_newdmg()
-				d:SetDamage(__lemni_npc.cvnum("sk_npc_dmg_combineball", 15))
-				d:SetAttacker(IsValid(p.ply) and p.ply or e)
-				d:SetInflictor(e)
-				d:SetDamageType(DMG_DISSOLVE_)
-				d:SetDamagePosition(from)
-				d:SetDamageForce(p.vel)
-				ent:TakeDamageInfo(d)
-			end
+			-- The ball of an NPC hurts at each contact and bounces.
+			if t >= (p.hurt_at or 0) and I.ball_burns(p, ent, p.ply, from) then p.hurt_at = t + 0.1 end
 			p.vel = p.vel - tr.HitNormal * (2 * p.vel:Dot(tr.HitNormal))
 			e:SetPos(tr.HitPos + tr.HitNormal)
 			return true
@@ -2590,13 +2594,20 @@ STEP.cball = function(p, dt, t)
 		if living then
 			if ent:IsNPC() then e:EmitSound("NPC_CombineBall.KillImpact") end
 			p.struck = true
+			-- A script may give an owner to the ball of a launcher.
+			local owner = p.ply or e:GetOwner()
+			if not p.ply and IsValid(owner) and owner:IsNPC() then I.ball_burns(p, ent, owner, from) end
+			if not IsValid(ent) then return true end
+			-- This is the shock of an elastic ball, which also dissolves those that can be.
+			local ph, ball = ent:GetPhysicsObject(), p.ply and 150 or 750
+			local mass, whole = ent:IsNPC() and IsValid(ph) and ph:GetMass() or 85, ent:IsEFlagSet(134217728) -- EFL_NO_DISSOLVE
 			local d = __lemni_newdmg()
-			d:SetDamage(1000)
-			d:SetAttacker(IsValid(p.ply) and p.ply or not p.ply and e or game.GetWorld())
+			d:SetDamage(not whole and 1000 or mass < 500 and 500 or p.ply and 50 or 100)
+			d:SetAttacker(IsValid(owner) and owner:IsPlayer() and owner or not p.ply and e or game.GetWorld())
 			d:SetInflictor(e)
-			d:SetDamageType(bor(DMG_DISSOLVE_, 1))
+			d:SetDamageType(whole and 1 or bor(DMG_DISSOLVE_, 1))
 			d:SetDamagePosition(tr.HitPos)
-			d:SetDamageForce(p.vel * 100)
+			d:SetDamageForce(p.vel * (2 * ball * mass / (ball + mass)))
 			ent:TakeDamageInfo(d)
 			p.skip[#p.skip + 1] = ent
 			e:SetPos(tr.HitPos)

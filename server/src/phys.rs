@@ -1351,6 +1351,39 @@ mod tests {
         phys_set(g, 5, key, v)
     }
 
+    /// Only the first bone of a ragdoll had its collision group: the limbs of corpses struck characters and one another.
+    #[test]
+    fn every_bone_of_a_body_has_its_collision_group() {
+        let apart = |group: i32| {
+            let (mut g, _) = drum();
+            let class = g.world.class_index("CPhysicsProp").unwrap();
+            let shape = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
+            let mut made = Vec::new();
+            for (idx, x) in [(5, 0.0), (6, 6.0)] {
+                if idx != 5 {
+                    g.world.spawn_at(idx, class, None);
+                }
+                g.world.set(idx, "m_nSolidType", Value::Int(6));
+                g.world.set(idx, "m_CollisionGroup", Value::Int(group));
+                let serial = g.world.ents[idx].as_ref().unwrap().serial;
+                let p = g.phys.as_mut().unwrap();
+                let bodies: Vec<BodyId> = (0..2).map(|k| p.world.add_body(&shape, 10.0, [x + 60.0 * k as f32, 0.0, 0.0], [0.0; 3], idx as u32).unwrap()).collect();
+                made.push(bodies[1]);
+                p.bodies.insert(idx, (bodies[0], serial));
+                let (two, none) = (vec![0; 2], Vec::new());
+                p.ragdolls.insert(idx, crate::ragdoll::Ragdoll { bodies, constraints: Vec::new(), serial, bones: two.clone(), parents: two, aabb: Vec::new(), surfaceprop: Vec::new(), damping: Vec::new(), volume: none, sim_tick: 0, anim_tick: 0, was_awake: true, fresh: 0 });
+            }
+            g.players_vphys_pre(0.015);
+            let world = &mut g.phys.as_mut().unwrap().world;
+            for _ in 0..20 {
+                world.step(0.015);
+            }
+            world.get_pos(made[1]).unwrap()[0] - world.get_pos(made[0]).unwrap()[0]
+        };
+        assert!(apart(0) > 9.0, "the second bones of two bodies push each other: {}", apart(0));
+        assert!((apart(1) - 6.0).abs() < 0.01, "not those of debris: {}", apart(1));
+    }
+
     /// Among drums that overlap, turned in every way, a trace finds the first body on its way, also when a body moves alone.
     #[test]
     fn a_trace_among_bodies_finds_the_first() {
