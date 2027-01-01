@@ -312,23 +312,53 @@ __lemni_ismatrix = ismat
 local function V(x, y, z) return (vct(x or 0, y or 0, z or 0)) end
 local function A(p, y, r) return (act(p or 0, y or 0, r or 0)) end
 
+-- The number at a place of a text, as `sscanf` of C reads it, and the place that follows it.
+local function scan(s, at)
+	local sign, i = s:match("^%s*([-+]?)()", at)
+	local word = s:match("^[iInN]%a%a", i)
+	local v
+	if word then
+		word = word:lower()
+		if word ~= "inf" and word ~= "nan" then return end
+		v = word == "inf" and 1 / 0 or 0 / 0
+		i = s:match("^[iI][nN][fF][iI][nN][iI][tT][yY]()", i) or s:match("^...%([%w_]*%)()", i) or i + 3
+	else
+		local hex = s:match("^0[xX]", i)
+		local body = s:match(hex and "^0[xX]%x*%.?%x*" or "^%d*%.?%d*", i)
+		if not body:find(hex and "%x" or "%d", hex and 3 or 1) then return end
+		i = i + #body
+		local exp = s:match(hex and "^[pP][-+]?%d*" or "^[eE][-+]?%d*", i) or ""
+		v = tonumber(body .. exp) or tonumber(body)
+		i = i + #exp
+	end
+	if sign == "-" then v = -v end
+	return v, i
+end
+
 -- As on stock, a text gives its three numbers or nothing. What follows the third one does not count.
 local function three(s)
-	local a, b, c = s:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
-	a, b, c = tonumber(a), tonumber(b), tonumber(c) or c and tonumber(c:match("^[-+]?%d*%.?%d*"))
-	if a and b and c then return a, b, c end
-	return 0, 0, 0
+	local a, b, c, i
+	a, i = scan(s, 1)
+	if a then b, i = scan(s, i) end
+	if b then c = scan(s, i) end
+	if c then return a, b, c end
 end
 
 function Vector(x, y, z)
 	if rawtype(x) == "cdata" and isvec(x) then return (vct(x.x, x.y, x.z)) end
-	if rawtype(x) == "string" then return (vct(three(x))) end
+	if rawtype(x) == "string" then
+		local a, b, c = three(x)
+		if a then return (vct(a, b, c)) end
+	end
 	return (vct(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0))
 end
 
 function Angle(p, y, r)
 	if rawtype(p) == "cdata" and isang(p) then return (act(p.p, p.y, p.r)) end
-	if rawtype(p) == "string" then return (act(three(p))) end
+	if rawtype(p) == "string" then
+		local a, b, c = three(p)
+		if a then return (act(a, b, c)) end
+	end
 	return (act(tonumber(p) or 0, tonumber(y) or 0, tonumber(r) or 0))
 end
 
@@ -483,16 +513,22 @@ local function ssin(x)
 	if neg then return -v end
 	return v
 end
+-- So far from zero, a quarter of a turn more is lost in the rounding of the angle: the cosine has to come from the angle itself.
+local function ssc(x)
+	if x > 10000 or x < -10000 then return f32(sin(x)), f32(cos(x)) end
+	return ssin(x), ssin(f32(x + HPI))
+end
 local function sc1(x)
 	local ax = x < 0 and -x or x
 	if ax < 0.0001220703125 then return x, f32(1 - f32(f32(ax * ax) * 0.5)) end
+	if ax > 10000 then return f32(sin(x)), f32(cos(x)) end
 	return ssin(x), ssin(f32(ax + HPI))
 end
 local AV = ffi.new("float[9]")
 local avf = angvaddr and angvaddr ~= 0 and ffi.cast("void(*)(float, float, float, float*)", angvaddr)
 local function pyv(p, y)
-	p, y = f32(p * D2R), f32(y * D2R)
-	return ssin(p), ssin(f32(p + HPI)), ssin(y), ssin(f32(y + HPI))
+	local sp, cp = ssc(f32(p * D2R))
+	return sp, cp, ssc(f32(y * D2R))
 end
 if avf then
 	function AngleMeta:Forward()
@@ -536,7 +572,18 @@ end
 __lemni_sc1 = sc1
 __lemni_d2r = D2R
 end
-local function normang(a) a = a % 360 if a > 180 then a = a - 360 end return a end
+-- Stock keeps the sign of half a turn.
+local function normang(a)
+	if a >= -180 and a <= 180 then return a end
+	if a < 0 then
+		a = -(-a % 360)
+		if a < -180 then a = a + 360 end
+		return a
+	end
+	a = a % 360
+	if a > 180 then a = a - 360 end
+	return a
+end
 function AngleMeta:Normalize() self.p, self.y, self.r = normang(self.p), normang(self.y), normang(self.r) return self end
 function AngleMeta:IsZero() return self.p == 0 and self.y == 0 and self.r == 0 end
 function AngleMeta:Zero() self.p, self.y, self.r = 0, 0, 0 end
@@ -709,7 +756,7 @@ function IsEntity(v)
 end
 isentity = IsEntity
 
-local raw_tinsert = table.insert
+local insert = table.insert
 local rawset, select, error = rawset, select, error
 table.insert = function(...)
 	local t, a, b = ...
@@ -724,8 +771,9 @@ table.insert = function(...)
 		rawset(t, pos, a)
 		return pos
 	elseif n == 3 then
-		raw_tinsert(t, a, b)
-		return a
+		insert(t, a, b)
+		if rawtype(a) ~= "number" then a = tonumber(a) end
+		return a < 0 and -floor(-a) or floor(a)
 	end
 	error("wrong number of arguments to 'insert'", 2)
 end

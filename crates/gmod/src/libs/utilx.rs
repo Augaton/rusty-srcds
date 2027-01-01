@@ -164,24 +164,54 @@ pub fn decompress(data: &[u8], max: Option<u64>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn kv_write(lua: &Lua, out: &mut String, name: &str, t: &Table, path: &mut Vec<usize>) {
-    let tabs = "\t".repeat(path.len());
-    out.push_str(&format!("{tabs}\"{name}\"\n{tabs}{{\n"));
+enum KvOut {
+    Text(String),
+    Block(String),
+}
+
+/// As on stock, only numbers, strings and tables are written, except empty ones, under names that are numbers or strings. Values whose
+/// names differ only by their capitals are one value, the last one.
+fn kv_write(lua: &Lua, t: &Table, path: &mut Vec<usize>) -> String {
     let ptr = t.to_pointer() as usize;
-    if path.len() < 64 && !path.contains(&ptr) {
-        path.push(ptr);
-        for (k, v) in t.clone().pairs::<Value, Value>().flatten() {
-            let key = lua_tostring(lua, &k);
-            match &v {
-                Value::Table(sub) => kv_write(lua, out, &key, sub, path),
-                Value::Boolean(b) => out.push_str(&format!("{tabs}\t\"{key}\"\t\t\"{}\"\n", if *b { 1 } else { 0 })),
-                Value::Function(_) | Value::Thread(_) | Value::Nil => {}
-                other => out.push_str(&format!("{tabs}\t\"{key}\"\t\t\"{}\"\n", lua_tostring(lua, other))),
+    if path.len() >= 64 || path.contains(&ptr) {
+        return String::new();
+    }
+    path.push(ptr);
+    let mut items: Vec<(String, KvOut)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (k, v) in t.clone().pairs::<Value, Value>().flatten() {
+        let key = match &k {
+            Value::String(_) | Value::Number(_) | Value::Integer(_) => lua_tostring(lua, &k),
+            _ => continue,
+        };
+        let v = match &v {
+            Value::Table(sub) if sub.pairs::<Value, Value>().next().is_some() => KvOut::Block(kv_write(lua, sub, path)),
+            Value::String(_) | Value::Number(_) | Value::Integer(_) => KvOut::Text(lua_tostring(lua, &v)),
+            _ => continue,
+        };
+        if let KvOut::Text(s) = &v {
+            if key.is_empty() || s.is_empty() {
+                continue;
+            }
+            let at = *places.entry(key.to_ascii_lowercase()).or_insert(items.len());
+            if at < items.len() {
+                items[at].1 = v;
+                continue;
             }
         }
-        path.pop();
+        items.push((key, v));
     }
-    out.push_str(&format!("{tabs}}}\n"));
+    let tabs = "\t".repeat(path.len());
+    path.pop();
+    let mut out = String::new();
+    for (key, v) in &items {
+        let key = key.replace('"', "\\\"");
+        match v {
+            KvOut::Text(s) => out.push_str(&format!("{tabs}\"{key}\"\t\t\"{}\"\n", s.replace('"', "\\\""))),
+            KvOut::Block(b) => out.push_str(&format!("{tabs}\"{key}\"\n{tabs}{{\n{b}{tabs}}}\n")),
+        }
+    }
+    out
 }
 
 fn useless_model(p: &str) -> bool {
@@ -369,9 +399,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         }
     })?)?;
     u.set("TableToKeyValues", lua.create_function(|lua, (t, root): (Table, Option<String>)| {
-        let mut out = String::new();
-        kv_write(lua, &mut out, root.as_deref().unwrap_or("TableToKeyValues"), &t, &mut Vec::new());
-        Ok(out)
+        let root = root.as_deref().unwrap_or("TableToKeyValues").replace('"', "\\\"");
+        Ok(format!("\"{root}\"\n{{\n{}}}\n", kv_write(lua, &t, &mut Vec::new())))
     })?)?;
     u.set("GetActivityIDByName", lua.create_function(|_, name: String| Ok(activity_id(&name)))?)?;
     u.set("GetActivityNameByID", lua.create_function(|_, id: f64| Ok(activity_name(id as i32)))?)?;
@@ -379,7 +408,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     u.set("GetAnimEventNameByID", lua.create_function(|_, id: f64| Ok(event_name(id as i32)))?)?;
     u.set("SharedRandom", lua.create_function(|lua, (name, lo, hi, extra): (String, f64, f64, Option<f64>)| {
         let seed = ctx(lua).shared.lock().ext.prediction_seed;
-        let add = extra.unwrap_or(0.0) as i32;
+        // What an `int` of C cannot hold becomes its smallest value, as on stock.
+        let add = extra.unwrap_or(0.0).trunc();
+        let add = if (i32::MIN as f64..=i32::MAX as f64).contains(&add) { add as i32 } else { i32::MIN };
         let mut h = crc32fast::Hasher::new();
         h.update(&seed.to_le_bytes());
         h.update(&add.to_le_bytes());

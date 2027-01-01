@@ -1,5 +1,6 @@
 local sqrt, abs, floor, atan2, cos, sin, rad, deg, max, min = math.sqrt, math.abs, math.floor, math.atan2, math.cos, math.sin, math.rad, math.deg, math.max, math.min
 local rawtype, setmetatable, newproxy, dsetmt, select, tostring, tonumber, format = type, setmetatable, newproxy, debug.setmetatable, select, tostring, tonumber, string.format
+local f32 = __lemni_f32
 local metas = __lemni_metas
 
 local AngleMeta = metas.Angle
@@ -110,36 +111,36 @@ math.Max = math.Max or math.max
 math.Min = math.Min or math.min
 if Format == nil then Format = string.format end
 
-function ColorToHSV(c)
-	local r, g, b = (c.r or 0) / 255, (c.g or 0) / 255, (c.b or 0) / 255
-	local mx, mn = max(r, g, b), min(r, g, b)
-	local d = mx - mn
-	local h = 0
-	if d ~= 0 then
-		if mx == r then h = (g - b) / d
-		elseif mx == g then h = 2 + (b - r) / d
-		else h = 4 + (r - g) / d end
-		h = h * 60
-		if h < 0 then h = h + 360 end
+do
+	-- As on stock: whole channels, 255 for one that is not a number, and results with the precision of a C float.
+	local ceil = math.ceil
+	local I255 = f32(1 / 255)
+	local function whole(v)
+		if rawtype(v) ~= "number" then return 255 end
+		return v < 0 and ceil(v) or floor(v)
 	end
-	local s = mx == 0 and 0 or d / mx
-	return h, s, mx
-end
-
-function ColorToHSL(c)
-	local r, g, b = (c.r or 0) / 255, (c.g or 0) / 255, (c.b or 0) / 255
-	local mx, mn = max(r, g, b), min(r, g, b)
-	local d = mx - mn
-	local l = (mx + mn) / 2
-	local h, s = 0, 0
-	if d ~= 0 then
-		s = l > 0.5 and d / (2 - mx - mn) or d / (mx + mn)
-		if mx == r then h = (g - b) / d + (g < b and 6 or 0)
-		elseif mx == g then h = (b - r) / d + 2
-		else h = (r - g) / d + 4 end
-		h = h * 60
+	local function parts(c)
+		local r, g, b = whole(c.r), whole(c.g), whole(c.b)
+		local mx, mn = max(r, g, b), min(r, g, b)
+		local d = mx - mn
+		if d == 0 then return 0, 0, 1, mx, mn end
+		if mx == r then return 0, g - b, d, mx, mn end
+		if mx == g then return 2, b - r, d, mx, mn end
+		return 4, r - g, d, mx, mn
 	end
-	return h, s, l
+	function ColorToHSV(c)
+		local sixth, n, d, mx, mn = parts(c)
+		local h = 60 * n / d + 60 * sixth
+		return f32(h < 0 and h + 360 or h), mx == 0 and 0 or f32(floor((mx - mn) * 255 / mx) * I255), f32(mx * I255)
+	end
+	function ColorToHSL(c)
+		local sixth, n, d, mx, mn = parts(c)
+		local h = f32(f32(f32(n / d) + sixth) * 42.5)
+		if h < 0 then h = f32(h + 255) end
+		local sum = mx + mn
+		local s = mx == mn and 0 or f32(f32(f32((mx - mn) * 255) / (sum > 255 and 511 - sum or sum)) * I255)
+		return f32(h * f32(360 / 255)), s, f32(sum * I255 * 0.5)
+	end
 end
 
 local VM = metas.VMatrix
@@ -403,7 +404,6 @@ do
 	local I = __lemni_int
 	local IDX, E = I and I.IDX, I and I.E
 	local EM = metas.Entity
-	local f32 = __lemni_f32
 	local band = bit.band
 	local MV = __lemni_vec
 	local ROT = setmetatable({}, { __mode = "k" })
@@ -720,8 +720,8 @@ end
 function util.IntersectRayWithPlane(origin, dir, ppos, pnormal)
 	local denom = dir:Dot(pnormal)
 	if denom == 0 then return nil end
-	local t = (ppos - origin):Dot(pnormal) / denom
-	if t < 0 then return nil end
+	local t = f32((ppos - origin):Dot(pnormal) / denom)
+	if t <= 0 then return nil end
 	return origin + dir * t, t
 end
 

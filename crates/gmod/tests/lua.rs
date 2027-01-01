@@ -1103,6 +1103,9 @@ fn ammo_types_of_addons_exist() {
         local a, b = game.GetAmmoID("nuclear_warhead"), game.GetAmmoID("Few")
         assert(a > 0 and b == a + 1 and game.GetAmmoID("none") == -1, a)
         assert(game.GetAmmoName(a) == "Nuclear_Warhead" and game.GetAmmoMax(a) == 9999 and game.GetAmmoMax(b) == 7 and game.GetAmmoPlayerDamage(b) == 12)
+        -- What an addon leaves out, as the stock server fills it in.
+        local d = game.GetAmmoData(a)
+        assert(d.plydmg == 10 and d.npcdmg == 10 and d.maxcarry == 9999 and d.force == 1000 and d.tracer == 0 and d.minsplash == 0 and d.maxsplash == 0)
         "#,
     );
 }
@@ -1216,15 +1219,18 @@ fn texts_become_numbers_as_on_stock() {
         for s, n in pairs({ ["0x10"] = 16, [" 5"] = 5, ["+5"] = 5, [".5"] = 0.5, ["5."] = 5, ["00012"] = 12, ["-inf"] = -1 / 0, ["1e400"] = 1 / 0 }) do
             assert(util.JSONToTable('{"' .. s .. '":"a"}')[n] == "a", s)
             local t = util.KeyValuesToTable('"a" { "' .. s .. '" "b" "x" "' .. s .. '" }')
-            assert(t[n] == "b" and t.x == n, s)
+            assert(t[n] == "b" and t.x == (s ~= "0x10" and n or s), s)
         end
         for _, s in ipairs({ "nan", "5 ", "5x", "1,5", "0x", "0x+5" }) do
             assert(util.JSONToTable('{"' .. s .. '":"a"}')[s] == "a", s)
             assert(util.KeyValuesToTable('"a" { "' .. s .. '" "b" }')[s] == "b", s)
         end
-        for s, v in pairs({ ["1 2 3"] = Vector(1, 2, 3), [" -1 .5 3x"] = Vector(-1, 0.5, 3), ["5x 1 2"] = Vector(), ["1 2"] = Vector(), ["nan 1 2"] = Vector(), [""] = Vector() }) do
+        for s, v in pairs({ ["1 2 3"] = Vector(1, 2, 3), [" -1 .5 3x"] = Vector(-1, 0.5, 3), ["5x 1 2"] = Vector(), ["1 2"] = Vector(), [""] = Vector(), ["1-2+3"] = Vector(1, -2, 3), ["0x10 1e1 1e"] = Vector(16, 10, 1), ["1 2 0xg"] = Vector(), ["0b1 2 3"] = Vector(), ["-inf 1 2"] = Vector(-1 / 0, 1, 2), ["1"] = Vector(1, 0, 0), ["x"] = Vector() }) do
             assert(Vector(s) == v, s)
         end
+        assert(Vector("nan 1 2").x ~= Vector("nan 1 2").x and Vector("nan 1 2").z == 2)
+        assert(Vector("4", "5", "6") == Vector(4, 5, 6) and Vector("x", 5) == Vector(0, 5, 0) and Vector("1 2 3", 5, 6) == Vector(1, 2, 3))
+        assert(Angle("4", "5", "6") == Angle(4, 5, 6) and Angle("1 2 3") == Angle(1, 2, 3))
         local c = CreateConVar("t_int", "1e400")
         for s, n in pairs({ ["1e400"] = -2147483648, ["-1e20"] = -2147483648, ["2147483648"] = -2147483648, ["-5.7"] = -5, ["12.9"] = 12 }) do
             c:SetString(s)
@@ -5150,4 +5156,92 @@ fn a_tick_compiles_no_more_than_its_share() {
     assert_eq!([tick(1.0, 4), tick(2.5, 4), tick(100.0, 4)], [1, 4, 8]);
     let more = tick(1.0, 300) - 8;
     assert!((100..300).contains(&more), "{more} traces in a long tick");
+}
+
+/// Read on the stock server.
+#[test]
+fn key_values_are_read_and_written_as_on_stock() {
+    let _alone = alone();
+    let e = env("kv", cvar::Registry::new());
+    e.run::<()>(
+        r##"
+        local function show(v)
+            if type(v) ~= "table" then return (isnumber(v) and "#" or "") .. tostring(v) end
+            local r = {}
+            for k, x in pairs(v) do r[#r + 1] = tostring(k) .. "=" .. show(x) end
+            table.sort(r)
+            return "{" .. table.concat(r, " ") .. "}"
+        end
+        for text, want in pairs({
+            -- A Steam ID keeps its digits, a number in base 16 stays a text, and four digits are kept after the point.
+            ['a 76561198000000000 b 0x10 c 1.5 d 99999999999 e " 7" f -0 g 2147483647 h "7 "'] = "{a=76561198000000000 b=0x10 c=#1.5 d=99999999999 e=#7 f=#0 g=#2147483647 h=7 }",
+            ["a 0.00005 b -7.77777"] = "{a=#0 b=#-7.7777996063232}",
+            -- Conditions, with and without quotes.
+            ["a b [$WIN32] c d [$X360] e [$X360] { f g } h [!$X360] { i j }"] = "{a=b h={i=j}}",
+            ['a "[b]" c d'] = "{a=[b] c=d}",
+            ["a b [ $FOO || $WIN32&&!$X360 ] c d [] e f [!!$WIN32]"] = "{a=b}",
+            -- Equal signs, a name without a value, an empty name.
+            ["a = b c=d e={f=g}"] = "{a=b c=d e={f=g}}",
+            ["a == b"] = "{a== b={}}",
+            ["a b c"] = "{a=b c={}}",
+            ['a b "" c d e'] = "{a=b}",
+        }) do
+            local got = show(util.KeyValuesToTable("x{ " .. text .. " }"))
+            assert(got == want, text .. ": " .. got)
+        end
+        assert(show(util.KeyValuesToTable("#include foo x [$WIN32] { a b }")) == "{a=b}")
+        assert(show(util.KeyValuesToTablePreserveOrder("x{ a 1 a 1.5 a 76561198000000000 }")) == "{1={Key=a Value=#1} 2={Key=a Value=#1.5} 3={Key=a Value=76561198000000000}}")
+        for want, t in pairs({
+            [""] = { a = true, b = "", c = {}, d = Vector(1, 2, 3), e = print, [true] = 1, [""] = 1 },
+            ['\t"a"\n\t{\n\t}\n'] = { a = { b = true } },
+            ['\t"1.5"\t\t"2"\n'] = { [1.5] = 2 },
+            ['\t"a\\"b"\t\t"c\\"d\\e"\n'] = { ['a"b'] = 'c"d\\e' },
+            ['\t"a"\n\t{\n\t\t"b"\t\t"c"\n\t}\n'] = { a = { b = "c" } },
+        }) do
+            local got = util.TableToKeyValues(t, "x")
+            assert(got == '"x"\n{\n' .. want .. "}\n", got)
+        end
+        assert(select(2, util.TableToKeyValues({ A = 1, a = 2 }):gsub('"1"', "")) + select(2, util.TableToKeyValues({ A = 1, a = 2 }):gsub('"2"', "")) == 1)
+        "##,
+    );
+}
+
+/// Read on the stock server.
+#[test]
+fn small_library_functions_follow_stock() {
+    let _alone = alone();
+    let e = env("small", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        for text, want in pairs({ MQ = "1", ["MTI="] = "12", ["MTIz NA==\n"] = "1234", ["MT!Iz"] = "1", ["MTI=Mw"] = "12", M = "", ["=MTI"] = "", abcdefg = "i\183\29y\248" }) do
+            assert(util.Base64Decode(text) == want, text)
+        end
+        for id, want in pairs({ [" 7 "] = "1:3", ["5 apples"] = "1:2", ["-5"] = "1:2147483645", x = "0:0", ["0x10"] = "0:0", ["+8"] = "0:4", ["76561197960265739"] = "1:5", ["99999999999999999999"] = "1:2147483647" }) do
+            assert(util.SteamIDFrom64(id) == "STEAM_0:" .. want, id)
+        end
+        for id, want in pairs({ ["STEAM_1:1:2"] = "76561197960265733", ["steam_0:5:2"] = "76561197960265737", ["a:1:2"] = "0", [" STEAM_0:1:2"] = "0", ["STEAM_0:1:-2"] = "76561202255233021", ["STEAM_0:1:2x"] = "0" }) do
+            assert(util.SteamIDTo64(id) == want, id)
+        end
+        for from, to in pairs({ [180] = 180, [-180] = -180, [540] = 180, [-540] = -180, [-900] = -180, [360] = 0, [181] = -179, [-181] = 179 }) do
+            local a = Angle(from, 0, 0)
+            a:Normalize()
+            assert(a.p == to, from .. ": " .. a.p)
+        end
+        local function near(want, ...)
+            for i, v in ipairs({ ... }) do assert(v == want[i], i .. ": " .. string.format("%.17g", v)) end
+        end
+        near({ 20, 0.74901962280273438, 0.78431379795074463 }, ColorToHSV({ r = 200, g = 100, b = 50 }))
+        near({ 210, 0.66666668653488159, 0.11764706671237946 }, ColorToHSV({ r = 10.9, g = 20.9, b = 30.9 }))
+        near({ 0, 0, 1 }, ColorToHSV({ r = "5" }))
+        near({ 0, 0, 0 }, ColorToHSV({ r = 0, g = 0, b = 0 }))
+        near({ 180, 0.9960784912109375, 0.50196081399917603 }, ColorToHSL({ r = 1 }))
+        near({ 60, 0.0039215688593685627, 0.5 }, ColorToHSL({ r = 128, g = 128, b = 127 }))
+        assert(util.SharedRandom("a", 0, 1, 4294967297) == util.SharedRandom("a", 0, 1, -2147483648))
+        assert(util.SharedRandom("a", 0, 1, 0 / 0) == util.SharedRandom("a", 0, 1, -2147483648))
+        local up, down, zero = Vector(0, 0, 1), Vector(0, 0, -1), Vector(0, 0, 0)
+        assert(util.IntersectRayWithPlane(zero, down, zero, up) == nil and util.IntersectRayWithPlane(up, down, zero, up) == zero)
+        local t = { 1, 2, 3 }
+        assert(table.insert(t, 2.5, "a") == 2 and table.insert(t, "3", "b") == 3 and table.concat(t, ",") == "1,a,b,2,3")
+        "#,
+    );
 }

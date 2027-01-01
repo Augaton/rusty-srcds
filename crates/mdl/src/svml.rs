@@ -28,17 +28,30 @@ pub fn sin(x: f32) -> f32 {
     f32::from_bits(v.to_bits() ^ sgn)
 }
 
+/// So far from zero, a quarter of a turn more is lost in the rounding of the angle: the cosine has to come from the angle itself.
+#[cold]
+fn far(x: f32) -> (f32, f32) {
+    let (s, c) = (x as f64).sin_cos();
+    (s as f32, c as f32)
+}
+
 #[inline]
 pub fn sincos(x: f32) -> (f32, f32) {
     let ax = x.abs();
     if ax < f32::from_bits(0x3900_0000) {
         return (x, 1.0 - (ax * ax) * 0.5);
     }
+    if !(ax <= 10000.0) {
+        return far(x);
+    }
     (sin(x), sin(ax + HPI))
 }
 
 #[inline]
 pub fn sincos_pair(x: f32) -> (f32, f32) {
+    if !(x.abs() <= 10000.0) {
+        return far(x);
+    }
     (sin(x), sin(x + HPI))
 }
 
@@ -61,6 +74,21 @@ pub fn angle_vectors(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn axes_keep_their_length_far_from_zero() {
+        for d in [573_000.0, -777_777.0, 1e7, 1e9, 1e12] {
+            for a in [[0.0, d, 0.0], [d, 20.0, 30.0], [10.0, 20.0, d]] {
+                let (f, r, u) = super::angle_vectors(a);
+                for v in [f, r, u] {
+                    let n = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                    assert!((n - 1.0).abs() < 1e-5, "{a:?} {v:?}");
+                }
+            }
+        }
+        let (f, _, _) = super::angle_vectors([0.0, 1e9, 0.0]);
+        assert!((f[0] + 0.338_582_84).abs() < 1e-6 && (f[1] + 0.940_936_6).abs() < 1e-6, "{f:?}");
+    }
+
     #[test]
     fn matches_stock_samples() {
         let cases: &[(f32, f32, f32)] = &[(90.0, -8.742276946805e-08, 9.999998807907e-01), (0.001, 9.999999403954e-01, 1.745329063851e-05), (33.3, 8.358073830605e-01, 5.490227341652e-01), (12345.6, -2.689155042171e-01, 9.631648659706e-01), (-400.0, 7.660444378853e-01, -6.427875757217e-01)];

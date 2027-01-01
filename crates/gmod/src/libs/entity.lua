@@ -1790,7 +1790,7 @@ local function ammo_register(t)
 	if AMMO_BY_NAME[key] then return end
 	local id = #AMMO + 1
 	if id > 255 then return end
-	AMMO[id] = { name = t.name, maxcarry = t.maxcarry or -2, dmgtype = tonumber(t.dmgtype) or 2, tracer = tonumber(t.tracer) or 0, plydmg = t.plydmg or 0, npcdmg = t.npcdmg or 0, force = tonumber(t.force) or 1000, flags = tonumber(t.flags) or 0, minsplash = tonumber(t.minsplash) or 4, maxsplash = tonumber(t.maxsplash) or 8 }
+	AMMO[id] = { name = t.name, maxcarry = t.maxcarry or 9999, dmgtype = tonumber(t.dmgtype) or 2, tracer = tonumber(t.tracer) or 0, plydmg = t.plydmg or 10, npcdmg = t.npcdmg or 10, force = tonumber(t.force) or 1000, flags = tonumber(t.flags) or 0, minsplash = tonumber(t.minsplash) or 0, maxsplash = tonumber(t.maxsplash) or 0 }
 	AMMO_BY_NAME[key] = id
 end
 game.AddAmmoType = ammo_register

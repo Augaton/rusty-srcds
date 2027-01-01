@@ -209,6 +209,56 @@ fn text_number(s: &str) -> Option<f64> {
     s.parse().ok()
 }
 
+/// The number that stock makes of a value of key values, and whether it is a whole one. A whole number that an `int` of C cannot
+/// hold, such as a 64-bit Steam ID, stays a text, and so does a number in base 16.
+fn value_number(s: &str) -> Option<(f64, bool)> {
+    let whole = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let digits = whole.strip_prefix(['-', '+']).unwrap_or(whole);
+    if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
+        return whole.parse::<i32>().ok().map(|n| (n as f64, true));
+    }
+    if matches!(s.as_bytes().get(1), Some(b'x' | b'X')) {
+        return None;
+    }
+    text_number(s).map(|n| (n as f32 as f64, false))
+}
+
+/// The bytes that a text in base 64 stands for, up to the first character that is not part of it, as on stock.
+fn base64_decode(s: &[u8]) -> Vec<u8> {
+    let (mut out, mut acc, mut bits) = (Vec::with_capacity(s.len() / 4 * 3 + 3), 0u32, 0);
+    for &c in s {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            c if c.is_ascii_whitespace() => continue,
+            _ => break,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    out
+}
+
+/// The start of a text as `strtoull` of C reads it.
+fn leading_u64(s: &str) -> u64 {
+    let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    let end = digits.bytes().position(|c| !c.is_ascii_digit()).unwrap_or(digits.len());
+    match digits[..end].parse::<u64>() {
+        Ok(n) if s.starts_with('-') => n.wrapping_neg(),
+        Ok(n) => n,
+        Err(_) if end == 0 => 0,
+        Err(_) => u64::MAX,
+    }
+}
+
 /// The number that a key of a table stands for. Stock raises an error for "nan", which stays a text here.
 fn number_key(s: &str) -> Option<f64> {
     // Most keys are names: look at the first letter before anything else.
@@ -281,19 +331,15 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     u.set(
         "Base64Decode",
-        lua.create_function(|lua, s: String| {
-            let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-            let d = base64::engine::general_purpose::STANDARD.decode(clean).unwrap_or_default();
-            Ok(Some(lua.create_string(d)?))
-        })?,
+        lua.create_function(|lua, s: mlua::String| lua.create_string(base64_decode(&s.as_bytes())))?,
     )?;
     u.set(
         "SteamIDTo64",
         lua.create_function(|_, s: String| {
-            let parts: Vec<&str> = s.trim().split(':').collect();
-            if parts.len() == 3 {
-                if let (Ok(y), Ok(z)) = (parts[1].parse::<u64>(), parts[2].parse::<u64>()) {
-                    return Ok((76561197960265728u64 + z * 2 + y).to_string());
+            let parts: Vec<&str> = s.split(':').collect();
+            if parts.len() == 3 && parts[0].get(..6).is_some_and(|p| p.eq_ignore_ascii_case("STEAM_")) {
+                if let (Ok(y), Ok(z)) = (parts[1].parse::<i64>(), parts[2].parse::<i64>()) {
+                    return Ok((76561197960265728u64 + z.wrapping_mul(2).wrapping_add(y) as u32 as u64).to_string());
                 }
             }
             Ok("0".to_string())
@@ -303,7 +349,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "SteamIDFrom64",
         lua.create_function(|_, s: Value| {
             let n: u64 = match s {
-                Value::String(s) => s.to_str().ok().and_then(|x| x.parse().ok()).unwrap_or(0),
+                Value::String(s) => leading_u64(&s.to_string_lossy()),
                 Value::Number(n) => n as u64,
                 Value::Integer(i) => i as u64,
                 _ => 0,
@@ -424,8 +470,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 for (k, v) in items {
                     let key = if keep { k.clone() } else { k.to_ascii_lowercase() };
                     let val = match v {
-                        crate::kv::KvValue::Str(s) => match text_number(s) {
-                            Some(n) => Value::Number(n),
+                        crate::kv::KvValue::Str(s) => match value_number(s) {
+                            Some((n, true)) => Value::Number(n),
+                            // Stock keeps four digits after the point here, with the rounding of C floats.
+                            Some((n, false)) => Value::Number(((n as f32 * 10000.0).floor() * 0.0001) as f64),
                             None => Value::String(lua.create_string(s)?),
                         },
                         crate::kv::KvValue::Block(b) => Value::Table(conv(lua, b, keep)?),
@@ -452,7 +500,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     let e = lua.create_table()?;
                     e.set("Key", if keep { k.clone() } else { k.to_ascii_lowercase() })?;
                     match v {
-                        crate::kv::KvValue::Str(s) => e.set("Value", s.as_str())?,
+                        crate::kv::KvValue::Str(s) => match value_number(s) {
+                            Some((n, _)) => e.set("Value", n as f32)?,
+                            None => e.set("Value", s.as_str())?,
+                        },
                         crate::kv::KvValue::Block(b) => e.set("Value", conv(lua, b, keep)?)?,
                     }
                     t.set(i + 1, e)?;
