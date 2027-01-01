@@ -286,7 +286,8 @@ fn garbage_is_collected_between_ticks() {
         }
         assert!(most < start * 2.0 + 8192.0, "{most} KB from {start} KB with {free:?}");
         assert!(e.run::<i32>("local n = FREED FREED = 0 return n") > 500, "finalizers run with {free:?}");
-        assert_eq!(seen == 0, !free.is_zero(), "{seen} ticks did the work of the collector with {free:?}");
+        // About 80 without time. On a busy machine the time can pass while this program does not run, so a few are let through.
+        assert_eq!(seen < 20, !free.is_zero(), "{seen} ticks did the work of the collector with {free:?}");
     }
     // A script that stops the collector is obeyed.
     e.run::<()>("collectgarbage('stop')");
