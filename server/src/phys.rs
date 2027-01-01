@@ -87,6 +87,8 @@ pub struct PhysState {
     pub last_sv_gravity: f32,
     pub psi_accum: f32,
     pub shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
+    /// The shadows whose motion an addon disabled. The entity still takes them along, as on stock.
+    pub still_shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub lua_shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
@@ -238,6 +240,7 @@ impl PhysState {
             last_sv_gravity: f32::NAN,
             psi_accum: 0.0,
             shadows: Default::default(),
+            still_shadows: Default::default(),
             mshadows: Default::default(),
             lua_shadows: Default::default(),
             held: Default::default(),
@@ -359,9 +362,14 @@ impl Game {
         match self.phys_body(idx) {
             Some(_) if p.mshadows.contains(&idx) && p.lua_shadows.contains(&idx) => 3,
             Some(_) if p.mshadows.contains(&idx) => 15,
-            Some(b) => 1 | if p.world.is_motion_enabled(b) { 2 } else { 0 } | if p.world.is_asleep(b) { 4 } else { 0 },
+            Some(b) => 1 | if self.phys_moveable(idx, b) { 2 } else { 0 } | if p.world.is_asleep(b) { 4 } else { 0 },
             None => 0,
         }
+    }
+
+    /// The body of an NPC counts as free to move, although nothing but the NPC moves it.
+    fn phys_moveable(&self, idx: usize, b: BodyId) -> bool {
+        self.phys.as_ref().is_some_and(|p| if p.shadows.contains(&idx) { !p.still_shadows.contains(&idx) } else { p.world.is_motion_enabled(b) })
     }
 
     pub fn phys_body(&self, idx: usize) -> Option<BodyId> {
@@ -418,6 +426,7 @@ impl Game {
             p.volumes.remove(&idx);
             p.areas.remove(&idx);
             p.shadows.remove(&idx);
+            p.still_shadows.remove(&idx);
             p.mshadows.remove(&idx);
         }
     }
@@ -693,6 +702,7 @@ impl Game {
         for i in stale {
             p.player_collision.remove(&i);
             p.shadows.remove(&i);
+            p.still_shadows.remove(&i);
             p.mshadows.remove(&i);
             p.held.remove(&i);
             if let Some((b, _)) = p.bodies.remove(&i) {
@@ -966,7 +976,7 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         "phys_surfaceindex" => EVal::Int(body.map(|b| p.world.surface_of(b) as i64).unwrap_or(0)),
         "phys_gravity" => EVal::Bool(body.is_some_and(|b| p.world.is_player_shadow(b) || p.world.is_gravity_enabled(b))),
         "phys_collide" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_collision_enabled(b)).unwrap_or(false)),
-        "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.shadows.contains(&idx) || p.world.is_motion_enabled(b)).unwrap_or(false)),
+        "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || g.phys_moveable(idx, b)).unwrap_or(false)),
         "phys_asleep" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_asleep(b)).unwrap_or(true)),
         "phys_mass" => EVal::Float(body.and_then(|b| p.world.get_mass(b)).unwrap_or(0.0) as f64),
         "phys_surfaceprop" => match body {
@@ -1218,6 +1228,10 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             }
         }
         "phys_motion" => {
+            if p.shadows.contains(&idx) {
+                if truthy(&v) { p.still_shadows.remove(&idx) } else { p.still_shadows.insert(idx) };
+                return true;
+            }
             p.world.enable_motion(b, truthy(&v));
             if truthy(&v) {
                 p.world.wake(b);
@@ -1475,6 +1489,23 @@ mod tests {
         crate::mapsim_engine::engine_set(&mut g, 5, "classname", &EVal::Str("prop_door_rotating".into()));
         assert!(phys_set(&mut g, 5, "physinit_mshadow", one()));
         assert_eq!(phys_get(&g, 5, "phys_surfaceindex"), Some(EVal::Int(surface as i64)), "a door keeps the surface of its model");
+    }
+
+    /// Read on the stock server: the body of an NPC counts as free to move until an addon says otherwise, and a new one forgets it.
+    #[test]
+    fn the_body_of_an_npc_counts_as_free_to_move() {
+        let (mut g, _) = drum();
+        let motion = |g: &Game| (phys_get(g, 5, "phys_motion"), g.phys_state(5) & 2 != 0);
+        let (free, still) = ((Some(EVal::Bool(true)), true), (Some(EVal::Bool(false)), false));
+        assert!(give_body(&mut g, 10.0, 2, "physinit_shadow", EVal::Int(1)));
+        assert_eq!(motion(&g), free);
+        assert!(phys_set(&mut g, 5, "phys_motion", EVal::Bool(false)));
+        assert_eq!(motion(&g), still);
+        assert!(phys_set(&mut g, 5, "phys_motion", EVal::Bool(true)));
+        assert_eq!(motion(&g), free);
+        phys_set(&mut g, 5, "phys_motion", EVal::Bool(false));
+        assert!(give_body(&mut g, 10.0, 2, "physinit_shadow", EVal::Int(1)));
+        assert_eq!(motion(&g), free);
     }
 
     /// Read on the stock server: a box, convexes tilted or apart, and meshes. The products of inertia do not count.

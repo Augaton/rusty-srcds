@@ -63,7 +63,19 @@ do
 	end
 	-- The shot of a gravity gun kills a bird, and takes a third of the health of a headcrab.
 	for c, part in pairs({ npc_crow = 1, npc_pigeon = 1, npc_seagull = 1, npc_headcrab = 3, npc_headcrab_fast = 3, npc_headcrab_black = 3, npc_headcrab_poison = 3 }) do
-		TRACED[c] = function(dmg, t, _, st) if st and band(t, DMG_PHYSGUN) ~= 0 then dmg:SetDamage(st.e:GetMaxHealth() / part) end end
+		TRACED[c] = function(dmg, t, _, st)
+			if not st or band(t, DMG_PHYSGUN) == 0 then return end
+			dmg:SetDamage(st.e:GetMaxHealth() / part)
+			if part == 3 and not st.leap then E.kick(st, dmg:GetDamageForce() * 1000, true) end
+		end
+	end
+	-- It throws an antlion on its back.
+	for _, c in ipairs({ "npc_antlion", "npc_antlion_worker" }) do
+		TRACED[c] = function(dmg, t, _, st)
+			if not st or band(t, DMG_PHYSGUN) == 0 or st.leap then return end
+			if st.onground and st.sched then AI.set_sched(st, "SCHED_ANTLION_FLIP", CurTime()) end
+			E.kick(st, dmg:GetDamageForce() * random(500, 1000) + V(0, 0, 64), true)
+		end
 	end
 	E.npc_traced = function(ent, dmg, group)
 		local st = N.NPCS[IDX[ent] or -1]
@@ -125,7 +137,11 @@ do
 		return t ~= DMG_GENERIC and band(t, DMG_CRUSH) == 0 and min(amt, st.e:GetMaxHealth() * 0.25) or amt
 	end)
 	set_resist({ "npc_manhack" }, function(st, dmg, amt)
-		local t = dmg:GetDamageType()
+		local t, by = dmg:GetDamageType(), dmg:GetAttacker()
+		if IsValid(st.body) and t ~= DMG_GENERIC and band(t, DMG_CRUSH) == 0 then
+			st.stall = CurTime() + 0.25
+			if band(t, DMG_CLUB) ~= 0 and IsValid(by) then st.body:AddVelocity((st.e:GetPos() - by:EyePos()):GetNormalized() * 160) else E.npc_push(st.e, dmg, 1) end
+		end
 		if game.GetAmmoName(dmg:GetAmmoType()) == "SniperRound" then amt = floor(st.e:GetMaxHealth() / 2) end
 		return band(t, DMG_PHYSGUN) ~= 0 and 1 or band(t, DMG_AIRBOAT) ~= 0 and st.e:Health() or band(t, DMG_CLUB) ~= 0 and amt * 1.5 or amt
 	end)
@@ -190,6 +206,7 @@ do
 		if t == DMG_GENERIC or band(t, STILL) ~= 0 or not IsValid(ph) or e:IsPlayerHolding() then return end
 		ph:ApplyForceOffset(dmg:GetDamageForce() * scale, dmg:GetDamagePosition())
 	end
+	E.npc_push = push
 	local function toss(ph) if IsValid(ph) then ph:AddAngleVelocity(V(random(-400, 400), random(-400, 400), random(-400, 400))) end end
 
 	local TURRET = DEFS.npc_turret_floor

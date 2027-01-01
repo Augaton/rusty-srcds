@@ -1153,7 +1153,7 @@ function EntityMeta:IsPlayerHolding()
 		local h = I.HELD and I.HELD[p]
 		if type(h) == "table" and h.ent == self then return true end
 		local s = STATE[p]
-		if s and s.carry and s.carry.ent == self then return true end
+		if s and (s.carry and s.carry.ent == self or s.gravheld == self) then return true end
 	end
 	return false
 end

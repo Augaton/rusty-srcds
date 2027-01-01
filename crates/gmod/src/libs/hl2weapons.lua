@@ -1120,11 +1120,35 @@ CL.weapon_smg1 = {
 
 end
 do
+-- The physics object of a ball only carries its speed: what a script or the gravity gun gives to it, and back. The flight below finds
+-- what the ball strikes, so this object strikes nothing. One that a script makes waits for its speed, and bursts on the first wall.
+local BALLS = setmetatable({}, { __mode = "k" })
+function I.make_ball(b)
+	local r, i = tonumber(b:GetInternalVariable("m_flRadius")) or 0, IDX[b]
+	local box = max(r, 0.01) -- a trace would not see it without a box
+	b:SetModel("models/effects/combineball.mdl")
+	b:PhysicsInitSphere(max(r, 1), "metal_bouncy")
+	b:SetSolid(2)
+	b:SetCollisionBounds(Vector(-box, -box, -box), Vector(box, box, box))
+	b:SetCollisionGroup(24) -- HL2COLLISION_GROUP_COMBINE_BALL
+	local p = { kind = "cball", vel = Vector(0, 0, 0), radius = r, die = math.huge, bounces = 0, most = 0 }
+	local ph = b:GetPhysicsObject()
+	if IsValid(ph) then
+		ph:SetMass(750)
+		ph:EnableGravity(false)
+		ph:SetDamping(0, 0)
+		E.setint(i, "phys_collide", 0)
+		ph:Wake()
+		p.body, p.given = ph, p.vel
+	end
+	BALLS[b] = p
+	__lemni_hl2_proj_add(b, p)
+end
 -- Without `ply`, the attacker of the ball is itself, and it goes through the owner it may get later.
 function I.launch_ball(ply, src, vel, radius, die, most)
 	local b = ents.Create("prop_combine_ball")
 	if not IsValid(b) then return end
-	b:SetModel("models/effects/combineball.mdl")
+	b:SetSaveValue("m_flRadius", radius)
 	b:SetPos(src)
 	if IsValid(ply) then b:SetOwner(ply) end
 	b:Spawn()
@@ -1135,10 +1159,12 @@ function I.launch_ball(ply, src, vel, radius, die, most)
 		E.setint(i, "prop:m_bHeld", 0)
 		E.setint(i, "prop:m_bLaunched", 1)
 	end
-	b:SetCollisionGroup(24) -- HL2COLLISION_GROUP_COMBINE_BALL
 	b:SetSaveValue("m_nState", 3) -- STATE_THROWN
 	b:EmitSound("NPC_CombineBall.Launch")
-	__lemni_hl2_proj_add(b, { kind = "cball", vel = vel, npc = IsValid(ply) and ply:IsNPC(), ply = IsValid(ply) and ply or nil, radius = radius, die = die, bounces = 0, most = most })
+	local p = BALLS[b]
+	if not p then I.make_ball(b) p = BALLS[b] end
+	p.npc, p.ply, p.die, p.most, p.vel = IsValid(ply) and ply:IsNPC(), IsValid(ply) and ply or nil, die, most, vel
+	if IsValid(p.body) then p.body:SetVelocity(vel) p.given = vel end
 	return b
 end
 local function ar2_delayed(W)
@@ -1695,6 +1721,7 @@ local function check_throw_pos(ply, eye, src)
 	if tr.Hit then return tr.HitPos end
 	return src
 end
+I.FRAGS = setmetatable({}, { __mode = "k" })
 local function frag_create(W, src, ang, vel, angvel)
 	local g = I.own_projectile("npc_grenade_frag")
 	if not IsValid(g) then return end
@@ -1712,7 +1739,9 @@ local function frag_create(W, src, ang, vel, angvel)
 		ph:AddAngleVelocity(angvel)
 	end
 	I.grenade_glow(g)
-	__lemni_hl2_proj_add(g, { kind = "frag", ply = W.ply, weapon = W.e, fuse = W.t + 2.5, dmg = W.D.damage > 0 and W.D.damage or 150, radius = 250, phys = true })
+	local p = { kind = "frag", ply = W.ply, weapon = W.e, fuse = W.t + 2.5, dmg = W.D.damage > 0 and W.D.damage or 150, radius = 250, phys = true }
+	__lemni_hl2_proj_add(g, p)
+	I.FRAGS[g] = p
 end
 local function frag_throw(W)
 	local ply = W.ply
@@ -2569,11 +2598,63 @@ function I.ball_burns(p, ent, owner, from)
 	ent:TakeDamageInfo(d)
 	return true
 end
+-- Where the ball is at the end of this tick, after a shock: its object still covers the last step.
+function I.put_ball(p, pos)
+	if not IsValid(p.body) then p.e:SetPos(pos) return end
+	p.e:SetPos(pos - p.vel * tick())
+	p.given = p.vel
+	p.body:SetVelocity(p.vel)
+end
+-- The shock of an elastic ball, which also dissolves those that can be.
+function I.ball_hurts(p, ent, owner, mass, pos, force)
+	local whole = ent:IsEFlagSet(134217728) -- EFL_NO_DISSOLVE
+	local d = __lemni_newdmg()
+	d:SetDamage(not whole and 1000 or mass < 500 and 500 or p.ply and 50 or 100)
+	d:SetAttacker(IsValid(owner) and owner:IsPlayer() and owner or not p.ply and p.e or game.GetWorld())
+	d:SetInflictor(p.e)
+	d:SetDamageType(whole and 1 or bor(DMG_DISSOLVE_, 1))
+	d:SetDamagePosition(pos)
+	d:SetDamageForce(force)
+	ent:TakeDamageInfo(d)
+end
+-- It pushes a lighter object before it and keeps its way and its speed. It bounces on a heavier one, and on what does not move. Only
+-- props take damage: the entities of addons, doors, vehicles and turrets do not.
+-- Returns whether the object moved, or nil when it goes away from the ball.
+function I.ball_strikes(p, ent, tr)
+	local ph, n, ball = ent:GetPhysicsObject(), tr.HitNormal, p.ply and 150 or 750
+	local free = IsValid(ph) and ph:IsMotionEnabled()
+	local toward = (free and ph:GetVelocity() - p.vel or -p.vel):Dot(n)
+	if toward <= 0 then return end
+	local mass, speed = IsValid(ph) and ph:GetMass() or 0, p.vel:Length()
+	local share = free and 2 * mass / (ball + mass) or 2
+	if free then ph:ApplyForceOffset(n * (-ball * share * toward), tr.HitPos) end
+	local v = p.vel + n * (share * toward)
+	p.vel = v:LengthSqr() > 1 and v:GetNormalized() * speed or n * speed
+	local class = ent:GetClass()
+	if not p.npc and (E.BREAKABLE_PROPS[class] or class == "prop_vehicle_prisoner_pod" or class == "item_item_crate") then I.ball_hurts(p, ent, p.ply or p.e:GetOwner(), mass, tr.HitPos, Vector(0, 0, 0)) end
+	return free
+end
 STEP.cball = function(p, dt, t)
-	local e = p.e
+	local e, ph = p.e, p.body
 	if t > p.die or p.most and p.bounces > p.most then I.burst_ball(e) return false end
+	if IsValid(ph) then
+		if E.NPC_HELD[e] then p.held = true return true end
+		if not ph:IsMotionEnabled() or IsValid(e:GetParent()) then return true end
+		local v = ph:GetVelocity()
+		if p.held or (v - p.given):LengthSqr() > 1 then p.vel = v end
+		if p.held then
+			-- The gravity gun makes it the ball of the player.
+			local by = E.physics_attacker(e, 1)
+			p.held, p.bounces, p.most, p.skip = nil, 0, max(p.most or 0, 8), nil
+			if by then p.ply, p.npc = by, false end
+		end
+		if p.vel:LengthSqr() < 1 then p.given = v return true end
+	else ph = nil end
 	local from = e:GetPos()
 	local to = from + p.vel * dt
+	local function go()
+		if ph then p.given = p.vel ph:SetVelocity(p.vel) else e:SetPos(to) end
+	end
 	p.skip = p.skip or { e, p.ply }
 	if not p.ply then
 		local o = e:GetOwner()
@@ -2583,13 +2664,13 @@ STEP.cball = function(p, dt, t)
 	local tr = util.TraceHull({ start = from, endpos = to, mins = Vector(-r, -r, -r), maxs = Vector(r, r, r), filter = p.skip, mask = MASK_SHOT_ })
 	if tr.Hit then
 		local ent = tr.Entity
-		local living = IsValid(ent) and (ent:IsPlayer() or ent:IsNPC())
+		local living = IsValid(ent) and (ent:IsPlayer() or ent:IsNPC() and ent:GetClass() ~= "npc_turret_floor")
 		if living and p.npc then
-			if tr.StartSolid then e:SetPos(to) return true end
+			if tr.StartSolid then go() return true end
 			-- The ball of an NPC hurts at each contact and bounces.
 			if t >= (p.hurt_at or 0) and I.ball_burns(p, ent, p.ply, from) then p.hurt_at = t + 0.1 end
 			p.vel = p.vel - tr.HitNormal * (2 * p.vel:Dot(tr.HitNormal))
-			e:SetPos(tr.HitPos + tr.HitNormal)
+			I.put_ball(p, tr.HitPos + tr.HitNormal)
 			return true
 		end
 		if living then
@@ -2599,39 +2680,36 @@ STEP.cball = function(p, dt, t)
 			local owner = p.ply or e:GetOwner()
 			if not p.ply and IsValid(owner) and owner:IsNPC() then I.ball_burns(p, ent, owner, from) end
 			if not IsValid(ent) then return true end
-			-- This is the shock of an elastic ball, which also dissolves those that can be.
 			local ph, ball = ent:GetPhysicsObject(), p.ply and 150 or 750
-			local mass, whole = ent:IsNPC() and IsValid(ph) and ph:GetMass() or 85, ent:IsEFlagSet(134217728) -- EFL_NO_DISSOLVE
-			local d = __lemni_newdmg()
-			d:SetDamage(not whole and 1000 or mass < 500 and 500 or p.ply and 50 or 100)
-			d:SetAttacker(IsValid(owner) and owner:IsPlayer() and owner or not p.ply and e or game.GetWorld())
-			d:SetInflictor(e)
-			d:SetDamageType(whole and 1 or bor(DMG_DISSOLVE_, 1))
-			d:SetDamagePosition(tr.HitPos)
-			d:SetDamageForce(p.vel * (2 * ball * mass / (ball + mass)))
-			ent:TakeDamageInfo(d)
+			local mass = ent:IsNPC() and IsValid(ph) and ph:GetMass() or 85
+			I.ball_hurts(p, ent, owner, mass, tr.HitPos, p.vel * (2 * ball * mass / (ball + mass)))
 			p.skip[#p.skip + 1] = ent
-			e:SetPos(tr.HitPos)
+			I.put_ball(p, tr.HitPos)
 			return true
 		end
-		if IsValid(ent) then
-			-- A trace has no normal inside a prop: the ball flies out of it, like on stock.
-			if tr.StartSolid then e:SetPos(to) return true end
-			local ph = ent:GetPhysicsObject()
-			if IsValid(ph) then ph:ApplyForceOffset(p.vel * 150, tr.HitPos) end
-		end
 		local n = tr.HitNormal
+		if IsValid(ent) and ent:GetMoveType() ~= 7 then -- MOVETYPE_PUSH
+			-- A trace has no normal inside a prop: the ball flies out of it, like on stock.
+			if tr.StartSolid then go() return true end
+			local moved = I.ball_strikes(p, ent, tr)
+			if moved == nil then go() return true end
+			e:EmitSound("NPC_CombineBall.Impact")
+			if not moved then p.bounces = p.bounces + 1 end
+			I.put_ball(p, tr.HitPos + n)
+			return true
+		end
+		if IsValid(ent) and tr.StartSolid then go() return true end
 		p.vel = p.vel - n * (2 * p.vel:Dot(n))
 		p.bounces = p.bounces + 1
 		e:EmitSound("NPC_CombineBall.Impact")
-		e:SetPos(tr.HitPos + n)
+		I.put_ball(p, tr.HitPos + n)
 		if p.ply and not IsValid(ent) and t >= (p.sought_at or 0) then
 			p.sought_at = t + 0.25
 			I.ball_seeks(p, tr.HitPos)
 		end
 		return true
 	end
-	e:SetPos(to)
+	go()
 	return true
 end
 local function proj_step()

@@ -2794,6 +2794,153 @@ fn headcrabs_slide_along_what_they_hit() {
     }
 }
 
+/// The flight of a manhack gives a speed to its body, and brakes what anything else gave it, as fast as on the stock server.
+#[test]
+fn flying_npcs_brake_what_pushes_them() {
+    let _alone = alone();
+    let e = npc_env("npc_flight");
+    e.run::<()>(
+        r#"
+        local EM = __lemni_metas.Entity
+        EM.GetAngles, EM.GetUp = function() return Angle(0, 0, 0) end, function() return Vector(0, 0, 1) end
+        EM.GetParent = function() return PARENT end
+        PARENT = NULL
+        local BODY = {
+            IsValid = function() return true end, IsMotionEnabled = function() return not FROZEN end,
+            GetVelocity = function() return SPEED end, SetVelocity = function(_, v) SPEED = v end,
+            GetAngleVelocity = function() return SPIN end, AddAngleVelocity = function(_, v) SPIN = SPIN + v end,
+            WorldToLocalVector = function(_, v) return v end,
+        }
+        setmetatable(BODY, { __index = function(t, k) return rawget(t, (k:gsub("^__lemni_", ""))) end })
+        -- The speed that is left `time` seconds after a push, while its brain wants to go at `own`.
+        function PUSHED(class, push, time, own, stall)
+            SPEED, SPIN = Vector(0, 0, 0), Vector(0, 0, 0)
+            local st = PUT(NPC, class, 0, 0, { body = BODY, fly = true, stall = stall })
+            local steer = own and function(st, _, dt) st.fly_to = NPC:GetPos() + Vector(0, own, 0) * dt end
+            I.E.fly_body(st, 0, 0.01, steer)
+            SPEED = SPEED + push
+            for k = 1, math.floor(time * 100 + 0.5) do I.E.fly_body(st, k * 0.01, 0.01, steer) end
+            return math.floor(SPEED.x + 0.5), math.floor(SPEED.y + 0.5)
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_manhack', Vector(600, 0, 0), 0.2", (290, 0)),
+        ("'npc_manhack', Vector(600, 0, 0), 0.5", (0, 0)),
+        ("'npc_manhack', Vector(600, 0, 0), 0.2, 100", (290, 100)),
+        ("'npc_manhack', Vector(600, 0, 0), 0.2, nil, 0.105", (451, 0)),
+        ("'npc_cscanner', Vector(600, 0, 0), 0.5", (280, 0)),
+    ] {
+        assert_eq!(e.run::<(i64, i64)>(&format!("return PUSHED({code})")), want, "{code}");
+    }
+    // Frozen, held or attached, it does nothing.
+    for state in ["FROZEN = true", "FROZEN = false I.E.NPC_HELD[NPC] = true", "I.E.NPC_HELD[NPC] = nil PARENT = A"] {
+        assert_eq!(e.run::<(i64, i64)>(&format!("{state} return PUSHED('npc_manhack', Vector(600, 0, 0), 0.2, 100)")), (600, 0), "{state}");
+    }
+}
+
+/// Read on the stock server: what SetVelocity gives replaces what an earlier call gave and counts at the next tick, SetLocalVelocity
+/// counts at once. An NPC that walks stops for it. The gravity gun gives 1000 to a headcrab, and throws an antlion.
+#[test]
+fn walking_npcs_take_the_speed_they_are_given() {
+    let _alone = alone();
+    let e = npc_env("npc_kick");
+    e.run::<()>(
+        r#"
+        function WALKS(class) return PUT(NPC, class, 0, 0, { npc = true, moving = true, vel = Vector(45, 0, 0), glide = {} }) end
+        function SHOWN(v) return v and string.format("%.0f %.0f %.0f", v.x, v.y, v.z) or "nothing" end
+        function PUNT(class)
+            local st, d = WALKS(class), DamageInfo()
+            d:SetDamage(1) d:SetDamageType(8388609) d:SetDamageForce(Vector(1, 0, 0))
+            I.E.npc_traced(NPC, d, 0)
+            return st
+        end
+        "#,
+    );
+    let got = |src: &str| e.run::<(String, String, bool)>(src);
+    assert_eq!(got("local st = WALKS('npc_zombie') NPC:SetVelocity(Vector(0, 0, 150)) NPC:SetVelocity(Vector(0, 0, 250)) return SHOWN(st.given), SHOWN(st.vel), st.kick == true"), ("0 0 250".into(), "45 0 0".into(), false));
+    assert_eq!(got("local st = WALKS('npc_zombie') NPC:SetLocalVelocity(Vector(300, 0, 250)) return SHOWN(st.given), SHOWN(st.vel), st.kick and not st.glide"), ("nothing".into(), "300 0 250".into(), true));
+    assert_eq!(got("local st = WALKS('npc_manhack') st.fly = true NPC:SetVelocity(Vector(0, 0, 250)) return SHOWN(st.given), SHOWN(st.vel), st.kick == true"), ("nothing".into(), "45 0 0".into(), false), "it flies");
+    assert_eq!(got("local st = PUNT('npc_headcrab') return '', SHOWN(st.vel), st.kick"), (String::new(), "1000 0 0".into(), true));
+    assert_eq!(got("local st = PUNT('npc_zombie') return '', SHOWN(st.vel), st.kick == true"), (String::new(), "45 0 0".into(), false));
+    let (_, thrown, kicked) = got("local st = PUNT('npc_antlion') return '', SHOWN(st.vel), st.kick and not st.onground");
+    let speed: f64 = thrown.split(' ').next().unwrap().parse().unwrap();
+    assert!(kicked && (500.0..=1000.0).contains(&speed) && thrown.ends_with(" 0 64"), "{thrown}");
+}
+
+/// Read on the stock server: an energy ball drives a lighter object before it and keeps its way, and bounces on a heavier one.
+#[test]
+fn energy_balls_strike_objects_like_stock() {
+    let _alone = alone();
+    let e = npc_env("ball_strikes");
+    e.run::<()>(
+        r#"
+        local EM = __lemni_metas.Entity
+        EM.GetPhysicsObject = function(e) return e == B and OBJECT or NULL end
+        EM.IsEFlagSet, EM.GetClass = function() return false end, function() return CLASS end
+        EM.TakeDamageInfo = function(_, d) HURT = d:GetDamage() .. " " .. d:GetDamageType() end
+        __lemni_newdmg = function() return DamageInfo() end
+        -- The speed of a ball and of an object, before and after, with the ball of a player or of a script.
+        function STRIKE(player, mass, frozen, speed, own, class)
+            CLASS = class or "prop_physics"
+            local own, hurt = Vector(own or 0, 0, 0)
+            HURT = "nothing"
+            OBJECT = setmetatable({
+                IsValid = function() return true end, IsMotionEnabled = function() return not frozen end,
+                GetMass = function() return mass end, GetVelocity = function() return own end,
+                ApplyForceOffset = function(_, f) own = own + f * (1 / mass) end,
+            }, { __index = function(t, k) return rawget(t, (k:gsub("^__lemni_", ""))) end })
+            local p = { e = A, vel = Vector(speed, 0, 0), ply = player and NPC or nil }
+            local moved = I.ball_strikes(p, B, { HitNormal = Vector(-1, 0, 0), HitPos = Vector(0, 0, 0) })
+            return math.floor(p.vel.x + 0.5), math.floor(own.x + 0.5), moved == nil and "goes away" or moved and "moves" or "stays", HURT
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("false, 30, false, 500", (500, 962, "moves", "1000 67108865")),
+        ("false, 200, false, 500", (500, 789, "moves", "1000 67108865")),
+        ("false, 30, true, 500", (-500, 0, "stays", "1000 67108865")),
+        ("true, 30, false, 1000", (1000, 1667, "moves", "1000 67108865")),
+        ("true, 200, false, 1000", (-1000, 857, "moves", "1000 67108865")),
+        ("false, 30, false, 500, 900", (500, 900, "goes away", "nothing")),
+        ("false, 30, false, 500, 0, 'a_printer'", (500, 962, "moves", "nothing")),
+    ] {
+        let (ball, object, moved, hurt) = e.run::<(i64, i64, String, String)>(&format!("return STRIKE({code})"));
+        assert_eq!((ball, object, moved.as_str(), hurt.as_str()), want, "{code}");
+    }
+}
+
+/// A scanner with nothing to do drifts on the spot, where it climbed without end. It comes down from high up.
+#[test]
+fn idle_scanners_stay_where_they_are() {
+    let _alone = alone();
+    let e = npc_env("npc_scanner_drift");
+    e.run::<()>(
+        r#"
+        I.E.trace_fill, I.E.trace_run = nil, nil
+        I.E.slow_run = function()
+            local T = I.E.SLOWT
+            local az, bz = T[2], T[5]
+            for k = 16, 32 do T[k] = 0 end
+            local f = bz < 0 and az / (az - bz) or 1
+            T[17], T[18], T[19], T[22] = T[0], T[1], az + (bz - az) * f, 1
+            return f, f < 1 and 0 or -1
+        end
+        function DRIFT(z)
+            local st = PUT(NPC, "npc_cscanner", 0, 0, { fly = true, next_wander = 1e9 })
+            POS[NPC] = Vector(0, 0, z)
+            N.BRAINS.scanner(st, 1)
+            return st.fvel.z, st.fvel:Length2D() < 31
+        end
+        "#,
+    );
+    let drift = |z: u32| e.run::<(f64, bool)>(&format!("return DRIFT({z})"));
+    let (level, slow) = drift(200);
+    assert!(level.abs() <= 10.0 && slow, "{level}");
+    assert_eq!(drift(600), (-110.0, true), "too high");
+    assert_eq!(drift(50), (30.0, true), "too low");
+}
+
 /// An NPC stands and turns to an enemy that is near but out of its sight, and the police first take their pistol out.
 #[test]
 fn npcs_turn_before_they_walk() {
@@ -4569,6 +4716,24 @@ fn a_thrown_crate_hurts_like_stock() {
     let chest = "{ 881, 0, -62 }, { 203, -110, -115 }, { 0, 0, 0 }, { 179, 29, 14 }";
     assert_eq!((hurt(&format!("1, {chest}")), e.run::<String>("return STRUCK")), (10.0, "bone 1".into()), "a player");
     assert_eq!(hurt(&format!("7, {chest}")), 50.0, "an NPC");
+
+    // A manhack is not hurt by what it flies into, unless somebody threw it, or threw what it meets.
+    e.run::<()>(
+        r#"
+        BONE, WEIGHT = nil, 30
+        timer.Simple = function(_, f) f() end
+        __lemni_metas.Entity.IsNPC = function(e) return __lemni_int.IDX[e] == 8 end
+        __lemni_metas.Entity.GetPhysicsAttacker = function(e) return e == THROWN and PLAYER or NULL end
+        HACK = __lemni_ent(8, 1, "npc_manhack")
+        __lemni_npcfx.shadows[8] = HACK
+        "#,
+    );
+    let wall = "{ 0, 0, 0 }, { 0, 0, 0 }, { -900, 0, 0 }, { 100, 0, 0 }";
+    let crate_ = "{ 900, 0, 0 }, { 200, 0, 0 }, { 0, 0, 0 }, { 500, 0, 0 }";
+    let thrown = |what: &str, blow: &str| e.run::<f64>(&format!("THROWN = {what} return blow(8, {blow})"));
+    assert_eq!((hurt(&format!("8, {wall}")), hurt(&format!("8, {crate_}"))), (0.0, 0.0), "on its own");
+    assert!(thrown("CRATE", crate_) > 0.0, "somebody threw the crate");
+    assert_eq!(thrown("HACK", wall), 40.0, "somebody threw the manhack");
 }
 
 /// The speeds are those of the stock server: a fifth is left, reflected by the hitbox.

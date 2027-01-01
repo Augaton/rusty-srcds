@@ -482,7 +482,7 @@ end
 function EntityMeta:SetNetworkOrigin(v) self:SetPos(v) end
 function EntityMeta:SetNetworkAngles(a) self:SetAngles(a) end
 -- The velocity of a player changes at once; SetVelocity adds to it at the next movement.
-function EntityMeta:SetLocalVelocity(v) if self:IsPlayer() then E.setvec(IDX[self], "velocity", v.x, v.y, v.z) else self:SetVelocity(v) end end
+function EntityMeta:SetLocalVelocity(v) if self:IsPlayer() then E.setvec(IDX[self], "velocity", v.x, v.y, v.z) elseif not E.npc_goes(self, v) then self:SetVelocity(v) end end
 -- It does nothing to a player on the stock server.
 function EntityMeta:SetAbsVelocity(v) if not self:IsPlayer() then self:SetVelocity(v) end end
 function EntityMeta:GetBaseVelocity()

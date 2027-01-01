@@ -1102,11 +1102,8 @@ end
 local function trace_hull(ply, start, endp, h)
 	return util.TraceHull({ start = start, endpos = endp, mins = V(-h, -h, -h), maxs = V(h, h, h), filter = ply, mask = bor(MASK_SHOT or 1174421507, CONTENTS_GRATE or 8) })
 end
-local function is_flesh(ent)
-	return ent:IsPlayer() or ent:IsNPC() or ent:GetClass() == "prop_ragdoll" and false
-end
 local function can_pickup(ply, ent)
-	if not IsValid(ent) or ent:IsPlayer() or ent:IsNPC() then return false end
+	if not IsValid(ent) or ent:IsPlayer() then return false end
 	if ent.IsDissolving and ent:IsDissolving() then return false end
 	if ply:GetGroundEntity() == ent then return false end
 	local p = ent:GetPhysicsObject()
@@ -1173,6 +1170,7 @@ local function detach(w, ply, s, play, launched)
 		if IsValid(ent) then
 			local p = ent:GetPhysicsObject()
 			if IsValid(p) then p:ClearGameFlag(FVPHYSICS_PLAYER_HELD or 4) end
+			state(ply).gravheld = nil
 			if s.reset_owner and ent:GetOwner() == ply then ent:SetOwner(NULL) end
 			__lemni_hrun("GravGunOnDropped", ply, ent)
 		end
@@ -1199,6 +1197,8 @@ local function attach(w, ply, s, ent)
 		s.reset_owner = true
 	end
 	E.thrown_by(ent, ply)
+	E.gun_took(ent, ply)
+	state(ply).gravheld = ent
 	__lemni_hrun("GravGunOnPickedUp", ply, ent)
 	s.next2 = CurTime() + 0.4
 	effect(w, EF_HOLDING)
@@ -1212,6 +1212,7 @@ local function launch(w, ply, s, forward)
 		detach(w, ply, s, false, true)
 		s.last_punt = ent
 		s.repunt = CurTime() + 0.5
+		E.gun_took(ent, ply, true)
 		velocity_force(ent, forward)
 		s.next1 = CurTime() + 0.5
 		s.next2 = CurTime() + 0.5
@@ -1224,6 +1225,7 @@ local function launch(w, ply, s, forward)
 end
 local function punt_vphysics(w, ply, s, ent, forward, tr)
 	if s.last_punt == ent and CurTime() < s.repunt then return end
+	if __lemni_hrun("GravGunPunt", ply, ent) == false then return end
 	s.last_punt = ent
 	s.repunt = CurTime() + 0.5
 	local d = __lemni_newdmg()
@@ -1232,9 +1234,9 @@ local function punt_vphysics(w, ply, s, ent, forward, tr)
 	d:SetDamage(0)
 	d:SetDamageType(DMG_PHYSGUN or 8388608)
 	d:SetDamagePosition(tr.HitPos)
-	d:SetDamageForce(forward)
+	d:SetDamageForce(V(0, 0, 0))
 	ent:DispatchTraceAttack(d, tr, forward)
-	if __lemni_hrun("GravGunPunt", ply, ent) ~= false then
+	if IsValid(ent) then
 		local list = {}
 		for k = 0, math.max(ent:GetPhysicsObjectCount(), 1) - 1 do
 			local p = ent:GetPhysicsObjectNum(k)
@@ -1260,6 +1262,7 @@ local function punt_vphysics(w, ply, s, ent, forward, tr)
 			p:ApplyForceOffset(f * mass * 600 * ratio, tr.HitPos)
 		end
 		E.thrown_by(ent, ply)
+		E.gun_took(ent, ply, true)
 	end
 	ply:ViewPunch(A(math.Rand(1, 2), math.Rand(-1, 1), 0))
 	launch_effect(w, ply, tr.HitPos)
@@ -1301,6 +1304,7 @@ local function primary(w, ply, s)
 			dry_fire(w, ply)
 			return
 		end
+		if IsValid(held) and __lemni_hrun("GravGunPunt", ply, held) == false then return end
 		launch(w, ply, s, forward)
 		primary_effect(w, ply)
 		anim(w, ply, ACT_VM_SECONDARYATTACK or 182)
@@ -1327,7 +1331,6 @@ local function primary(w, ply, s)
 		if td ~= nil and td == 0 and not ent:IsNPC() then dry_fire(w, ply) return end
 		punt_nonvphysics(w, ply, s, ent, forward, tr)
 	else
-		if is_flesh(ent) then dry_fire(w, ply) return end
 		punt_vphysics(w, ply, s, ent, forward, tr)
 	end
 end
@@ -1497,7 +1500,7 @@ function __lemni_gravgun_think()
 					if IsValid(c.ent) then
 						local p = c.ent:GetPhysicsObject()
 						if IsValid(p) then p:ClearGameFlag(FVPHYSICS_PLAYER_HELD or 4) end
-						if IsValid(ply) then __lemni_hrun("GravGunOnDropped", ply, c.ent) end
+						if IsValid(ply) then state(ply).gravheld = nil __lemni_hrun("GravGunOnDropped", ply, c.ent) end
 					end
 				end
 				if s.motor then s.motor:Stop() s.motor = nil end

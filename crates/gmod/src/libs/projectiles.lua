@@ -83,6 +83,14 @@ MC.grenade_ar2 = { brushphys = false, damage = hurt(), init = function(e, s)
 	CONT[e] = true
 end, cont = function(e, s, now) if s.fly then I.grenade_flies(s, e, s.fly.vel, now) end end }
 
+-- Whoever takes a grenade with the gravity gun answers for it, and has a second and a half before it goes off.
+function I.grenade_taken(e, ply)
+	local p, at = I.FRAGS[e], CurTime() + 1.5
+	if p then p.fuse, p.ply = at, ply return end
+	local s = state(e)
+	s.boom, s.blip_at = at, CurTime()
+	e:SetSaveValue("m_hThrower", ply)
+end
 -- It only goes off after its input SetTimer, or when a blast or a fire reaches it. Its attacker is itself, whoever owns it.
 MC.npc_grenade_frag = { brushphys = false, damage = hurt(64 + 8), -- DMG_BLAST, DMG_BURN
 	init = function(e, s)
@@ -506,7 +514,7 @@ end }
 -- The end of a laser that an addon places is lit from the start.
 MC.env_laserdot = { init = function(e) e:SetSaveValue("m_bIsOn", true) end }
 
-MC.prop_combine_ball = { brushphys = false, input = { explode = function(e) I.burst_ball(e) end } }
+MC.prop_combine_ball = { brushphys = false, init = function(e) I.make_ball(e) end, input = { explode = function(e) I.burst_ball(e) end } }
 
 MC.point_combine_ball_launcher = { brushphys = false, input = { launchball = function(e, s)
 	local kv = s.lkv

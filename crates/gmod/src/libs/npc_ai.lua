@@ -722,7 +722,7 @@ function AI.swing_conditions(st, C, en, now, dist, dot, dz)
 	local away, front = dist, dot
 	if md.lead then
 		-- A crowbar or a baton also counts where the enemy will be in a moment.
-		local d, v, t = en:WorldSpaceCenter() - e:WorldSpaceCenter(), en:GetVelocity(), max(I.skill("sk_crowbar_lead_time", 0.9) + random() * 0.5 - 0.3, 0)
+		local d, v, t = en:WorldSpaceCenter() - e:WorldSpaceCenter(), __lemni_int.E.speed_of(en), max(I.skill("sk_crowbar_lead_time", 0.9) + random() * 0.5 - 0.3, 0)
 		if abs(d.z + v.z * t) > 70 then C.COND_TOO_FAR_TO_ATTACK = true return end
 		local x, y, fwd = d.x + v.x * t, d.y + v.y * t, e:GetForward()
 		local l = sqrt(x * x + y * y)
@@ -755,7 +755,7 @@ end
 
 -- Where the enemy will be in `md.ahead` seconds, from the NPC.
 local function ahead(st, en, md)
-	local d, v = en:GetPos() - st.e:GetPos(), en:GetVelocity()
+	local d, v = en:GetPos() - st.e:GetPos(), __lemni_int.E.speed_of(en)
 	return d.x + v.x * md.ahead, d.y + v.y * md.ahead, d.z + v.z * md.ahead
 end
 

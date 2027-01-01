@@ -26,6 +26,7 @@ local PROP_TABLE = NPC_TABLE
 local PLAYER_MASS = 85
 local PLAYER_IMPACT_SCALE = 4
 local HELD = setmetatable({}, { __mode = "k" })
+E.NPC_HELD = HELD
 local SHADOWED = {}
 
 local function valid(e) return e ~= nil and e ~= NULL and IsValid(e) end
@@ -136,6 +137,7 @@ local function player_shadow_collision(ply, other, px, py, pz, pre_my, post_my, 
 end
 
 local BREAKABLE_PROPS = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true }
+E.BREAKABLE_PROPS = BREAKABLE_PROPS
 local function prop_collision(prop, other, other_idx, px, py, pz, pre_my, post_my, pre_ot, post_ot)
 	if prop:Health() <= 0 then return end
 	if prop:GetInternalVariable("m_takedamage") == 0 then return end
@@ -193,6 +195,31 @@ local function shadow_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot,
 	npc:TakeDamageInfo(dmg)
 end
 
+-- CNPC_Manhack and CNPC_BaseScanner::VPhysicsCollision: their own flight does not hurt them. Being thrown does, and so does what
+-- somebody threw at them, an energy ball, or a vehicle for a manhack. The amounts of a thrown one are measured on stock.
+local function flyer_collision(npc, other, px, py, pz, pre_my, post_my, pre_ot, post_ot)
+	if npc:Health() <= 0 or HELD[npc] then return end
+	local manhack, real = CLASSES[npc] == "npc_manhack", valid(other) and not other:IsWorld()
+	local by = physics_attacker(npc, manhack and 0.35 or 0.75)
+	if by and manhack and real and other:IsNPC() then by = nil end
+	local mass, damage, dtype, with = npc:GetPhysicsObject():GetMass(), 0, 0, npc
+	if by then
+		damage = min(60, 0.04 * len(pre_my[1] - post_my[1], pre_my[2] - post_my[2], pre_my[3] - post_my[3]))
+	elseif real then
+		by = physics_attacker(other, 0.5) or (CLASSES[other] == "prop_combine_ball" or manhack and other:IsVehicle()) and other
+		if by then damage, dtype, with = calc_impact(NPC_TABLE, mass, false, other, false, pre_my, post_my, pre_ot, post_ot, energy_scale(npc), true), DMG_CRUSH, other end
+	end
+	if damage < 1 then return end
+	local dmg = __lemni_newdmg()
+	dmg:SetInflictor(with)
+	dmg:SetAttacker(by)
+	dmg:SetDamageForce(Vector(0, 0, 0))
+	dmg:SetDamagePosition(Vector(px, py, pz))
+	dmg:SetDamage(damage)
+	dmg:SetDamageType(dtype)
+	timer.Simple(0, function() if valid(npc) then npc:TakeDamageInfo(dmg) end end)
+end
+
 local base_collide = __lemni_phys_collide
 -- Whether phys_extra has something to do: most contacts are between the world and a prop that cannot break, and cost no table.
 local function player_or_breakable(i, dt)
@@ -225,6 +252,14 @@ function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, a
 	if player_or_breakable(a, dt) or player_or_breakable(b, dt) then phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz }, along_a, along_b) end
 	local ea = a > 0 and SHADOWED[a]
 	local eb = b > 0 and SHADOWED[b]
+	if ea and valid(ea) and E.FLYERS[CLASSES[ea] or ""] then
+		pcall(flyer_collision, ea, wrap(b), px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz })
+		ea = nil
+	end
+	if eb and valid(eb) and E.FLYERS[CLASSES[eb] or ""] then
+		pcall(flyer_collision, eb, wrap(a), px, py, pz, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { avx, avy, avz }, { apx, apy, apz })
+		eb = nil
+	end
 	if ea and valid(ea) and IDX[ea] == a and a ~= b then
 		local o = wrap(b)
 		if along_b < 0 then pcall(shadow_collision, ea, o, px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz }) end
@@ -238,16 +273,24 @@ function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, a
 	return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b)
 end
 
+-- What stock gives no body at all, and what does not weigh what its model says.
+local NO_SHADOW = { npc_bullseye = true, npc_turret_ceiling = true, npc_combine_camera = true }
+local WEIGHTS = { npc_barnacle = 500, npc_sniper = 100, npc_fisherman = 1 }
 local function make_shadow(e)
 	local i = IDX[e]
-	if not i or i <= 0 or not valid(e) then return end
+	if not i or i <= 0 or not valid(e) or e:Health() <= 0 then return end
+	local mn, mx, class = e:OBBMins(), e:OBBMaxs(), CLASSES[e] or ""
+	if mx.x <= mn.x or mx.z <= mn.z or NO_SHADOW[class] then return end
+	if E.FLYERS[class] then SHADOWED[i] = e return end
 	-- One that made its own box in Initialize keeps it.
 	if E.get(i, "phys_valid") == true then SHADOWED[i] = e return end
 	if not E.setint(i, "physinit_shadow", 1) then return end
 	SHADOWED[i] = e
 	-- An NPC weighs what its model says (CAI_BaseNPC::SetupVPhysicsHull).
 	local model = __lemni_model_info(e:GetModel() or "")
-	if model and model.mass > 0 then e:GetPhysicsObject():SetMass(model.mass) end
+	local mass = WEIGHTS[class] or model and model.mass or 0
+	if mass > 0 then e:GetPhysicsObject():SetMass(mass) end
+	return mn, mx
 end
 
 local HOOKED = false
@@ -258,7 +301,12 @@ __lemni_ihook_add("OnPhysgunPickup", function(ply, ent) HELD[ent] = ply end)
 __lemni_ihook_add("PhysgunDrop", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
 __lemni_ihook_add("GravGunOnPickedUp", function(ply, ent) HELD[ent] = ply end)
 __lemni_ihook_add("GravGunOnDropped", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
-__lemni_ihook_add("GravGunPunt", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
+-- What the gravity gun takes, and what it throws or punts: the engine of a flying NPC stalls, and the fuse of a grenade starts again.
+function E.gun_took(ent, ply, throws)
+	local st = throws and E.FLYERS[CLASSES[ent] or ""] and __lemni_npc.NPCS[IDX[ent]]
+	if st then st.stall = CurTime() + 2 end
+	if CLASSES[ent] == "npc_grenade_frag" then I.grenade_taken(ent, ply) end
+end
 __lemni_ihook_add("OnPlayerPhysicsPickup", function(ply, ent) HELD[ent] = ply end)
 __lemni_ihook_add("OnPlayerPhysicsDrop", function(ply, ent, thrown) HELD[ent] = nil E.thrown_by(ent, ply) end)
 end
@@ -268,12 +316,15 @@ function EntityMeta:Spawn()
 	local first = not (STATE[self] and STATE[self].spawned)
 	base_spawn(self)
 	if first and valid(self) and self:IsNPC() then
-		local i = IDX[self]
+		local i, flyer = IDX[self], E.FLYERS[CLASSES[self] or ""]
+		if not flyer and self:GetMoveType() == (MOVETYPE_VPHYSICS or 6) then return end
+		-- Addons read its physics object right after Spawn. What they then change of its box or its health makes another one.
+		local mn, mx = make_shadow(self)
 		timer.Simple(0, function()
-			if valid(self) and IDX[self] == i and self:Health() > 0 and self:GetMoveType() ~= (MOVETYPE_VPHYSICS or 6) then
-				local mn, mx = self:OBBMins(), self:OBBMaxs()
-				if mx.x > mn.x and mx.z > mn.z then make_shadow(self) end
-			end
+			if not valid(self) or IDX[self] ~= i or flyer or self:GetMoveType() == (MOVETYPE_VPHYSICS or 6) then return end
+			if mn and mn == self:OBBMins() and mx == self:OBBMaxs() then return end
+			if mn then E.setint(i, "physshadow_remove", 1) end
+			make_shadow(self)
 		end)
 	end
 end

@@ -1248,7 +1248,7 @@ local function stop_move(st)
 	st.detour = nil
 	st.climbing = nil
 	st.pace, st.gait, st.pace_x, st.front, st.probe_t, st.moveyaw = nil, nil, nil, nil, nil, nil
-	if st.vel then st.vel.x, st.vel.y = 0, 0 end
+	if st.vel and not st.kick then st.vel.x, st.vel.y = 0, 0 end
 	E.setint(st.idx, "prop:m_bIsMoving", 0)
 end
 local function face(st, p) st.ideal_yaw = yawto(st.e:GetPos(), p) end
@@ -1372,7 +1372,7 @@ local function face_tick(st, dt)
 	if abs(d) < 0.01 then return end
 	local mx = (st.yawspeed or E.yaw_speed(st)) * 10 * min(dt, 0.2)
 	st.yaw = normyaw(st.yaw + max(min(d, mx), -mx))
-	E.setvec(st.idx, "angles", st.pitch or 0, st.yaw, st.roll or 0)
+	if not st.body then E.setvec(st.idx, "angles", st.pitch or 0, st.yaw, st.roll or 0) end
 end
 
 local function arrive(st)
@@ -1817,6 +1817,18 @@ local function step_recheck(st)
 	end
 end
 
+-- What gives a speed to an NPC that walks, a script or the gravity gun: it does not walk until it has lost it.
+-- `loose`: it leaves the ground at once, where its feet would brake it.
+function E.kick(st, v, loose)
+	if not st.kick then
+		local now = CurTime()
+		if st.moving or not st.vel then st.vel, st.step_last, st.step_at = V(0, 0, 0), now, now + 0.1 end
+		st.kick, st.glide, st.macc = true, nil, nil
+	end
+	st.vel = st.vel + v
+	if loose then st.onground = false end
+end
+
 step_phys = function(st, dt)
 	local v = st.vel or V(0, 0, 0)
 	local was = st.onground
@@ -1839,7 +1851,77 @@ step_phys = function(st, dt)
 		if not was and not wet and not st.onground then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
 	end
 	st.vel = v
+	if st.kick and st.onground and v:LengthSqr() < 1 then st.kick = nil end
 end
+end
+
+-- A manhack and the scanners have a real body, which can be pushed, thrown, held, welded or frozen like a prop: their flight only
+-- gives it a speed. For each: how fast it brakes what anything else gave it, and how much more by the square of that speed, as measured
+-- on stock. The air adds its own.
+E.FLYERS = { npc_manhack = { 1750, -0.00092 }, npc_cscanner = { 560, 0.0004 }, npc_clawscanner = { 540, 0 } }
+function E.fly_init(st)
+	E.setint(st.idx, "physinit_model", 1)
+	__lemni_phys_reset(st.e)
+	if E.get(st.idx, "phys_valid") ~= true then return end
+	st.body = st.e:GetPhysicsObject()
+	-- Its engine carries it. PhysObj:IsGravityEnabled still says true, as on stock.
+	E.setint(st.idx, "phys_gravity", 0)
+	st.body:Wake()
+end
+local function fly_to(st, p)
+	if st.body then st.fly_to = p else set_pos(st, p) end
+end
+-- `steer`: what gives the speed of this tick, or nil to stay on the spot.
+function E.fly_body(st, now, dt, steer)
+	local e, ph = st.e, st.body
+	if not IsValid(ph) then st.body = nil if steer then steer(st, now, dt) end return end
+	if E.NPC_HELD[e] or IsValid(e:GetParent()) or not ph:IsMotionEnabled() then
+		st.drive, st.push, st.turn, st.whirl, st.vel = nil, nil, nil, nil, V(0, 0, 0)
+		return
+	end
+	-- What its speed has that it was not given comes from a collision, a weld, an addon or the gravity gun.
+	local v, push = ph:GetVelocity(), st.push
+	-- The engine stalls after a wound, or when the gravity gun throws it: only the air brakes it then.
+	if now < (st.stall or 0) then
+		st.push, st.drive, st.vel, st.turn, st.whirl = v, v, v, nil, ph:GetAngleVelocity()
+		return
+	end
+	local other = st.drive and v - st.drive or v
+	if push or other:LengthSqr() > 100 then push = push and push + other or other end
+	if push then
+		local l, b = push:Length(), E.FLYERS[st.class]
+		local left = l - max(b[1] + b[2] * l * l, 0) * dt
+		push = left > 0 and push * (left / l) or nil
+	end
+	st.push, st.fly_to = push, nil
+	if steer then steer(st, now, dt) end
+	if not IsValid(ph) then return end
+	local want = st.fly_to and (st.fly_to - e:GetPos()) / dt or V(0, 0, 0)
+	if push then want = want + push end
+	st.vel, st.drive = want, want
+	ph:SetVelocity(want)
+	-- It straightens up, and turns to where its brain looks.
+	local a, up = e:GetAngles(), e:GetUp()
+	local yaw, spin, whirl = normyaw(st.yaw - a.y), ph:GetAngleVelocity(), st.whirl
+	local knock = spin - (st.turn or V(0, 0, 0))
+	if knock:LengthSqr() > 900 then whirl = whirl and whirl + knock or knock end
+	if whirl then
+		whirl = whirl * max(0, 1 - 3 * dt)
+		if whirl:LengthSqr() < 100 then whirl = nil end
+	end
+	st.whirl = whirl
+	if not whirl and abs(yaw) < 0.01 and up.z > 0.99999 and spin:LengthSqr() < 1 then st.turn = nil return end
+	local turn = V(0, 0, max(-720, min(720, up.z > 0.9 and yaw / dt or 0)))
+	if up.z < 0.99999 then
+		local axis = up:Cross(V(0, 0, 1))
+		if axis:LengthSqr() < 1e-6 then axis = V(1, 0, 0) end
+		axis:Normalize()
+		turn = turn + axis * (deg(math.acos(max(-1, min(1, up.z)))) * 5)
+	end
+	turn = ph:WorldToLocalVector(turn)
+	if whirl then turn = turn + whirl end
+	st.turn = turn
+	ph:AddAngleVelocity(turn - spin)
 end
 
 local function fly_tick(st, now, dt)
@@ -1871,7 +1953,7 @@ local function fly_tick(st, now, dt)
 		else
 			st.blocked = 0
 		end
-		set_pos(st, np)
+		fly_to(st, np)
 		if not st.face_target and not (st.scripted and st.route and E.move_facing(st, now, w, dir, dist)) then
 			local flat = V(dir.x, dir.y, 0)
 			if flat:LengthSqr() > 0.01 then st.ideal_yaw = deg(atan2(dir.y, dir.x)) end
@@ -1888,7 +1970,7 @@ local function fly_tick(st, now, dt)
 		end
 		local l = pv:Length()
 		if l > 0.001 then
-			set_pos(st, fly_step(st, pos, pv / l, l * dt))
+			fly_to(st, fly_step(st, pos, pv / l, l * dt))
 		end
 		st.vel = V(pv.x, pv.y, pv.z)
 	end
@@ -2331,7 +2413,7 @@ end
 function E.trajectory(st, target, src, now)
 	local m = st.mem[target]
 	local lkp = m and m.pos or target:GetPos()
-	local tp = lkp + (E.body_target(target, true) - target:GetPos()) + target:GetVelocity() * cvnum("ai_lead_time", 0.0)
+	local tp = lkp + (E.body_target(target, true) - target:GetPos()) + E.speed_of(target) * cvnum("ai_lead_time", 0.0)
 	local dir = (tp - src):GetNormalized()
 	if target:GetClass() == "npc_bullseye" and bit.band(target:GetSpawnFlags(), 262144) ~= 0 then return dir end
 	local spread, bias = E.attack_spread(st, target)
@@ -2824,7 +2906,7 @@ BRAINS.manhack = function(st, now)
 			en:TakeDamageInfo(make_dmg(st, max(amt, 1), DMG_SLASH, pos, dir * amt * 100))
 			emit(st, st.melee.hit, 80, CHAN_WEAPON)
 			dir.z = 0
-			set_pos(st, fly_step(st, pos, -dir, 20))
+			if st.body then st.push = dir * -240 else set_pos(st, fly_step(st, pos, -dir, 20)) end
 		end
 		return
 	end
@@ -2864,16 +2946,14 @@ BRAINS.scanner = function(st, now)
 	else
 		st.face_target = false
 		if not st.moving then
-			local fv = st.fvel
-			local pv = st.pvel or V(0, 0, 0)
-			if fv then fv = V(fv.x * 0.798, fv.y * 0.798, fv.z * 0.798 + 44.76) else fv = V(0, 0, 54.03) end
-			local hb = trace_hull(st, pos, pos + pv * 0.1)
-			if hb.Fraction < 1 then fv = fv + hb.HitNormal * (0.5 * fv:Length()) end
-			local fl = fv:Length()
-			if fl > 250 then fv = fv * (250 / fl) end
-			st.fvel = fv
-			st.fvel_t = now
-			st.pvel = pv
+			-- It drifts on the spot. From high up it comes down, and it keeps off the ground.
+			if now >= (st.next_drift or 0) then
+				local a = random() * 2 * math.pi
+				st.next_drift, st.drift = now + 1 + random() * 2, V(cos(a) * 30, sin(a) * 30, random(-10, 10))
+			end
+			local high = trace_hull(st, pos, pos - V(0, 0, 2048)).Fraction * 2048
+			local z = high > 300 and max(300 - high, -110) or high < 80 and min(80 - high, 60) or st.drift.z
+			st.fvel, st.fvel_t, st.pvel = V(st.drift.x, st.drift.y, z), now, st.pvel or V(0, 0, 0)
 		end
 		if not st.next_wander then st.next_wander = now + 4 + random() * 2 end
 		if not st.moving and now > st.next_wander then
@@ -3441,6 +3521,7 @@ local function npc_init(e, class, def)
 	end
 	init_poses(st)
 	play(st, def.brain == "turret" and "closed" or (def.fly and "fly" or "idle"), true)
+	if E.FLYERS[class] then E.fly_init(st) end
 	if def.spawned then def.spawned(st) end
 	return st
 end
@@ -3840,6 +3921,25 @@ local function think(st, now)
 	end
 end
 
+-- The fall of an NPC and the speed that it was given, in steps of a tenth of a second.
+local function fall_tick(st, now, dt)
+	if now < (st.step_at or 0) - 0.0001 then return end
+	local sdt = now - (st.step_last or (now - dt))
+	st.step_last = now
+	st.step_at = now + 0.1
+	if st.vz and st.vz ~= 0 then
+		st.vel = V(st.vel and st.vel.x or 0, st.vel and st.vel.y or 0, st.vz)
+		st.vz = 0
+	end
+	if sdt > 0 then step_phys(st, min(sdt, 0.25)) end
+end
+-- What SetVelocity gave, with half a tick of it added, as the engine does.
+local function take_given(st)
+	local v = st.given
+	st.given = nil
+	E.kick(st, v * (1 + 0.5 * E.TICK))
+end
+
 local function npc_tick(st, now, dt)
 	if st.npcstate == 0 and not st.ticked then st.ticked = true if not st.def.nostate then st.npcstate = 1 end end
 	if st.vphys then
@@ -3881,30 +3981,22 @@ local function npc_tick(st, now, dt)
 		end
 	end
 	local own = st.scripted and E.override_move(st, now) and st.moving
+	if st.given then take_given(st) end
 	if st.leap then leap_tick(st, now, dt)
 	elseif own then st.macc = nil
-	elseif not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
-		if now >= (st.step_at or 0) - 0.0001 then
-			local sdt = now - (st.step_last or (now - dt))
-			st.step_last = now
-			st.step_at = now + 0.1
-			if st.vz and st.vz ~= 0 then
-				st.vel = V(st.vel and st.vel.x or 0, st.vel and st.vel.y or 0, st.vz)
-				st.vz = 0
-			end
-			if sdt > 0 then step_phys(st, min(sdt, 0.25)) end
-		end
+	elseif st.kick or not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
+		fall_tick(st, now, dt)
 	else
 		st.step_last = now
 		if st.glide then E.glide_tick(st)
 		else
 			st.macc = (st.macc or (st.idx % 3) * dt) + dt
-			local need = (st.moving or not st.onground or st.pvel) and 0 or 0.2
+			local need = (st.moving or not st.onground or st.pvel or st.body) and 0 or 0.2
 			if st.macc >= need then
 				local mdt = min(st.macc, 0.25)
 				st.macc = 0
 				local n = not st.fly and E.glide_ticks(st, now)
-				if st.fly then fly_tick(st, now, mdt) elseif n then ground_tick(st, now, n * E.TICK, n) else ground_tick(st, now, mdt) end
+				if st.body then E.fly_body(st, now, mdt, fly_tick) elseif st.fly then fly_tick(st, now, mdt) elseif n then ground_tick(st, now, n * E.TICK, n) else ground_tick(st, now, mdt) end
 			end
 		end
 	end
@@ -3996,6 +4088,12 @@ local function npc_frame(now)
 				if not disabled then
 					local ok, err = pcall(npc_tick, st, now, min(step, 0.1))
 					if not ok then ErrorNoHalt("[npc] " .. tostring(err) .. "\n") end
+				elseif st.body then E.fly_body(st, now, min(step, 0.1))
+				elseif st.given or st.kick then
+					if st.given then take_given(st) end
+					-- Its first step counts for a whole think, as on stock.
+					if now - (st.step_last or 0) > 0.11 then st.step_last = now - 0.1 end
+					fall_tick(st, now, step)
 				end
 				st.anim_dt = (st.anim_dt or 0) + step
 			end
@@ -4411,7 +4509,7 @@ function NPCMeta:MoveClimbStop() end
 function NPCMeta:MoveJumpStart(v) local st = npc_st(self) if st and v then st.leap = { vel = V(v.x, v.y, v.z), t0 = CurTime(), hit = true } st.onground = false end end
 function NPCMeta:MoveJumpExec() local st = npc_st(self) return (st and st.leap) and 1 or 0 end
 function NPCMeta:MoveJumpStop() end
-function NPCMeta:GetMoveVelocity() local st = npc_st(self) return st and st.vel and V(st.vel.x, st.vel.y, st.vel.z) or V(0, 0, 0) end
+function NPCMeta:GetMoveVelocity() local st = npc_st(self) return st and st.vel and not st.kick and V(st.vel.x, st.vel.y, st.vel.z) or V(0, 0, 0) end
 function NPCMeta:SetMoveVelocity(v) local st = npc_st(self) if st and v then st.vel = V(v.x, v.y, v.z) end end
 function NPCMeta:GetIdealMoveSpeed() local st = npc_st(self) if not st then return 0 end return st.moving and move_speed(st) or self:GetSequenceGroundSpeed(self:GetSequence()) * (st.rate or 1) end
 function NPCMeta:GetIdealMoveAcceleration() return 400 end
@@ -4595,12 +4693,39 @@ function EntityMeta:SetRenderFX(fx) local i = IDX[self] if i and i >= 0 then set
 function EntityMeta:GetRenderFX() return num(self, "prop:m_nRenderFX", 0) end
 function EntityMeta:SetShouldServerRagdoll(b) state(self).serverrag = b and true or false end
 
+-- An NPC walks without a velocity, as on stock: only a leap, a fall or a push gives it one. NPC:GetMoveVelocity has that of its walk.
 local base_getvel = EntityMeta.GetVelocity
 function EntityMeta:GetVelocity()
 	local i = IDX[self]
 	local st = i and ANIM[i]
-	if st and st.e == self and st.vel and st.npc then return V(st.vel.x, st.vel.y, st.vel.z) end
-	return base_getvel(self)
+	if not st or st.e ~= self or not st.npc or st.body or st.vphys then return base_getvel(self) end
+	local v = st.leap and st.leap.vel or (st.fly or st.kick or not st.moving) and st.vel
+	return v and V(v.x, v.y, v.z) or V(0, 0, 0)
+end
+-- The speed at which something goes, whatever moves it (GetSmoothedVelocity in the code of Valve).
+function E.speed_of(e)
+	local st = ANIM[IDX[e] or -1]
+	if st and st.e == e and st.npc and st.vel and st.moving and not (st.kick or st.leap or st.body or st.vphys) then return st.vel end
+	return e:GetVelocity()
+end
+-- SetVelocity counts at the next tick, in place of what an earlier call gave, and SetLocalVelocity at once. Nothing happens to an
+-- NPC that is a physics object.
+local function walker(e)
+	local st = ANIM[IDX[e] or -1]
+	return st and st.e == e and st.npc and not (st.fly or st.body or st.vphys or st.def.nogravity) and st or nil
+end
+local base_setvel = EntityMeta.SetVelocity
+function EntityMeta:SetVelocity(v)
+	local st = walker(self)
+	if not st then return base_setvel(self, v) end
+	st.given = V(v.x, v.y, v.z)
+end
+function E.npc_goes(e, v)
+	local st = walker(e)
+	if not st then return e:IsNPC() end
+	if not st.kick then E.kick(st, v) end
+	st.vel = V(v.x, v.y, v.z)
+	return true
 end
 
 local function reset_info(st)
