@@ -159,6 +159,27 @@ The fight of 40 NPCs of the script above, 1 January 2027, each server on one cor
 | ZBase humans, first 10 s, longest tick | 17.1 to 17.6 ms | 58.4 ms | 18.3 to 33.6 ms |
 | ZBase humans, 20 s later, 99% of ticks under | 16.4 ms | 18.2 ms | 17.2 to 17.3 ms |
 
+On that day other programs ran on the same computer, and they made the gap of ZBase with stock: see the next table.
+
+### Ticks in a fight, 1.3.15
+
+The same fight of 40 NPCs, 1 January 2027, from 5 to 35 seconds after it begins, 1997 ticks. The servers run in turn on the same core, on a quiet moment of the same computer. Rusty 1.3.14 and 1.3.15 are built the same way for this test, without the profile that releases use. Lowest and highest of 4 or 5 runs for ZBase, 3 for VJ Base. A tick is late when it comes after 16.2 ms instead of 15.
+
+| | Stock 64-bit | Rusty 1.3.14 | Rusty 1.3.15 |
+|---|---:|---:|---:|
+| ZBase humans, 99% of ticks under | 15.3 to 15.4 ms | 15.1 ms | 15.0 ms |
+| ZBase humans, late ticks | 2 to 8 | 2 to 4 | 1 to 3 |
+| ZBase humans, ticks with more than 12 ms of work | not measured | 4 to 5 | 0 to 1 |
+| ZBase humans, CPU | 26 to 29% | 21 to 23% | 20 to 23% |
+| ZBase humans, memory | 260 to 264 MB | 223 to 239 MB | 211 to 229 MB |
+| VJ Base humans, 99% of ticks under | 15.4 ms | 15.2 to 15.6 ms | 15.2 to 15.6 ms |
+| VJ Base humans, late ticks | 5 to 9 | 3 | 1 to 4 |
+| VJ Base humans, CPU | 24 to 25% | 24 to 25% | 24 to 28% |
+| VJ Base humans, memory | 272 to 284 MB | 249 to 258 MB | 238 to 242 MB |
+
+- The ticks with more than 12 ms of work leave out the first second, when the compiled Lua code is thrown away once to be made again from what really runs. They were counted in other runs: 3 of 1.3.14, without a fourth that another program disturbed, and 9 of 1.3.15, where one fight had one and the others none.
+- The late ticks that remain on 1.3.15 are mostly those where Linux wakes the server up to 5 ms after the time it asked for.
+
 ### Ticks next to a busy program, 1.3.14
 
 Another program works for 4 ms then sleeps for 9 ms, on the same thread as the server, 1 January 2027, Linux 6.12. 99% of the ticks are under:
@@ -308,6 +329,22 @@ The tables above use 600 props inside each other. Stock forgets the entities pas
 | `ents.FindInCone`, 17 found | 7 | 91 | 8 |
 | `ents.FindInPVS`, 1118 found | 135 | 987 | 47 |
 
+### Searches after an arrival, 1.3.15
+
+Script: [bench_find.lua](scripts/bench_find.lua), 1 January 2027, on one core: 400 props at rest, 60 of which carry another one, among 880 entities. Microseconds, lowest of 15. Rusty 1.3.14 went through all the entities again when one came or went, and through all those attached to another one after any move.
+
+| | Stock 64-bit | Rusty 1.3.14 | Rusty 1.3.15 |
+|---|---:|---:|---:|
+| `ents.FindInBox`, 9 found, nothing moves | 0.7 | 1.3 | 1.1 |
+| after the move of a prop, which is included | 4.6 | 20 | 3.0 |
+| after an entity has come and gone, which is included | 12 | 165 | 15 |
+| `ents.FindInSphere`, 37 found, nothing moves | 26 | 2.4 | 2.7 |
+| after the move of a prop | 31 | 22 | 4.4 |
+| after an entity has come and gone | 53 | 222 | 16 |
+| `ents.FindAlongRay`, 2 found, nothing moves | 0.5 | 3.1 | 2.1 |
+| after the move of a prop | 4.7 | 23 | 3.9 |
+| after an entity has come and gone | 26 | 323 | 16 |
+
 ### Writes to the SQL database, 1.3.14
 
 Script: [bench_sql.lua](scripts/bench_sql.lua), 1 January 2027, two runs of each server in turn on one core, on a disk that other programs use. Each write replaces a row, as `Player:SetPData` does. Rusty 1.3.13 waited for the disk at each write. Rusty 1.3.14 waits once, at the end of the tick, when the players have their update.
@@ -432,5 +469,4 @@ Other checks on 1.3.3:
 - **Writing to the disk.** `file.Write` takes 111 us against 80, because it replaces the whole file safely. A tick that writes a single row to the SQL database (`Player:SetPData`, `sql.Query`) waits about 1.1 ms for the disk once the players have their update, to survive a power cut. Stock takes about 0.2 ms and does not wait. From about 10 writes in a tick, Rusty is faster ([measures](#writes-to-the-sql-database-1314)).
 - **Players who join.** While 4 players join at once, the longest tick was 48 and 57 ms for the first ones after a start (two runs), against 35 ms on stock 64-bit, and 28 to 58 ms for the next ones, against 36 to 37 ms. The other ticks of that moment are more regular on Rusty: 99% are under 16 to 18 ms, against 19 to 20 ms.
 - **Many HTTP requests that fail at once.** 3000 of them in one tick give a tick of 64 ms, against 21 to 24 ms.
-- **ZBase fights.** 99% of the ticks are [under 17 to 18 ms](#ticks-when-a-fight-begins-1314) against 16.4 to 16.7 ms. The code that ZBase runs for all its NPCs together, three times per second, takes longer than on stock.
 - **CPU during a flood**, as explained above: Rusty reads all the packets, stock does not.

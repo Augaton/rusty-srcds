@@ -878,6 +878,11 @@ impl Runtime {
         libs::http::pump(self);
     }
 
+    /// Collects garbage for `time` at most, between two ticks, so that the scripts of the next one do not pay for it.
+    pub fn collect(&self, time: std::time::Duration) {
+        let _ = unsafe { self.lua.exec_raw::<()>((), |l| native::lj::lua_lemni_gcidle(l as _, ffiapi::systime() + time.as_secs_f64(), ffiapi::systime)) };
+    }
+
     /// For a server that hibernates: only what does not wait for the clock to advance.
     pub fn think_asleep(&self) {
         set_real_time();

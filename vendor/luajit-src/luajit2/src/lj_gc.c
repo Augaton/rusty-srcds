@@ -800,6 +800,51 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
   }
 }
 
+/* Lemni: a server tick leaves some time free before the next one. The collector
+** works then, until `until` at most, and the code of the next tick allocates
+** up to GCIDLESLACK without any step of its own. A step comes with each
+** allocation: without this, the ticks that already do the most are also those
+** that collect the most.
+*/
+#define GCIDLESLACK	(1024u*1024u)
+#define GCIDLETIME	0.001	/* Work that is done even when it is not due. */
+
+void lj_gc_idle(lua_State *L, double until, double (*clock)(void))
+{
+  global_State *g = G(L);
+  double since = clock();
+  int32_t ostate = g->vmstate;
+  int64_t due;
+  int n = 0;
+  if (since >= until || g->gc.threshold == LJ_MAX_MEM || tvref(g->jit_base) ||
+      (g->gc.state == GCSpause && g->gc.total + GCIDLESLACK < g->gc.threshold)) {
+    g->gc.paid = g->gc.total;
+    return;
+  }
+  /* The same pace as the steps that the allocations would have made. */
+  due = (int64_t)(g->gc.total - g->gc.paid);
+  due = due > 0 ? due/100*g->gc.stepmul : 0;
+  setvmstate(g, GC);
+  do {
+    due -= (int64_t)gc_onestep(L);
+    if (g->gc.state == GCSpause) {
+      g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+      g->gc.paid = g->gc.total;
+      g->vmstate = ostate;
+      return;
+    }
+    if ((++n & 15) == 0) {
+      double now = clock();
+      if (now >= until || (due <= 0 && now >= since + GCIDLETIME)) break;
+    }
+  } while (1);
+  due = due > 0 ? due/g->gc.stepmul*100 : 0;
+  g->gc.debt = 0;
+  g->gc.paid = g->gc.total - (GCSize)due;
+  g->gc.threshold = g->gc.total + (due < GCIDLESLACK ? GCIDLESLACK - (GCSize)due : 0);
+  g->vmstate = ostate;
+}
+
 /* Ditto, but fix the stack top first. */
 void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
 {

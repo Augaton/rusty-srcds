@@ -256,6 +256,47 @@ fn sql_cannot_leave_its_file() {
     assert_eq!(cols, 2);
 }
 
+/// The server collects garbage in the time that is left between two ticks, and the scripts do it only when there is none.
+#[test]
+fn garbage_is_collected_between_ticks() {
+    use std::time::Duration;
+    let _alone = alone();
+    let e = env("gc", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        KEEP, FREED, GONE = {}, 0, setmetatable({}, { __mode = "k" })
+        for i = 1, 20000 do KEEP[i] = { i, tostring(i) } end
+        function TICK()
+            local all = {} for i = 1, 3000 do all[i] = { i, {} } end
+            local p = newproxy(true) getmetatable(p).__gc = function() FREED = FREED + 1 end
+            GONE[{}] = true
+        end
+        -- How many of the ticks have seen the collector at work, by what it clears.
+        function SEEN() local a, n = FREED, 0 for _ in pairs(GONE) do n = n + 1 end TICK() local m = 0 for _ in pairs(GONE) do m = m + 1 end return (FREED ~= a or m <= n) and 1 or 0 end
+        collectgarbage() collectgarbage()"#,
+    );
+    let count = || e.run::<f64>("return collectgarbage('count')");
+    let start = count();
+    for free in [Duration::from_millis(20), Duration::ZERO] {
+        let (mut most, mut seen) = (0f64, 0);
+        for _ in 0..1000 {
+            seen += e.run::<i32>("return SEEN()");
+            most = most.max(count());
+            e.rt.collect(free);
+        }
+        assert!(most < start * 2.0 + 8192.0, "{most} KB from {start} KB with {free:?}");
+        assert!(e.run::<i32>("local n = FREED FREED = 0 return n") > 500, "finalizers run with {free:?}");
+        assert_eq!(seen == 0, !free.is_zero(), "{seen} ticks did the work of the collector with {free:?}");
+    }
+    // A script that stops the collector is obeyed.
+    e.run::<()>("collectgarbage('stop')");
+    for _ in 0..50 {
+        e.run::<()>("TICK()");
+        e.rt.collect(Duration::from_millis(20));
+    }
+    assert_eq!(e.run::<i32>("return FREED"), 0);
+}
+
 #[test]
 fn what_was_written_is_saved_when_the_lua_state_ends() {
     let _alone = alone();

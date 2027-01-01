@@ -142,9 +142,7 @@ end
 
 local function act_name(e)
 	local a = e.GetActivity and e:GetActivity() or -1
-	if __lemni_act_name then return __lemni_act_name(a) end
-	for k, v in pairs(_G) do if type(k) == "string" and k:sub(1, 4) == "ACT_" and v == a then return k end end
-	return nil
+	return __lemni_act_name(a)
 end
 
 local function criteria(e, concept, modifiers)

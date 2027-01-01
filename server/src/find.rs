@@ -22,7 +22,6 @@ enum Place {
 }
 
 struct Entry {
-    idx: u32,
     place: Place,
     /// A weapon that somebody holds. The engine takes it out of the areas of the map: only the sphere, which goes through the
     /// list of all entities, finds it.
@@ -35,20 +34,58 @@ struct Entry {
     clusters: Option<Vec<i32>>,
 }
 
-/// What `Game::find_ents` keeps from one search to the next, as long as nothing moves.
+/// The place of `child` depends on that of `on`, which had this `stamp` when it was worked out.
+struct Hangs {
+    child: u32,
+    on: On,
+    stamp: u32,
+}
+
+#[derive(Clone, Copy)]
+struct On {
+    idx: u32,
+    player: bool,
+}
+
+impl On {
+    /// Changes when what hangs on this entity has to be placed again. For a player, only when somebody else takes its place:
+    /// what is attached to players follows them at each search.
+    fn stamp(self, g: &Game) -> u32 {
+        if self.player { g.world.live[self.idx as usize] } else { g.world.changes[self.idx as usize] }
+    }
+}
+
+/// What `Game::find_ents` keeps from one search to the next. Scripts search while things move, come and go: only the entries
+/// of those are made again.
 #[derive(Default)]
 pub struct FindIndex {
     gen: u64,
-    /// `World::changes` of each entity when its entry was made. One that hangs on something else than a player has another number
-    /// there, since its place can change without a word about it.
+    /// `World::changes` of each entity when its entry was made.
     known: Vec<u32>,
-    entries: Vec<Entry>,
+    /// By entity.
+    entries: Vec<Option<Entry>>,
+    /// One bit for each entity that has an entry.
+    all: Vec<u64>,
+    hanging: Vec<Hangs>,
     cells: rustc_hash::FxHashMap<(i32, i32), Vec<u32>>,
-    /// Entries that are in no cell: they move with a player, or cover too many cells.
+    /// Entities that are in no cell: they move with a player, or cover too many cells.
     always: Vec<u32>,
     marks: Vec<u64>,
     /// (parent, child) of all attached entities, in the order of `ents.GetAll`, and the generation they were read at.
     attached: (u64, Vec<(u32, u32)>),
+}
+
+/// The bits that are set, in order.
+fn each_bit(words: &[u64]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(64);
+    for (w, &word) in words.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            out.push(w as u32 * 64 + m.trailing_zeros());
+            m &= m - 1;
+        }
+    }
+    out
 }
 
 pub fn parent_index(g: &Game, idx: usize) -> Option<usize> {
@@ -107,8 +144,8 @@ fn player_origin(g: &Game, idx: usize) -> [f32; 3] {
     }
 }
 
-/// Where an entity is, and whether that depends on another one that is no player.
-fn place_of(g: &Game, idx: usize) -> (Place, bool) {
+/// Where an entity is. What its place depends on goes in `on`.
+fn place_of(g: &Game, idx: usize, on: &mut Vec<On>) -> Place {
     // View models have neither a place nor a parent among the network variables, only an owner.
     let above = |i: usize| match g.world.origin_and_parent(i) {
         Some((_, Some(p))) if p != 0 => Some(p),
@@ -119,21 +156,27 @@ fn place_of(g: &Game, idx: usize) -> (Place, bool) {
     let mut chain: Option<Mat34> = None;
     let mut cur = idx;
     for _ in 0..8 {
-        let Some(up) = above(cur) else { break };
+        let Some(up) = above(cur) else {
+            // When what it hung on is gone, something else can take that number.
+            let gone = parent_index(g, cur).or_else(|| g.world.owner_of(cur).filter(|_| !g.world.has_origin(cur)));
+            on.extend(gone.map(|up| On { idx: up as u32, player: false }));
+            break;
+        };
+        let player = is_player(g, up);
+        on.push(On { idx: up as u32, player });
         let place = chain.unwrap_or_else(|| own(idx));
-        if is_player(g, up) {
+        if player {
             let (mn, mx) = bounds(g, idx);
             let reach = length([place[0][3], place[1][3], place[2][3]].map(f64::from)) + length(std::array::from_fn(|k| mn[k].abs().max(mx[k].abs()))) + 1.0;
-            return (Place::On { player: up, place, reach }, chain.is_some());
+            return Place::On { player: up, place, reach };
         }
         chain = Some(concat(&own(up), &place));
         cur = up;
     }
-    let place = match chain {
+    Place::Fixed(match chain {
         Some(m) => matrix_box(&m, bounds(g, idx)),
         None => world_box(g.world.pos[idx], angles(g, idx), bounds(g, idx)),
-    };
-    (Place::Fixed(place), chain.is_some())
+    })
 }
 
 fn box_of(g: &Game, idx: usize, place: &Place) -> Box3 {
@@ -145,13 +188,13 @@ fn box_of(g: &Game, idx: usize, place: &Place) -> Box3 {
 }
 
 impl Entry {
-    /// `None` for what no search finds. Also tells whether its place depends on another entity that is no player.
-    fn new(g: &Game, idx: usize) -> Option<(Entry, bool)> {
+    /// `None` for what no search finds. What its place depends on goes in `on`.
+    fn new(g: &Game, idx: usize, on: &mut Vec<On>) -> Option<Entry> {
         g.world.ents[idx].as_ref()?;
-        let (place, hangs) = if is_player(g, idx) {
-            (Place::Player, false)
+        let place = if is_player(g, idx) {
+            Place::Player
         } else if g.world.has_origin(idx) {
-            place_of(g, idx)
+            place_of(g, idx, on)
         } else {
             return None;
         };
@@ -164,7 +207,7 @@ impl Entry {
         };
         let attached = matches!(g.world.origin_and_parent(idx), Some((_, Some(_))));
         let held = attached && matches!(g.world.get(idx, "m_hOwner"), Some(Value::Int(h)) if idx_of_handle(*h).is_some());
-        Some((Entry { idx: idx as u32, place, held, cells, middle: None, clusters: None }, hangs))
+        Some(Entry { place, held, cells, middle: None, clusters: None })
     }
 }
 
@@ -174,57 +217,51 @@ impl FindIndex {
             return;
         }
         self.gen = g.world.spatial_gen;
-        if self.update(g) {
-            return;
+        let now = &g.world.changes[..world::MAX_EDICTS];
+        if self.known.is_empty() {
+            self.known.resize(now.len(), 0);
+            self.entries.resize_with(now.len(), || None);
+            self.all.resize(now.len().div_ceil(64), 0);
         }
-        self.entries.clear();
-        self.cells.clear();
-        self.always.clear();
-        self.known.clear();
-        self.known.resize(g.world.high_water.min(world::MAX_EDICTS), 0);
-        for idx in 0..self.known.len() {
-            let entry = if idx == 0 { None } else { Entry::new(g, idx) };
-            self.note(g, idx, entry.as_ref().is_some_and(|e| e.1));
-            if let Some((e, _)) = entry {
-                self.file(self.entries.len() as u32, e.cells, true);
-                self.entries.push(e);
+        let mut redo = vec![0u64; self.all.len()];
+        // Most blocks are the same, and comparing them whole is much faster.
+        for (word, (old, new)) in redo.iter_mut().zip(self.known.chunks_mut(64).zip(now.chunks(64))) {
+            if old != new {
+                *word = old.iter().zip(new).enumerate().fold(0, |w, (k, (a, b))| w | (((a != b) as u64) << k));
+                old.copy_from_slice(new);
             }
         }
-    }
-
-    /// Makes again the entries of what has changed only. False when one came or went: the others then move in the list.
-    fn update(&mut self, g: &Game) -> bool {
-        if self.known.len() != g.world.high_water.min(world::MAX_EDICTS) {
-            return false;
+        for h in &self.hanging {
+            if h.on.stamp(g) != h.stamp {
+                redo[h.child as usize / 64] |= 1 << (h.child % 64);
+            }
         }
-        let changed: Vec<usize> = (1..self.known.len()).filter(|&i| self.known[i] != g.world.changes[i]).collect();
-        for idx in changed {
-            let hangs = match (self.entries.binary_search_by_key(&(idx as u32), |e| e.idx), Entry::new(g, idx)) {
-                (Ok(at), Some((e, hangs))) => {
-                    if self.entries[at].cells != e.cells {
-                        self.file(at as u32, self.entries[at].cells, false);
-                        self.file(at as u32, e.cells, true);
-                    }
-                    self.entries[at] = e;
-                    hangs
+        self.hanging.retain(|h| redo[h.child as usize / 64] & (1 << (h.child % 64)) == 0);
+        let mut on = Vec::new();
+        for idx in each_bit(&redo) {
+            on.clear();
+            let entry = if idx == 0 { None } else { Entry::new(g, idx as usize, &mut on) };
+            self.hanging.extend(on.iter().map(|&on| Hangs { child: idx, on, stamp: on.stamp(g) }));
+            let (old, new) = (self.entries[idx as usize].as_ref().map(|e| e.cells), entry.as_ref().map(|e| e.cells));
+            if old != new {
+                if let Some(cells) = old {
+                    self.file(idx, cells, false);
                 }
-                (Err(_), None) => false,
-                _ => return false,
-            };
-            self.note(g, idx, hangs);
+                if let Some(cells) = new {
+                    self.file(idx, cells, true);
+                }
+            }
+            let (word, bit) = (&mut self.all[idx as usize / 64], 1 << (idx % 64));
+            if entry.is_some() { *word |= bit } else { *word &= !bit }
+            self.entries[idx as usize] = entry;
         }
-        true
-    }
-
-    fn note(&mut self, g: &Game, idx: usize, hangs: bool) {
-        self.known[idx] = g.world.changes[idx].wrapping_sub(hangs as u32);
     }
 
     /// Puts an entry in its cells, or takes it out.
-    fn file(&mut self, at: u32, cells: Option<[i32; 4]>, put: bool) {
+    fn file(&mut self, idx: u32, cells: Option<[i32; 4]>, put: bool) {
         let change = |list: &mut Vec<u32>| match put {
-            true => list.push(at),
-            false => list.retain(|&i| i != at),
+            true => list.push(idx),
+            false => list.retain(|&i| i != idx),
         };
         match cells {
             Some([x0, x1, y0, y1]) => (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).for_each(|c| change(self.cells.entry(c).or_default())),
@@ -232,18 +269,17 @@ impl FindIndex {
         }
     }
 
-    /// The entries that can touch this box, in order.
+    /// The entities that can touch this box, in order.
     fn near(&mut self, (lo, hi): &Box3) -> Vec<u32> {
-        let all = self.entries.len();
         if !lo.iter().chain(hi).all(|v| v.is_finite() && v.abs() < 1.0e7) {
-            return (0..all as u32).collect();
+            return each_bit(&self.all);
         }
         let [x0, x1, y0, y1] = [lo[0], hi[0], lo[1], hi[1]].map(|v| (v / CELL).floor() as i64);
         if (x1 - x0 + 1).max(0) * (y1 - y0 + 1).max(0) > 256 {
-            return (0..all as u32).collect();
+            return each_bit(&self.all);
         }
         self.marks.clear();
-        self.marks.resize(all.div_ceil(64), 0);
+        self.marks.resize(self.all.len(), 0);
         let marks = &mut self.marks;
         let mut mark = |l: &[u32]| l.iter().for_each(|&p| marks[(p >> 6) as usize] |= 1u64 << (p & 63));
         mark(&self.always);
@@ -254,15 +290,7 @@ impl FindIndex {
                 }
             }
         }
-        let mut out = Vec::with_capacity(64);
-        for (w, &word) in self.marks.iter().enumerate() {
-            let mut m = word;
-            while m != 0 {
-                out.push(w as u32 * 64 + m.trailing_zeros());
-                m &= m - 1;
-            }
-        }
-        out
+        each_bit(&self.marks)
     }
 
     fn search(&mut self, g: &Game, kind: u32, a: &[f64]) -> Vec<u32> {
@@ -273,8 +301,8 @@ impl FindIndex {
         // The range of a cone is a cube around its tip, as on stock.
         let query = if kind == 0 { (centre, [arg(3), arg(4), arg(5)]) } else { (centre.map(|v| v - radius), centre.map(|v| v + radius)) };
         let mut out = Vec::new();
-        for at in self.near(&query) {
-            let e = &self.entries[at as usize];
+        for idx in self.near(&query) {
+            let Some(e) = &self.entries[idx as usize] else { continue };
             if kind != 1 && e.held {
                 continue;
             }
@@ -284,7 +312,7 @@ impl FindIndex {
                     continue;
                 }
             }
-            let (lo, hi) = box_of(g, e.idx as usize, &e.place);
+            let (lo, hi) = box_of(g, idx as usize, &e.place);
             let hit = match kind {
                 1 => {
                     let away: [f64; 3] = std::array::from_fn(|k| (lo[k] - centre[k]).max(centre[k] - hi[k]).max(0.0));
@@ -298,7 +326,7 @@ impl FindIndex {
                 _ => overlap(&(lo, hi), &query),
             };
             if hit {
-                out.push(e.idx);
+                out.push(idx);
             }
         }
         out
@@ -314,8 +342,7 @@ impl FindIndex {
         let entries = &mut self.entries;
         let mut seen = |idx: u32| {
             let Some((row, map)) = row else { return true };
-            let Ok(at) = entries.binary_search_by_key(&idx, |e| e.idx) else { return true };
-            let e = &mut entries[at];
+            let Some(e) = &mut entries[idx as usize] else { return true };
             if !matches!(e.place, Place::Fixed(_)) {
                 (e.middle, e.clusters) = (None, None);
             }
@@ -429,7 +456,7 @@ mod tests {
             (seed >> 16) as usize % n
         };
         put(&mut g, 1, "CGMOD_Player", [0.0; 3], 16.0);
-        let (mut found, mut updated) = (0, 0);
+        let mut found = 0;
         for step in 0..4000 {
             for _ in 0..random(4) {
                 let (idx, x, y) = (2 + random(40), random(4000) as f32 - 2000.0, random(4000) as f32 - 2000.0);
@@ -444,12 +471,11 @@ mod tests {
                         let h = if to != idx && g.world.ents[to].is_some() { g.handle(to) as i32 } else { 0x7f_ffff };
                         g.world.set(idx, "moveparent", Value::Int(h));
                     }
+                    (10, _) if g.world.ents[1].is_some() => g.world.remove(1),
+                    (10, _) => put(&mut g, 1, "CGMOD_Player", [x, y, 0.0], 16.0),
                     _ => {}
                 }
             }
-            let mut index = std::mem::take(&mut g.find);
-            updated += index.update(&g) as usize;
-            g.find = index;
             let (x, y) = (random(4000) as f64 - 2000.0, random(4000) as f64 - 2000.0);
             let args = [x, y, 0.0, 300.0 * 300.0];
             let kept = g.find_ents(1, &args);
@@ -458,7 +484,7 @@ mod tests {
             found += kept.len();
             g.find = index;
         }
-        assert!(found > 2000 && updated > 1000, "{found} found, {updated} updates");
+        assert!(found > 2000, "{found} found");
     }
 
     /// On a real map: what is seen from a point, with the areas of each entity kept between two searches, then after a move.

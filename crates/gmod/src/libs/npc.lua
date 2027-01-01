@@ -3473,6 +3473,7 @@ local function act_name(act)
 	end
 	return ACT_NAMES[act]
 end
+__lemni_act_name = act_name
 local function act_num(name) if not name then return -1 end return _G[name] or -1 end
 
 local function task_complete(st)

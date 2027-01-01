@@ -3760,7 +3760,11 @@ Server Number: {}
                     if trimmed { " (memory trim)" } else { "" }
                 );
             }
-            self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / wait.as_secs_f64()).min(1.0);
+            if let Some(rt) = &self.lua {
+                let free = (last + wait).saturating_duration_since(Instant::now());
+                rt.collect(free.saturating_sub(GC_MARGIN).min(GC_LONGEST));
+            }
+            self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work_start.elapsed().as_secs_f64() / wait.as_secs_f64()).min(1.0);
             gmod::set_net_listeners(self.clients.iter().any(|c| c.is_some()) || self.game.lock().players.iter().flatten().any(|p| !p.data.bot));
             {
                 let now = Instant::now();
@@ -3920,6 +3924,11 @@ fn precise_sleep(d: Duration) -> bool {
     }
     true
 }
+
+/// What a tick leaves to the collector of Lua garbage: not the last moments before the next tick, as one of its steps can
+/// take a few milliseconds, and not all of a long wait, as packets arrive.
+const GC_MARGIN: Duration = Duration::from_millis(3);
+const GC_LONGEST: Duration = Duration::from_millis(4);
 
 /// Real time between two ticks. A time scale changes how often the server ticks, not how long a tick lasts in the
 /// game. As on a stock server, it speeds the game up five times at most, and even at zero ticks still run: every 1.1

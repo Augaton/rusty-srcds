@@ -645,6 +645,12 @@ LUA_API void *lua_lemni_getluabase(lua_State *L)
   return L->luabase;
 }
 
+/* The time that a tick leaves free, until `until` seconds of `clock`. */
+LUA_API void lua_lemni_gcidle(lua_State *L, double until, double (*clock)(void))
+{
+  lj_gc_idle(L, until, clock);
+}
+
 /* A new tick: the traces that start before the next call may take `budget`
 ** seconds of `clock` in all. The one that goes past it still ends.
 */
