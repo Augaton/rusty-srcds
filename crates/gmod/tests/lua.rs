@@ -1049,6 +1049,57 @@ fn what_an_addon_replaces_does_not_reach_our_own_code() {
     assert_eq!(missing, "");
 }
 
+/// A NextBot of an addon (DrGBase) writes methods that the game gives to NPCs and players only: our code calls those of the bot.
+#[test]
+fn our_code_calls_the_methods_that_a_script_adds() {
+    let _alone = alone();
+    let e = env("kept_own", cvar::Registry::new());
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("BOT", wrap.call::<mlua::Value>((300, 1, "drgbase_nextbot")).unwrap()).unwrap();
+    gmod::iload(&e.rt.lua, "function OURS(e) return e.GetEnemy and e:GetEnemy(), e.GetActiveWeapon and e:GetActiveWeapon(), e:GetClass() end", "=lemni_test").exec().unwrap();
+    e.run::<()>(
+        r#"
+        function CHECK(what)
+            local t = FindMetaTable("Entity").GetTable(BOT)
+            t.GetEnemy, t.GetActiveWeapon = nil, nil
+            assert(OURS(BOT) == nil, what)
+            t.GetEnemy, t.GetActiveWeapon = function(e) return e == BOT and "enemy" end, function() return "weapon" end
+            t.GetClass = function() return "never called, as on stock" end
+            local enemy, weapon, class = OURS(BOT)
+            assert(enemy == "enemy" and weapon == "weapon" and class == "drgbase_nextbot", what)
+        end
+        CHECK("before the first addon")
+        "#,
+    );
+    e.rt.keep_own_functions().unwrap();
+    e.run::<()>(
+        r#"
+        CHECK("with our __index")
+        local entity = FindMetaTable("Entity")
+        function entity:__index(k) local v = entity[k] if v ~= nil then return v end local t = entity.GetTable(self) return t and t[k] end
+        CHECK("with the __index of the game")
+        "#,
+    );
+}
+
+/// A variable number of values, returned or passed on by a function that may also make a closure, all arrive once compiled.
+/// They were lost when some other function kept a closure open: the chat of DarkRP stopped, and this test crashed.
+#[test]
+fn compiled_code_keeps_a_variable_number_of_results() {
+    let _alone = alone();
+    let e = env("multres", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        function MULTI(...) return ... end
+        function TAIL(make, ...) if make then local v = ... return function() return v end end return MULTI(pcall(MULTI, ...)) end
+        function RETURNS(make, ...) if make then local v = ... return function() return v end end return 0, pcall(MULTI, ...) end
+        function LOOP(f, want) local bad = 0 for i = 1, 2000 do if select('#', f(false, i, 2, 3)) ~= want then bad = bad + 1 end end return bad end
+        "#,
+    );
+    e.run::<()>("assert(LOOP(TAIL, 4) == 0) assert(LOOP(RETURNS, 5) == 0)");
+    e.run::<()>("local open = 0 function KEEP() return open end assert(LOOP(TAIL, 4) == 0) assert(LOOP(RETURNS, 5) == 0)");
+}
+
 /// The ball of a player that bounces towards another player does not follow that player, and goes on.
 #[test]
 fn the_ball_of_a_player_does_not_seek_players() {
