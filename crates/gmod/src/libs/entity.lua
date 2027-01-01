@@ -47,7 +47,11 @@ local function lookup(meta, self, k)
 		if v ~= nil then return v end
 	end
 	local name = OWN[k]
-	if name then return rawget(meta, name) or rawget(EntityMeta, name) end
+	if name then
+		v = rawget(meta, name) or rawget(EntityMeta, name)
+		if v ~= nil then return v end
+		k = name
+	end
 	local t = TABLES[self]
 	if t then return t[k] end
 end
@@ -60,6 +64,10 @@ local function both_names(meta)
 end
 function __lemni_keep_methods()
 	for class in pairs(CLASS) do both_names(metas[class]) end
+	-- What only some kinds of entities have, a script may add to another: a NextBot of DrGBase has its own GetEnemy.
+	for k, name in pairs(OWN) do
+		if not rawget(EntityMeta, k) then rawset(EntityMeta, k, function(self, ...) return self[name](self, ...) end) end
+	end
 end
 -- The objects that are not entities have some methods of the same name.
 function __lemni_share_methods()
