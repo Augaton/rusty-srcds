@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use physics::{BspCollision, CollisionShape, ConstraintParams, PhyFile, PhysWorld};
+use physics::{BodyId, BspCollision, CollisionShape, ConstraintParams, PhyFile, PhysWorld};
 
 const DT: f32 = 1.0 / 66.0;
 
@@ -584,30 +584,55 @@ fn a_cart_rolls_on_soft_axles() {
     assert!(way > 200.0, "the cart rolled {way} units");
 }
 
-/// A car of 3000 kg on four motor wheels of 100 kg. Its speed cuts the steps finer, and its axles then sagged to three times
-/// their load and more, so it stayed in place.
-#[test]
-fn a_heavy_car_drives_on_motor_wheels() {
-    let mut w = field();
-    let wheel = prism(32, 19.57, 3.4);
+/// A plate of 3000 kg on four wheels with as many sides.
+fn heavy_car(w: &mut PhysWorld, sides: i32, mass: f32) -> (BodyId, [BodyId; 4]) {
+    let wheel = prism(sides, 19.57, 3.4);
     let plate = w.add_body(&CollisionShape::cuboid([-47.0, -95.0, -1.5], [47.0, 95.0, 1.5]), 3000.0, [0.0, 0.0, 19.7], [0.0; 3], 1).unwrap();
     let wheels = [(-62.0, -60.0), (-62.0, 60.0), (62.0, -60.0), (62.0, 60.0)].map(|(x, y)| {
-        let e = w.add_body(&wheel, 100.0, [x, y, 19.7], [90.0, 0.0, 0.0], 1).unwrap();
+        let e = w.add_body(&wheel, mass, [x, y, 19.7], [90.0, 0.0, 0.0], 1).unwrap();
         w.add_hinge(e, plate, [x, y, 19.7], [1.0, 0.0, 0.0], ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
         e
     });
-    let mut sag = 0.0f32;
-    for _ in 0..266 {
-        for e in wheels {
-            let a = w.get_angular_velocity(e).unwrap();
-            w.set_angular_velocity(e, [a[0] - 2000.0 * DT, a[1], a[2]]);
+    (plate, wheels)
+}
+
+/// The speed of a heavy car cuts the steps finer, and its axles then sagged to three times their load and more, so it stayed in place.
+/// A weak motor starts it too, forward and backward, although it cannot lift the plate over the first edge of the wheels.
+#[test]
+fn a_heavy_car_drives_on_motor_wheels() {
+    for (torque, least) in [(2000.0, 200.0), (500.0, 40.0), (-500.0, 40.0)] {
+        let mut w = field();
+        let (plate, wheels) = heavy_car(&mut w, 32, 100.0);
+        let mut sag = 0.0f32;
+        for _ in 0..266 {
+            for e in wheels {
+                let a = w.get_angular_velocity(e).unwrap();
+                w.set_angular_velocity(e, [a[0] - torque * DT, a[1], a[2]]);
+            }
+            w.step(DT);
+            sag = sag.max(w.get_pos(wheels[0]).unwrap()[2] - w.get_pos(plate).unwrap()[2]);
         }
-        w.step(DT);
-        sag = sag.max(w.get_pos(wheels[0]).unwrap()[2] - w.get_pos(plate).unwrap()[2]);
+        let way = w.get_pos(plate).unwrap()[1] * torque.signum();
+        assert!(way > least, "with a torque of {torque}, the car drove {way} units");
+        assert!((1.5..4.0).contains(&sag), "the plate hung {sag} units under its wheels");
     }
-    let way = w.get_pos(plate).unwrap()[1];
-    assert!(way > 80.0, "the car drove {way} units");
-    assert!((1.5..4.0).contains(&sag), "the plate hung {sag} units under its wheels");
+}
+
+/// On a slope of 3 degrees, a heavy car goes down on wheels that are nearly round, and stays on wheels of ten sides, as on stock.
+#[test]
+fn a_heavy_car_rolls_down_a_slope() {
+    for (sides, rolls) in [(32, true), (16, true), (10, false)] {
+        let mut w = field();
+        let (plate, _) = heavy_car(&mut w, sides, 40.0);
+        settle(&mut w, 66);
+        let (sin, cos) = 3.0f32.to_radians().sin_cos();
+        let start = w.get_pos(plate).unwrap()[1];
+        w.set_gravity([0.0, 600.0 * sin, -600.0 * cos]);
+        w.wake(plate);
+        settle(&mut w, 266);
+        let way = w.get_pos(plate).unwrap()[1] - start;
+        assert_eq!(way > 100.0, rolls, "on wheels of {sides} sides, the car went {way} units");
+    }
 }
 
 #[test]

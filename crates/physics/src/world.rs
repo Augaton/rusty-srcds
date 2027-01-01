@@ -296,6 +296,7 @@ struct Hooks<'a> {
     slick: &'a HashSet<RigidBodyHandle>,
     terrain_recovery: &'a terrain_recovery::TerrainRecovery,
     crowd: &'a crowd::Crowd,
+    rollers: &'a rollers::Rollers,
     extra: &'a [BodyExtra],
     world_body: RigidBodyHandle,
     player_overlap_dt: f32,
@@ -385,6 +386,7 @@ impl PhysicsHooks for Hooks<'_> {
                 *m.restitution = 1.0;
             }
         }
+        self.rollers.bear(ctx);
     }
 }
 
@@ -413,6 +415,7 @@ pub struct PhysWorld {
     slick: HashSet<RigidBodyHandle>,
     terrain_recovery: terrain_recovery::TerrainRecovery,
     crowd: crowd::Crowd,
+    rollers: rollers::Rollers,
     motion_bodies: Vec<RigidBodyHandle>,
     world: PhysicsWorld,
     world_body: RigidBodyHandle,
@@ -486,6 +489,7 @@ impl PhysWorld {
             slick: HashSet::default(),
             terrain_recovery: terrain_recovery::TerrainRecovery::default(),
             crowd: crowd::Crowd::default(),
+            rollers: rollers::Rollers::default(),
             motion_bodies: Vec::new(),
             world,
             world_body,
@@ -1684,7 +1688,7 @@ impl PhysWorld {
 
     fn refresh_collider_flags(&mut self, h: RigidBodyHandle) {
         let filter = if self.nocollide_count.contains_key(&h) || self.player_ignore.contains(&h) || self.terrain_recovery.contains(h) || self.crowd.filters(h) { ActiveHooks::FILTER_CONTACT_PAIRS } else { ActiveHooks::empty() };
-        let wheel = if self.wheels.contains_key(&h) || self.slick.contains(&h) { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
+        let wheel = if self.wheels.contains_key(&h) || self.slick.contains(&h) || self.rollers.contains(h) { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
         let Some(body) = self.world.bodies.get(h) else { return };
         for &handle in body.colliders() {
             let Some(collider) = self.world.colliders.get(handle) else { continue };
@@ -1898,6 +1902,15 @@ impl PhysWorld {
             let free = [a, b].iter().all(|b| self.world.bodies.get(*b).is_some_and(|b| b.is_dynamic()));
             if let Some(joint) = self.world.impulse_joints.get_mut(h, false) {
                 joint.data.softness = if free { SpringCoefficients::new(HINGE_FREQUENCY, HINGE_DAMPING) } else { SpringCoefficients::joint_defaults() };
+                let frames = [(a, joint.data.local_frame1), (b, joint.data.local_frame2)];
+                for (body, frame) in frames {
+                    if free {
+                        self.rollers.add(body, h, (frame.translation, frame.rotation * Vector::X), &self.world.bodies, &self.world.colliders);
+                    } else {
+                        self.rollers.remove(body, h);
+                    }
+                    self.refresh_collider_flags(body);
+                }
             }
         }
     }
@@ -2016,6 +2029,11 @@ impl PhysWorld {
                     body.set_gravity_scale(0.0, true);
                 }
             }
+        }
+        let ends = self.world.impulse_joints.get(id.0).map(|j| [j.body1(), j.body2()]);
+        for body in ends.into_iter().flatten() {
+            self.rollers.remove(body, id.0);
+            self.refresh_collider_flags(body);
         }
         let removed_joint = self.world.impulse_joints.remove(id.0, true).is_some();
         removed_joint
@@ -2184,8 +2202,9 @@ impl PhysWorld {
             self.apply_shadows(sub);
             self.apply_players(sub);
             self.pre_substep(sub);
+            self.rollers.weigh(&self.world.bodies, &self.world.impulse_joints, self.world.gravity.length());
             self.update_tension_springs();
-            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, player_pen: &self.player_pen, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, crowd: &self.crowd, extra: &self.extra, world_body: self.world_body, player_overlap_dt: dt };
+            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, player_pen: &self.player_pen, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, crowd: &self.crowd, rollers: &self.rollers, extra: &self.extra, world_body: self.world_body, player_overlap_dt: dt };
             self.world.physics_pipeline.step(
                 self.world.gravity,
                 &self.world.integration_parameters,
@@ -3089,6 +3108,7 @@ mod blow;
 mod crowd;
 mod player;
 mod ragdoll;
+mod rollers;
 mod sat;
 pub use player::{BodyHull, PlayerCtl};
 pub use ragdoll::{BodyHit, RagdollJoint};
