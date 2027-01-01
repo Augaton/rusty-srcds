@@ -700,7 +700,7 @@ local function nb_tick(now)
 		if not valid(e) then
 			BOTS[idx] = nil
 			list_remove(e)
-		elseif state(e).spawned then
+		elseif state(e).spawned and not state(e).corpse then
 			local s = nbs(e)
 			local run = false
 			if rate < 1 then
@@ -772,7 +772,9 @@ function ents.Create(class)
 		e:SetCollisionGroup(5)
 		local i = IDX[e]
 		E.setint(i, "prop:m_takedamage", 2)
+		E.setint(i, "prop:m_usSolidFlags", 16) -- FSOLID_NOT_STANDABLE
 		E.setint(i, "prop:m_lifeState", 0)
+		state(e).serverrag = cvar("ai_serverragdolls", "0") ~= 0
 		E.setint(i, "prop:m_bloodColor", 0)
 	end
 	return e
@@ -874,10 +876,7 @@ function NextBotMeta:BodyMoveXY()
 	self:FrameAdvance()
 end
 function NextBotMeta:BecomeRagdoll(dmg)
-	local s = nbs(self)
-	if s.ragdolled then return NULL end
-	s.ragdolled = true
-	return __lemni_become_server_ragdoll(self, dmg, { velocity = self:GetVelocity() })
+	return __lemni_npc_death_ragdoll(self, dmg, { velocity = self:GetVelocity(), linger = true })
 end
 function NextBotMeta:ClearLastKnownArea() nbs(self).lastarea = nil end
 function NextBotMeta:GetLastKnownArea() return area(nbs(self).lastarea) end
@@ -910,25 +909,25 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if not self:IsNextBot() then return base_tdi(self, dmg) end
 	if not valid(self) then return false end
 	local s = nbs(self)
-	if s.dead then return false end
+	-- Only a number replaces what follows.
 	local r = call_ent(self, "OnTakeDamage", dmg)
-	if r ~= nil then return (tonumber(r) or 0) > 0 end
-	local amount = dmg:GetDamage()
-	if amount <= 0 then return false end
-	local acc = (s.dmgacc or 0) + amount
-	local whole = floor(acc)
-	s.dmgacc = acc - whole
-	if whole <= 0 then return false end
-	local hp = self:Health() - whole
-	E.setint(IDX[self], "health", hp)
+	if isnumber(r) then return r > 0 end
+	-- Before the loss of health and for every blow, even one that is too weak or comes after the death: what it changes counts.
 	call_ent(self, "OnInjured", dmg)
-	if hp <= 0 and valid(self) and not s.dead then
+	if not valid(self) or s.dead then return true end
+	local amount = dmg:GetDamage()
+	local whole = floor(amount)
+	local part = (s.dmgacc or 0) + amount - whole
+	if part >= 1 then whole, part = whole + 1, part - 1 end
+	s.dmgacc = part == part and part or 0
+	if whole > 0 then E.setint(IDX[self], "health", self:Health() - whole) end
+	if self:Health() <= 0 then
 		s.dead = true
-		E.setint(IDX[self], "prop:m_lifeState", 1)
 		others_killed(self, dmg)
 		call_ent(self, "OnKilled", dmg)
+		if valid(self) then E.setint(IDX[self], "prop:m_lifeState", 1) end
 	end
-	return true
+	return whole > 0
 end
 
 local function seqinfo(e, seq)

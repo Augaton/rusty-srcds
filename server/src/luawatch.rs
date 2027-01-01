@@ -237,10 +237,7 @@ unsafe extern "C-unwind" fn on_hook(l: *mut c_void, _ar: *mut LuaDebug) {
     }
     {
         let msg = format!("infinite loop: this Lua code ran for {secs} seconds without returning, Rusty SRCDS stopped it so the server does not freeze");
-        // Level 0 has no line when the hook runs inside a C function: see `lj_dispatch_poll`.
-        let mut ar: LuaDebug = std::mem::zeroed();
-        let native = lua_getstack(l, 0, &mut ar) != 0 && lua_getinfo(l, c"S".as_ptr(), &mut ar) != 0 && cstr(ar.what) == b"C";
-        luaL_where(l, native as c_int);
+        luaL_where(l, script_level(&running).unwrap_or(0) as c_int);
         lua_pushlstring(l, msg.as_ptr() as *const c_char, msg.len());
     }
     lua_concat(l, 2);
@@ -296,9 +293,20 @@ fn dispatcher(f: &Frame) -> bool {
     s.ends_with("/hook.lua") || s.ends_with("\\hook.lua") || s == "@hook.lua"
 }
 
-/// The line that runs in the innermost Lua function.
+/// The level of the innermost line of a script: our own libraries and `hook.lua` only when nothing else runs.
+fn script_level(fs: &[Frame]) -> Option<usize> {
+    let lua = |f: &Frame| f.what.as_slice() != b"C" && f.line > 0;
+    fs.iter().position(|f| lua(f) && !dispatcher(f)).or_else(|| fs.iter().position(lua))
+}
+
+/// The line of a script that runs, then the line of our library that it was in.
 fn place(fs: &[Frame]) -> String {
-    fs.iter().find(|f| f.what.as_slice() != b"C" && f.line > 0).map(|f| format!("{}:{}", String::from_utf8_lossy(&f.short), f.line)).unwrap_or_default()
+    let at = |i: usize| format!("{}:{}", String::from_utf8_lossy(&fs[i].short), fs[i].line);
+    let Some(i) = script_level(fs) else { return String::new() };
+    match fs[..i].iter().position(|f| f.what.as_slice() != b"C" && f.line > 0) {
+        Some(ours) => format!("{}, in {}", at(i), at(ours)),
+        None => at(i),
+    }
 }
 
 /// The outermost Lua function that a dispatcher or the engine called, with its stack level.
@@ -480,6 +488,11 @@ mod tests {
         let (level, c) = culprit_of(&[frame("Lua", "RunString", 1), hook()]).unwrap();
         assert_eq!((level, c.file), (0, false));
         assert!(culprit_of(&[frame("main", "RunString", 0), hook()]).is_none());
+        // A loop that calls our library is found in the library half of the time: the script is what to correct.
+        let fs = [frame("Lua", "=lemni_prelude", 324), frame("Lua", "@lua/a.lua", 40), hook()];
+        assert_eq!((script_level(&fs), place(&fs).as_str()), (Some(1), "@lua/a.lua:40, in =lemni_prelude:324"));
+        assert_eq!((script_level(&fs[..1]), place(&fs[..1]).as_str()), (Some(0), "=lemni_prelude:324"));
+        assert_eq!(place(&[frame("Lua", "=lemni_npc", 9), hook()]), "=lemni_npc:9");
     }
 }
 

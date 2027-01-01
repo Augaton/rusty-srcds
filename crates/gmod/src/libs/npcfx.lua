@@ -26,7 +26,6 @@ local PROP_TABLE = NPC_TABLE
 local PLAYER_MASS = 85
 local PLAYER_IMPACT_SCALE = 4
 local HELD = setmetatable({}, { __mode = "k" })
-local ATTACKER = setmetatable({}, { __mode = "k" })
 local SHADOWED = {}
 
 local function valid(e) return e ~= nil and e ~= NULL and IsValid(e) end
@@ -44,17 +43,10 @@ end
 local function len(x, y, z) return (sqrt(x * x + y * y + z * z)) end
 
 local function physics_attacker(ent, dt)
-	local a = ATTACKER[ent]
-	if not a or not valid(a.ply) then return nil end
-	if CurTime() - dt <= a.time then return a.ply end
-	return nil
+	local ply = valid(ent) and ent:GetPhysicsAttacker(dt)
+	return valid(ply) and ply or nil
 end
-
-E.physics_attacker = function(ent, dt)
-	if not valid(ent) then return nil end
-	local set = ent:GetPhysicsAttacker(dt)
-	return physics_attacker(ent, dt) or valid(set) and set or nil
-end
+E.physics_attacker = physics_attacker
 
 local function energy_scale(npc)
 	local s = STATE[npc]
@@ -99,7 +91,8 @@ local function calc_impact(t, my_mass, my_held, other, other_static, pre_my, pos
 	if dv > 0 and dv < t.myMinVelocity then dv = 0 end
 	local e = dv * dv * my_mass
 	dv = len(pre_ot[1], pre_ot[2], pre_ot[3]) - len(post_ot[1], post_ot[2], post_ot[3])
-	local oe = dv * dv * other_mass
+	-- Of the blow of a ragdoll, a player only takes the speed that it gets, as measured on stock.
+	local oe = (t ~= PLAYER_TABLE or not other:IsRagdoll()) and dv * dv * other_mass or 0
 	if other_mass >= t.largeMassMin then
 		oe = oe * t.largeMassScale
 		local dz = pre_ot[3] - post_ot[3]
@@ -163,7 +156,7 @@ local function prop_collision(prop, other, other_idx, px, py, pz, pre_my, post_m
 	if force:LengthSqr() == 0 then force = Vector(pre_my[1], pre_my[2], pre_my[3]) * po:GetMass() end
 	local dmg = __lemni_newdmg()
 	dmg:SetInflictor(hit)
-	dmg:SetAttacker(physics_attacker(prop, 1) or (valid(other) and physics_attacker(other, 1)) or hit)
+	dmg:SetAttacker(physics_attacker(prop, 1) or physics_attacker(other, 1) or hit)
 	dmg:SetDamageForce(force)
 	dmg:SetDamagePosition(Vector(px, py, pz))
 	dmg:SetDamage(damage)
@@ -227,7 +220,7 @@ local function phys_extra(a, b, dt, px, py, pz, va, vb, pa, pb, along_a, along_b
 		pcall(prop_collision, eb, ea, a, px, py, pz, vb, pb, va, pa)
 	end
 end
-function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
+function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b)
 	local along_a, along_b = avx * nx + avy * ny + avz * nz, bvx * nx + bvy * ny + bvz * nz
 	if player_or_breakable(a, dt) or player_or_breakable(b, dt) then phys_extra(a, b, dt, px, py, pz, { avx, avy, avz }, { bvx, bvy, bvz }, { apx, apy, apz }, { bpx, bpy, bpz }, along_a, along_b) end
 	local ea = a > 0 and SHADOWED[a]
@@ -235,14 +228,14 @@ function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, a
 	if ea and valid(ea) and IDX[ea] == a and a ~= b then
 		local o = wrap(b)
 		if along_b < 0 then pcall(shadow_collision, ea, o, px, py, pz, { avx, avy, avz }, { apx, apy, apz }, { bvx, bvy, bvz }, { bpx, bpy, bpz }) end
-		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 1)
+		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b), 1)
 	end
 	if eb and valid(eb) and IDX[eb] == b and a ~= b then
 		local o = wrap(a)
 		if along_a > 0 then pcall(shadow_collision, eb, o, px, py, pz, { bvx, bvy, bvz }, { bpx, bpy, bpz }, { avx, avy, avz }, { apx, apy, apz }) end
-		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz), 2)
+		return bit.bor(base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b), 2)
 	end
-	return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
+	return base_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b)
 end
 
 local function make_shadow(e)
@@ -262,12 +255,12 @@ local function add_hooks()
 if HOOKED or not hook or not hook.Add then return end
 HOOKED = true
 __lemni_ihook_add("OnPhysgunPickup", function(ply, ent) HELD[ent] = ply end)
-__lemni_ihook_add("PhysgunDrop", function(ply, ent) HELD[ent] = nil ATTACKER[ent] = { ply = ply, time = CurTime() } end)
+__lemni_ihook_add("PhysgunDrop", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
 __lemni_ihook_add("GravGunOnPickedUp", function(ply, ent) HELD[ent] = ply end)
-__lemni_ihook_add("GravGunOnDropped", function(ply, ent) HELD[ent] = nil ATTACKER[ent] = { ply = ply, time = CurTime() } end)
-__lemni_ihook_add("GravGunPunt", function(ply, ent) HELD[ent] = nil ATTACKER[ent] = { ply = ply, time = CurTime() } end)
+__lemni_ihook_add("GravGunOnDropped", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
+__lemni_ihook_add("GravGunPunt", function(ply, ent) HELD[ent] = nil E.thrown_by(ent, ply) end)
 __lemni_ihook_add("OnPlayerPhysicsPickup", function(ply, ent) HELD[ent] = ply end)
-__lemni_ihook_add("OnPlayerPhysicsDrop", function(ply, ent, thrown) HELD[ent] = nil ATTACKER[ent] = { ply = ply, time = CurTime() } end)
+__lemni_ihook_add("OnPlayerPhysicsDrop", function(ply, ent, thrown) HELD[ent] = nil E.thrown_by(ent, ply) end)
 end
 
 local base_spawn = EntityMeta.Spawn

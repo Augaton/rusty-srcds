@@ -303,7 +303,9 @@ impl PhysicsHooks for Hooks<'_> {
             }
             let pa = self.players.get(&a);
             let pb = self.players.get(&b);
-            if pa.is_none() && pb.is_none() {
+            // The bones of one body touch one another whatever its group, like on stock.
+            let entity = |h| ctx.bodies.get(h).map_or(0, |body| body.user_data);
+            if pa.is_none() && pb.is_none() && (entity(a) == 0 || entity(a) != entity(b)) {
                 match (self.cgroup.get(&a), self.cgroup.get(&b)) {
                     (Some(10), _) | (_, Some(10)) => return None,
                     (Some(ga), Some(gb)) => {

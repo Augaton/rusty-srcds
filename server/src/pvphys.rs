@@ -118,8 +118,11 @@ impl Game {
                 continue;
             }
             ph.player_collision.insert(idx, state);
-            ph.world.set_player_ignore(body, ignore);
-            ph.world.set_collision_group(body, collision_group);
+            // All the bones of a ragdoll, or the limbs of debris would hit characters and one another.
+            for &bone in ph.ragdolls.get(&idx).map_or(std::slice::from_ref(&body), |r| &r.bodies) {
+                ph.world.set_player_ignore(bone, ignore);
+                ph.world.set_collision_group(bone, collision_group);
+            }
         }
         let np = self.players.len();
         let cm = self.collision.clone();

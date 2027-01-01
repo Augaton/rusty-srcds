@@ -4082,6 +4082,129 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
 }
 
+/// Read on the stock server with two hooks that halve the damage, and a bot that tells what it gets. The damage of the caller
+/// never changes: an addon gives the same one to several targets.
+#[test]
+fn a_nextbot_is_told_of_a_blow_before_it_loses_health() {
+    let _alone = alone();
+    let e = env("nextbot_damage", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM, health, said = __lemni_int, __lemni_metas.Entity, 0, {}
+        I.E.serial = function() return 1 end
+        I.E.setint = function(_, k, v) if k == "health" then health = v end return true end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        EM.IsNextBot, EM.IsPlayer, EM.Health = function() return true end, function() return false end, function() return health end
+        local function say(s) said[#said + 1] = s end
+        hook = { Call = function(event, _, _, d, took)
+            if event == "EntityTakeDamage" then d:ScaleDamage(SCALE) elseif event == "PostEntityTakeDamage" then say("post " .. d:GetDamage() .. " " .. tostring(took)) end
+        end }
+        local bot, next_index = nil, 3
+        -- A new bot with 100 points takes the same damage `times` times.
+        function blows(amount, times, scale, functions)
+            SCALE, health, said, next_index = scale, 100, {}, next_index + 1
+            bot = __lemni_ent(next_index, 1, "nextbot")
+            functions = functions or {}
+            I.TABLES[bot] = {
+                OnInjured = function(_, d) say("injured " .. health .. " " .. d:GetDamage()) if functions.injured then functions.injured(d, function(v) health = v end) end end,
+                OnKilled = function(_, d) say("killed " .. d:GetDamage()) end,
+                OnTakeDamage = functions.take,
+            }
+            local d = DamageInfo()
+            d:SetDamage(amount)
+            for _ = 1, times do bot:TakeDamageInfo(d) say(health) end
+            return table.concat(said, ", ") .. (d:GetDamage() == amount and "" or ", the damage of the caller changed")
+        end
+        "#,
+    );
+    for (blows, said) in [
+        ("blows(8, 2, 0.5)", "injured 100 4, post 4 true, 96, injured 96 4, post 4 true, 92"),
+        ("blows(2.5, 2, 1)", "injured 100 2.5, post 2.5 true, 98, injured 98 2.5, post 2.5 true, 95"),
+        ("blows(0.5, 2, 1)", "injured 100 0.5, post 0.5 false, 100, injured 100 0.5, post 0.5 true, 99"),
+        ("blows(-10.5, 2, 1)", "injured 100 -10.5, post -10.5 false, 100, injured 100 -10.5, post -10.5 false, 100"),
+        ("blows(120, 2, 1)", "injured 100 120, killed 120, post 120 true, -20, injured -20 120, post 120 true, -20"),
+        ("blows(8, 1, 1, { injured = function(d) d:SetDamage(200) end })", "injured 100 8, killed 200, post 200 true, -100"),
+        // DrGBase kills its bots this way.
+        ("blows(8, 1, 1, { injured = function(d, set) set(0) d:ScaleDamage(0) end })", "injured 100 8, killed 0, post 0 false, 0"),
+        ("blows(8, 1, 1, { take = function() return 3 end })", "post 8 true, 100"),
+        ("blows(8, 1, 1, { take = function() return 0 end })", "post 8 false, 100"),
+        ("blows(8, 1, 1, { take = function() return true end })", "injured 100 8, post 8 true, 92"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return {blows}")), said, "{blows}");
+    }
+}
+
+/// On the stock server, an entity that became a body thinks no more: it only waits for its removal.
+#[test]
+fn an_entity_that_became_a_body_thinks_no_more() {
+    let _alone = alone();
+    let e = env("corpse_think", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas", "__lemni_ent_think"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    let thoughts = e.run::<Vec<i64>>(
+        r#"
+        local I, EM, tick, n = __lemni_int, __lemni_metas.Entity, 100, 0
+        I.E.serial = function() return 1 end
+        engine.TickCount, CurTime = function() return tick end, function() return tick * engine.TickInterval() end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        EM.IsNextBot, EM.IsWeapon = function() return true end, function() return false end
+        local bot = __lemni_ent(4, 1, "nextbot")
+        I.SCRIPTED[4], I.TABLES[bot] = bot, { Think = function() n = n + 1 end }
+        local function ten()
+            n = 0
+            for _ = 1, 10 do tick = tick + 1 __lemni_ent_think(CurTime()) end
+            return n
+        end
+        bot:NextThink(CurTime())
+        local alive = ten()
+        I.E.becomes_corpse(bot)
+        return { alive, ten() }
+        "#,
+    );
+    assert_eq!(thoughts, [10, 0]);
+}
+
+/// Read on the stock server: the time given to SetPhysicsAttacker changes nothing.
+#[test]
+fn who_threw_an_object_answers_for_it_during_five_seconds() {
+    let _alone = alone();
+    let e = env("thrower", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    let kept = e.run::<String>(
+        r#"
+        local E, EM, now = __lemni_int.E, __lemni_metas.Entity, 100
+        E.serial = function() return 1 end
+        CurTime = function() return now end
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        local prop, ply = __lemni_ent(9, 1, "prop_physics"), __lemni_ent(1, 1, "player")
+        EM.IsPlayer = function(e) return e == ply end
+        local function kept(throw, ...)
+            local out = {}
+            for _, ask in ipairs({ 0, 1, 4, "default" }) do
+                now = 100
+                throw(...)
+                now = 99.5
+                repeat now = now + 0.5 until now > 120 or (ask == "default" and prop:GetPhysicsAttacker() or ask ~= "default" and prop:GetPhysicsAttacker(ask)) ~= ply
+                out[#out + 1] = now - 100.5
+            end
+            return table.concat(out, " ")
+        end
+        local set = function(t) prop:SetPhysicsAttacker(ply, t) end
+        return kept(set) .. ", " .. kept(set, 1) .. ", " .. kept(E.thrown_by, prop, ply)
+        "#,
+    );
+    assert_eq!(kept, "5 6 9 6, 5 6 9 6, 0 1 4 1");
+}
+
 /// Without its locomotion, the methods of a nextbot and those of an entity called one another for good.
 #[test]
 fn a_nextbot_without_locomotion_has_a_velocity() {
@@ -4234,13 +4357,14 @@ fn a_thrown_crate_hurts_like_stock() {
         end
         EM.TakeDamageInfo = function(_, d) HURT = HURT + d:GetDamage() end
         PM.TakeDamageInfo = EM.TakeDamageInfo
+        EM.IsRagdoll, EM.GetPhysicsObjectNum = function(e) return BONE ~= nil and I.IDX[e] == 9 end, function(_, n) return "bone " .. n end
         NPC, CRATE, PLAYER = __lemni_ent(7, 1, "npc_citizen"), __lemni_ent(9, 1, "prop_physics"), __lemni_ent(1, 1, "player")
         __lemni_npcfx.shadows[7] = NPC
         -- The speeds of the crate, then of the character, before and after one blow. The normal goes from the crate to the character.
         function blow(who, crate, crate_after, own, own_after)
             HURT = 0
             local a, b, c, d = crate, own, crate_after, own_after
-            __lemni_phys_collide(9, who, 500, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, a[1], a[2], a[3], b[1], b[2], b[3], 0, 0, 0, 0, 0, 0, c[1], c[2], c[3], d[1], d[2], d[3], 0, 0, 0)
+            __lemni_phys_collide(9, who, 500, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, a[1], a[2], a[3], b[1], b[2], b[3], 0, 0, 0, 0, 0, 0, c[1], c[2], c[3], d[1], d[2], d[3], 0, 0, 0, BONE, 0)
             return HURT
         end
         "#,
@@ -4255,6 +4379,12 @@ fn a_thrown_crate_hurts_like_stock() {
     assert_eq!(hurt("1, { 600, 0, 0 }, { 169.2, -26, 117.8 }, { 0, 0, 0 }, { 152, 9.2, -41.6 }"), 50.0, "a player");
     let runs = "{ 0, 0, 0 }, { -300, 0, 0 }, { -900, 0, 0 }, { -400, 0, 0 }";
     assert_eq!(hurt(&format!("7, {runs}")) + hurt(&format!("1, {runs}")), 0.0, "one that runs into it");
+
+    // The chest of a ragdoll: what it loses counts for an NPC and not for a player.
+    e.run::<()>("BONE = 1 CRATE:AddCallback('PhysicsCollide', function(_, data) STRUCK = data.PhysObject end)");
+    let chest = "{ 881, 0, -62 }, { 203, -110, -115 }, { 0, 0, 0 }, { 179, 29, 14 }";
+    assert_eq!((hurt(&format!("1, {chest}")), e.run::<String>("return STRUCK")), (10.0, "bone 1".into()), "a player");
+    assert_eq!(hurt(&format!("7, {chest}")), 50.0, "an NPC");
 }
 
 /// The speeds are those of the stock server: a fifth is left, reflected by the hitbox.

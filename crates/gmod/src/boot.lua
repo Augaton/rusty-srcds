@@ -181,8 +181,10 @@ do
 		end
 	end
 	-- With a function, removes the hooks and timers that run that very function instead of the listed ones.
+	-- Returns how many were removed.
 	function __lemni_quarantine_scan(only)
-		if qn == 0 and not only then return end
+		if qn == 0 and not only then return 0 end
+		local removed = 0
 		local listed, why = blocked, only and ": it froze the server" or ": it crashed or froze the server before (data/rusty_quarantine.txt)"
 		local function blocked(f) if only then return f == only end return listed(f) end
 		local ht = hook and hook.GetTable and hook.GetTable()
@@ -192,6 +194,7 @@ do
 					for name, f in pairs(t) do
 						if blocked(f) then
 							hook.Remove(ev, name)
+							removed = removed + 1
 							MsgN("[Rusty] removed hook " .. tostring(ev) .. " " .. tostring(name) .. " from " .. where(f) .. why)
 						end
 					end
@@ -208,9 +211,11 @@ do
 					local id = byorder[o]
 					MsgN("[Rusty] removed timer " .. tostring(id or "(simple)") .. " from " .. where(f) .. why)
 					if id ~= nil then timer.Remove(id) else fns[o] = nil end
+					removed = removed + 1
 				end
 			end
 		end
+		return removed
 	end
 	function __lemni_quarantine_add(src, first, last)
 		local k = tostring(src) .. "	" .. tostring(first) .. "	" .. tostring(last)
@@ -220,7 +225,7 @@ do
 			if qset_add then qset_add(tostring(src), tonumber(first) or 0, tonumber(last) or 0) end
 		end
 		wrap()
-		__lemni_quarantine_scan()
+		return __lemni_quarantine_scan()
 	end
 	local pre = __lemni_quarantine
 	__lemni_quarantine = nil

@@ -162,6 +162,11 @@ function __lemni_ragdoll_from(ent, force, forcepos, opts)
 	return r
 end
 
+-- It only waits for its removal: on stock neither its Think nor the coroutine of a nextbot runs any more.
+E.becomes_corpse = function(ent)
+	state(ent).corpse = true
+	E.stop_think(ent)
+end
 function EntityMeta:BecomeRagdollOnClient()
 	local i = IDX[self]
 	if not i or i <= 0 or self:IsPlayer() then return false end
@@ -172,8 +177,7 @@ function EntityMeta:BecomeRagdollOnClient()
 	self:SetMoveType(MOVETYPE_NONE or 0)
 	E.setint(i, "prop:m_nRenderFX", kRenderFxRagdoll or 23)
 	E.setint(i, "prop:m_usSolidFlags", bit.bor(num(self, "prop:m_usSolidFlags"), FSOLID_NOT_SOLID or 4))
-	local s = state(self)
-	s.clientragdoll = true
+	E.becomes_corpse(self)
 	local me = self
 	timer.Simple(2, function() if IsValid(me) then me:Remove() end end)
 	return true
@@ -203,7 +207,16 @@ local function become_server_ragdoll(ent, dmg, opts)
 	local r = __lemni_ragdoll_from(ent, force, pos, opts)
 	if IsValid(r) then
 		__lemni_hrun("CreateEntityRagdoll", ent, r)
-		ent:Remove()
+		if opts and opts.linger and IsValid(ent) then
+			-- A nextbot stays a moment, unseen: its scripts go on using it.
+			ent:SetNoDraw(true)
+			ent:SetMoveType(MOVETYPE_NONE or 0)
+			ent:AddSolidFlags(FSOLID_NOT_SOLID or 4)
+			E.becomes_corpse(ent)
+			timer.Simple(0.1, function() if IsValid(ent) then ent:Remove() end end)
+		else
+			ent:Remove()
+		end
 	end
 	return r
 end

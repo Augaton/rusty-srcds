@@ -1492,6 +1492,9 @@ E.think_wait = setmetatable({}, { __mode = "k", __index = function(t, e)
 	t[e] = w
 	return w
 end })
+function E.stop_think(ent)
+	THINK_NEXT[IDX[ent]], E.think_wait[ent] = nil, math.huge
+end
 function __lemni_ent_think(now)
 	local THINK_WEP, THINK_WAIT = E.think_wep, E.think_wait
 	local sn = (E.sweep_n or 0) + 1
@@ -3233,6 +3236,7 @@ local function copy_dmg(d)
 	DF[n] = b
 	return n
 end
+E.copy_dmg = copy_dmg
 
 local DMG_FALL_, DMG_DROWN_, DMG_POISON_, DMG_RADIATION_ = 32, 16384, 131072, 262144
 
@@ -4928,16 +4932,21 @@ function CALLBACKS.run(e, name, ...)
 	end
 end
 
-local function collide_side(self, other, idx, sign, speed, dt, sa, sb, pos, n, ov, tv, oav, tav, onv, tnv, hs)
+-- The physics object of a ragdoll that took part in a shock is the bone that did.
+local function struck_object(e, bone)
+	if not IsValid(e) then return __lemni_null_phys end
+	return bone and bone > 0 and e:GetPhysicsObjectNum(bone) or e:GetPhysicsObject()
+end
+local function collide_side(self, other, idx, sign, speed, dt, sa, sb, pos, n, ov, tv, oav, tav, onv, tnv, hs, bone, other_bone)
 	if idx <= 0 or not IsValid(self) then return false end
 	local t = TABLES[self]
 	local has = SCRIPTED[idx] and t ~= nil and type(rawget(t, "PhysicsCollide")) == "function"
 	local cbt = CALLBACKS[self]
 	local cbs = cbt and cbt.PhysicsCollide
 	if not has and not cbs then return false end
-	local po = self:GetPhysicsObject()
+	local po = struck_object(self, bone)
 	local data = {
-		HitPos = pos, HitEntity = other, HitObject = IsValid(other) and other:GetPhysicsObject() or __lemni_null_phys, PhysObject = po,
+		HitPos = pos, HitEntity = other, HitObject = struck_object(other, other_bone), PhysObject = po,
 		OurOldVelocity = ov, TheirOldVelocity = tv, OurOldAngularVelocity = oav, TheirOldAngularVelocity = tav,
 		OurNewVelocity = onv, TheirNewVelocity = tnv, Speed = speed, DeltaTime = dt, HitNormal = n * sign, HitSpeed = hs * sign,
 		OurSurfaceProps = sa, TheirSurfaceProps = sb,
@@ -4947,14 +4956,14 @@ local function collide_side(self, other, idx, sign, speed, dt, sa, sb, pos, n, o
 	return has
 end
 
-function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
+function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz, bone_a, bone_b)
 	if (a <= 0 or not SCRIPTED[a] and not CALLBACKS[wrap(a)]) and (b <= 0 or not SCRIPTED[b] and not CALLBACKS[wrap(b)]) then return 0 end
 	local ea, eb = a == 0 and game.GetWorld() or wrap(a), b == 0 and game.GetWorld() or wrap(b)
 	local pos, n, hs = Vector(px, py, pz), Vector(nx, ny, nz), Vector(cx, cy, cz)
 	local va, vb, wa, wb, pa, pb = Vector(avx, avy, avz), Vector(bvx, bvy, bvz), Vector(aax, aay, aaz), Vector(bax, bay, baz), Vector(apx, apy, apz), Vector(bpx, bpy, bpz)
 	local mask = 0
-	if collide_side(ea, eb, a, 1, speed, dt, sa, sb, pos, n, va, vb, wa, wb, pa, pb, hs) then mask = mask + 1 end
-	if a ~= b and collide_side(eb, ea, b, -1, speed, dt, sb, sa, pos, n, vb, va, wb, wa, pb, pa, hs) then mask = mask + 2 end
+	if collide_side(ea, eb, a, 1, speed, dt, sa, sb, pos, n, va, vb, wa, wb, pa, pb, hs, bone_a, bone_b) then mask = mask + 1 end
+	if a ~= b and collide_side(eb, ea, b, -1, speed, dt, sb, sa, pos, n, vb, va, wb, wa, pb, pa, hs, bone_b, bone_a) then mask = mask + 2 end
 	return mask
 end
 
