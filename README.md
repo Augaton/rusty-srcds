@@ -146,7 +146,7 @@ These appear in some maps and do nothing yet:
 
 **Speed**
 
-- Stock is still faster at a few things, such as writing to the SQL database. See [the list](benchmark/linux.md#where-stock-is-still-better).
+- Stock is still faster at a few things, such as `file.Write`. See [the list](benchmark/linux.md#where-stock-is-still-better).
 
 ## Documentation
 

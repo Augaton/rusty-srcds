@@ -27,7 +27,7 @@ AMD Ryzen 5 3600X, 32 GB RAM, Debian 13, 4 threads for each server.
 | `ents.FindByClass` | 5.23 us | 4.24 us | 0.80 us |
 | `timer.Simple` | 0.58 us | 0.35 us | 0.25 us |
 
-Stock is still better at some things, such as writing to the SQL database: see [the list](linux.md#where-stock-is-still-better).
+Stock is still better at some things, such as `file.Write`: see [the list](linux.md#where-stock-is-still-better).
 
 ## Summary: Windows, Lemni SRCDS 1.2.0
 
