@@ -83,7 +83,24 @@ local function on_head(st, c)
 	c:SetAngles(A(0, a.y, 0))
 	return a.y
 end
--- A bullet that did not hit the head lets the crab live. One that did, or a blast, kills it too.
+-- A part of a zombie that falls limp, drawn by the clients alone.
+local function limp(st, model, pos)
+	local g = ents.Create("raggib")
+	if not IsValid(g) then return end
+	g:SetModel(model)
+	g:SetOwner(st.e)
+	g:SetPos(pos)
+	g:SetAngles(st.e:GetAngles())
+	g:Spawn()
+	return g
+end
+local function let_fall(g, force)
+	if not g then return end
+	g.__lemni_ragforce = force
+	__lemni_ehidden.BecomeRagdollOnClient(g)
+end
+-- A bullet that did not hit the head lets the crab live. One that did, or a blast, kills it too. Without room around it, it
+-- stays on the head, and this returns true.
 local function release_crab(st, dmg)
 	local t = dmg:GetDamageType()
 	if band(t, DMG_REMOVENORAGDOLL) ~= 0 then return end
@@ -92,19 +109,13 @@ local function release_crab(st, dmg)
 	if not alive and not sniper and band(t, DMG_BLAST) == 0 and not (bullet and (st.wound_part or 0) > 0.25) then return end
 	local e = st.e
 	local spot = e:EyePos() - V(0, 0, TORSO[st.class] and 0 or 16)
-	e:SetBodygroup(1, 0)
 	if not alive then
-		local g = ents.Create("raggib")
-		if not IsValid(g) then return end
-		g:SetModel(DEFS[CRAB[st.class]].model)
-		g:SetOwner(e)
-		g:SetPos(spot)
-		g:SetAngles(e:GetAngles())
-		g:Spawn()
+		local g = limp(st, DEFS[CRAB[st.class]].model, spot)
+		if not g then return end
 		on_head(st, g)
-		if not fits(st, g) then g:Remove() return end
-		g.__lemni_ragforce = dmg:GetDamageForce() * 0.25
-		__lemni_ehidden.BecomeRagdollOnClient(g)
+		if not fits(st, g) then g:Remove() return true end
+		e:SetBodygroup(1, 0)
+		let_fall(g, dmg:GetDamageForce() * 0.25)
 		return
 	end
 	-- It falls, and keeps the flags of the zombie that say how it thinks, sounds and fades.
@@ -112,7 +123,8 @@ local function release_crab(st, dmg)
 	if not c then return end
 	local yaw = on_head(st, c)
 	if yaw then cs.yaw, cs.ideal_yaw = yaw, yaw end
-	if not fits(st, c) then c:Remove() return end
+	if not fits(st, c) then c:Remove() return true end
+	e:SetBodygroup(1, 0)
 	if st.squad then c:SetSquad(st.squad) end
 	c:SetColor(e:GetColor())
 	cs.next_attack = CurTime() + 1
@@ -318,12 +330,56 @@ E.EVENTS = {
 	end,
 }
 
+-- A blast that takes half of its health cuts a zombie: a slow one that still has its crab becomes a torso, alive or not, and any
+-- other that dies of it falls in two halves, one time out of three.
+local HALVES = {
+	npc_zombie = { legs = "models/zombie/classic_legs.mdl", torso = "models/zombie/classic_torso.mdl" },
+	npc_fastzombie = { legs = "models/gibs/fast_zombie_legs.mdl", torso = "models/gibs/fast_zombie_torso.mdl" },
+}
+local function severed(st, dmg)
+	local t = dmg:GetDamageType()
+	return band(t, DMG_BLAST) ~= 0 and band(t, DMG_REMOVENORAGDOLL) == 0 and (st.wound_part or 0) >= 0.5
+end
+-- It goes on without its legs: the same entity, which is now a torso with half of its health.
+local function lose_legs(st, dmg)
+	local e, def, head = st.e, DEFS.npc_zombie_torso, st.e:GetBodygroup(1)
+	let_fall(limp(st, HALVES.npc_zombie.legs, e:GetPos()), dmg:GetDamageForce() * 0.5)
+	N.stop_move(st)
+	st.class, st.def, st.melee, st.eye = "npc_zombie_torso", def, def.melee, def.eye
+	if st.cur and st.cur.task_running then AI.end_task(st) end
+	st.attack, st.cur = nil, nil
+	if e:IsOnFire() then e:Extinguish() end
+	e:SetModel(def.model)
+	e:SetBodygroup(1, head)
+	e:SetPos(e:GetPos() + V(0, 0, 40))
+	st.onground = false
+	if not st.dead then
+		N.apply_hull(st, e)
+		E.model_eye(st)
+		E.setnum(st.idx, "prop:m_vecViewOffset[2]", st.eye)
+		local half = max(1, math.floor(e:GetMaxHealth() / 2))
+		e:SetMaxHealth(half)
+		e:SetHealth(half)
+	end
+	if random(0, 1) == 0 then e:Ignite(Rand(5, 10)) end
+end
+DEFS.npc_zombie.hurt = function(st, dmg) if severed(st, dmg) then lose_legs(st, dmg) end end
+
 __lemni_mapapi.MC.raggib = {}
 for c in pairs(CRAB) do
+	local halves = HALVES[c]
 	DEFS[c].died = function(st, dmg)
-		release_crab(st, dmg)
+		local stays = release_crab(st, dmg)
 		if st.nest then empty_nest(st, dmg) end
 		drop_grenade(st)
+		if not halves or not severed(st, dmg) then return end
+		if stays and c == "npc_zombie" then lose_legs(st, dmg) return end
+		if random(3) > 1 then return end
+		local e, force = st.e, dmg:GetDamageForce()
+		let_fall(limp(st, halves.legs, e:GetPos()), force * 0.5)
+		let_fall(limp(st, halves.torso, e:GetPos() + V(0, 0, 64)), force)
+		e:Remove()
+		return true
 	end
 end
 DEFS.npc_poisonzombie.spawned = nest

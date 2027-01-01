@@ -673,9 +673,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             for stmt in command.split(['\n', ';']) {
                 let first = stmt.split_whitespace().next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
                 if crate::STOCK_CC_BLOCKED.contains(&first.as_str()) {
-                    c.shared.lock().errors += 1;
-                    let st = crate::lua_stack(lua, 2);
-                    c.print_error(&format!("\n{} ConCommand is blocked! ({})\n{}\n", crate::error_tag(&st), first, st));
+                    c.stack_error(lua, &format!("ConCommand is blocked! ({first})"), &crate::lua_stack(lua, 2));
                     return Ok(());
                 }
             }

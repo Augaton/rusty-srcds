@@ -41,7 +41,6 @@ use self::sync::StageSync;
 /// Number of work items claimed at once by a worker.
 const BODY_BATCH: usize = 256;
 const CHUNK_BATCH: usize = 8;
-const JOINT_BATCH: usize = 16;
 
 /// Reference worker count the parallel-vs-serial color split is calibrated for.
 ///

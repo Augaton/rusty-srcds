@@ -17,7 +17,7 @@ use crate::dynamics::{
 };
 use parry::math::SIMD_WIDTH;
 
-use super::{GroupJointRanges, JOINT_BATCH, LAYOUT_REF_WORKERS, StagedIslandSolver};
+use super::{GroupJointRanges, StagedIslandSolver};
 
 impl StagedIslandSolver {
     /// Staged joint init: joints are colored (same-color = body-disjoint); within each parallel
@@ -122,8 +122,8 @@ impl StagedIslandSolver {
             self.joint_overflow_workspace.clear();
             self.staged_group_joint_layout.clear();
 
-            // Calibrated for LAYOUT_REF_WORKERS, NOT the pool size (see that constant's docs).
-            let min_color_joints = JOINT_BATCH * LAYOUT_REF_WORKERS / 2;
+            // One full chunk: a few corpses are worth the wide rows, even on a single thread.
+            let min_color_joints = SIMD_WIDTH;
             let num_groups = self.groups.len();
 
             // Slot -> group-index table; a joint's group is the max group index over its awake
@@ -344,8 +344,8 @@ impl StagedIslandSolver {
         self.joint_chunk_rows.clear();
         self.joint_overflow_workspace.clear();
 
-        // Calibrated for LAYOUT_REF_WORKERS, NOT the pool size (see that constant's docs).
-        let min_color_joints = JOINT_BATCH * LAYOUT_REF_WORKERS / 2;
+        // One full chunk: a few corpses are worth the wide rows, even on a single thread.
+        let min_color_joints = SIMD_WIDTH;
 
         // Pass 1 (SIMD): parallel colors -> SIMD chunk lanes, cut at row-signature boundaries
         // (stable sort keeps in-color order deterministic); ineligible joints fall back to the

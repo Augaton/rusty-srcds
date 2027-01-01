@@ -325,7 +325,7 @@ fn tables_that_contain_themselves() {
     assert_eq!(e.run::<String>(r#"return util.TableToJSON({ [1] = "a", [3] = "c" })"#), r#"{"1":"a","3":"c"}"#);
     let back: Vec<String> = e.run(
         r#"local t = util.JSONToTable('{"1":"x","v":"[1 2 3]","a":"{4 5 6}","s":"[1 2]","+2":"y"}')
-        return { t[1], tostring(isvector(t.v) and t.v == Vector(1, 2, 3)), tostring(isangle(t.a) and t.a == Angle(4, 5, 6)), t.s, t["+2"], util.JSONToTable('["[1 2 3]"]', false, true)[1] }"#,
+        return { t[1], tostring(isvector(t.v) and t.v == Vector(1, 2, 3)), tostring(isangle(t.a) and t.a == Angle(4, 5, 6)), t.s, t[2], util.JSONToTable('["[1 2 3]"]', false, true)[1] }"#,
     );
     assert_eq!(back, ["x", "true", "true", "[1 2]", "y", "[1 2 3]"]);
 }
@@ -924,6 +924,151 @@ fn an_absurd_shot_bias_does_not_hang_the_server() {
         let off: f64 = e.run(&format!("BIAS = {bias} local d = I.E.apply_spread(Vector(1, 0, 0), 0.1, 0.5) return d:Distance(Vector(1, 0, 0))"));
         assert!(off <= 0.1001, "{bias}: {off}");
     }
+}
+
+/// The dupe of a player may hold any number: as the index of a bone or of a slot, NaN is out of range, not an error.
+#[test]
+fn an_index_that_is_no_number_is_out_of_range() {
+    let _alone = alone();
+    let e = npc_env("npc_nan");
+    e.run::<()>(
+        r#"
+        local nan = 0 / 0
+        assert(NPC:GetPhysicsObjectNum(nan) == nil)
+        NPC:ManipulateBoneScale(nan, Vector(1, 1, 1))
+        NPC:ManipulateBonePosition(nan, Vector(1, 1, 1))
+        NPC:SetFlexWeight(nan, 1)
+        NPC:SetLayerWeight(nan, 1)
+        assert(not IsValid(Entity(nan)))
+        "#,
+    );
+}
+
+/// Stock raises an error in a method of an entity that is gone, and addons count on it to stop there. Our own code calls
+/// these methods without looking, and a few methods answer for any entity.
+#[test]
+fn a_method_of_an_entity_that_is_gone_raises_an_error() {
+    let _alone = alone();
+    let e = env("gone", cvar::Registry::new());
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("ENT", wrap.call::<mlua::Value>((300, 1, "prop_physics")).unwrap()).unwrap();
+    e.rt.lua.globals().set("NEXT", wrap.call::<mlua::Value>((300, 2, "prop_physics")).unwrap()).unwrap();
+    gmod::iload(&e.rt.lua, "function FROM_OURS(e) local p = e:GetPos() return p end function ENDS_WITH(e) return e:GetPos() end", "=lemni_test").exec().unwrap();
+    e.run::<()>(
+        r#"
+        local function fails(f, why)
+            local ok, err = pcall(f)
+            assert(not ok and err:find(why, 1, true), tostring(err))
+        end
+        for _, e in ipairs({ NULL, ENT }) do
+            assert(e:EntIndex() == 0 and not e:IsValid() and not e:IsPlayer() and e == NULL)
+            fails(function() e:GetPos() end, "Tried to use a NULL entity!")
+            fails(function() e:SetAngles(5) end, "Tried to use a NULL entity!")
+            fails(function() local get = FindMetaTable("Entity").GetPos get(e) end, "Tried to use a NULL entity!")
+            fails(function() local function last() return e:GetPos() end local p = last() end, "Tried to use a NULL entity!")
+        end
+        -- The entity that took the number is another one.
+        assert(NEXT:EntIndex() == 300 and tostring(ENT) == "[NULL Entity]")
+        fails(function() FindMetaTable("PhysObj").Wake(NULL) end, "PhysObj expected")
+        local E = FindMetaTable("Entity")
+        assert(E.IsValid(nil) == false and E.EntIndex(nil) == 0 and E.IsWorld(nil) == false)
+        assert(FROM_OURS(NULL) == Vector(0, 0, 0))
+        util.ENDS_WITH = ENDS_WITH
+        local p = util.ENDS_WITH(NULL)
+        assert(p == Vector(0, 0, 0))
+        "#,
+    );
+}
+
+/// Addons that send the errors of a server elsewhere listen to this hook.
+#[test]
+fn errors_reach_the_hook_on_lua_error() {
+    let _alone = alone();
+    let e = env("on_lua_error", cvar::Registry::new());
+    e.run::<()>(
+        r##"
+        hook = { GetTable = function() return { OnLuaError = { x = true } } end }
+        function hook.Call(name, gm, ...) GOT = { name, n = select("#", ...), ... } if BAD then BAD = BAD + 1 error("bad hook") end end
+        "##,
+    );
+    e.rt.run_chunk("addons/some_addon/lua/a.lua", "local function f() error('oops') end f()");
+    e.run::<()>(
+        r##"
+        assert(GOT[1] == "OnLuaError" and GOT.n == 5 and GOT[3] == "server" and GOT[5] == "some_addon" and GOT[6] == "0")
+        assert(GOT[2] == "addons/some_addon/lua/a.lua:1: oops", GOT[2])
+        local s = GOT[4]
+        assert(s[1].Function == "error" and s[1].File == "[C]" and s[1].Line == -1)
+        assert(s[2].Function == "f" and s[2].File == "addons/some_addon/lua/a.lua" and s[2].Line == 1)
+        ErrorNoHalt("a", 5, "\n")
+        assert(GOT[2] == "a5\n" and GOT.n == 3)
+        GOT, BAD = nil, 0
+        ErrorNoHaltWithStack("b")
+        assert(GOT[2] == "b" and BAD == 1)
+        umsg.Start("x") umsg.Start("y")
+        assert(GOT[2] == "umsg.Start: Starting new message without ending the old one!")
+        umsg.End()
+        "##,
+    );
+}
+
+/// A player who types "nan" where an addon expects an amount would pass its checks: NaN is neither too small nor too big.
+#[test]
+fn nan_and_inf_are_words_not_numbers() {
+    let _alone = alone();
+    let e = env("words", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        for _, s in ipairs({ "nan", "-nan", "NaN", "inf", "+inf", "-INF", "infinity" }) do
+            assert(tonumber(s) == nil, s)
+            assert(not pcall(function() return s + 1 end), s)
+        end
+        assert(tonumber("1e400") == 1 / 0 and tonumber(" 0x10 ") == 16 and tonumber("-5.5") == -5.5)
+        "#,
+    );
+}
+
+/// Read on the stock server.
+#[test]
+fn texts_become_numbers_as_on_stock() {
+    let _alone = alone();
+    let e = env("texts", cvar::Registry::new());
+    e.run::<()>(
+        r#"
+        for s, n in pairs({ ["0x10"] = 16, [" 5"] = 5, ["+5"] = 5, [".5"] = 0.5, ["5."] = 5, ["00012"] = 12, ["-inf"] = -1 / 0, ["1e400"] = 1 / 0 }) do
+            assert(util.JSONToTable('{"' .. s .. '":"a"}')[n] == "a", s)
+            local t = util.KeyValuesToTable('"a" { "' .. s .. '" "b" "x" "' .. s .. '" }')
+            assert(t[n] == "b" and t.x == n, s)
+        end
+        for _, s in ipairs({ "nan", "5 ", "5x", "1,5", "0x", "0x+5" }) do
+            assert(util.JSONToTable('{"' .. s .. '":"a"}')[s] == "a", s)
+            assert(util.KeyValuesToTable('"a" { "' .. s .. '" "b" }')[s] == "b", s)
+        end
+        for s, v in pairs({ ["1 2 3"] = Vector(1, 2, 3), [" -1 .5 3x"] = Vector(-1, 0.5, 3), ["5x 1 2"] = Vector(), ["1 2"] = Vector(), ["nan 1 2"] = Vector(), [""] = Vector() }) do
+            assert(Vector(s) == v, s)
+        end
+        local c = CreateConVar("t_int", "1e400")
+        for s, n in pairs({ ["1e400"] = -2147483648, ["-1e20"] = -2147483648, ["2147483648"] = -2147483648, ["-5.7"] = -5, ["12.9"] = 12 }) do
+            c:SetString(s)
+            assert(c:GetInt() == n, s)
+        end
+        "#,
+    );
+}
+
+/// The patterns that stock refuses. Addons test the answer with `if files then`.
+#[test]
+fn file_find_returns_nothing_for_a_pattern_out_of_the_game() {
+    let _alone = alone();
+    let e = env("find", cvar::Registry::new());
+    e.run::<()>(
+        r##"
+        for _, p in ipairs({ "../*", "a/../b/*", "/etc/*", "c:/*", "a\nb*", "./*", "a?", 'a"*', string.rep("a", 260) }) do
+            for _, id in ipairs({ "GAME", "LUA", "DATA" }) do assert(file.Find(p, id) == nil, p) end
+        end
+        for _, p in ipairs({ "nope/*", "nope/", "é*", string.rep("a", 259) }) do assert(#file.Find(p, "GAME") == 0, p) end
+        assert(Material("") == nil)
+        "##,
+    );
 }
 
 /// With `rusty_entity_hibernation`, an NPC far from the players thinks once per interval, but only while nothing happens
@@ -2111,6 +2256,147 @@ fn zombies_release_their_headcrab() {
     ] {
         assert_eq!(e.run::<String>(&format!("return LEAVES({code})")), want, "{code}");
     }
+}
+
+/// A blast that takes half of its health cuts a zombie in two: a slow one that lives, or whose crab had no room to fall, always
+/// loses its legs. One dead zombie out of three falls in two halves. Nothing else cuts it.
+#[test]
+fn blasts_cut_zombies_in_two() {
+    let _alone = alone();
+    let e = npc_env("npc_halves");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        function CurTime() return 100 end
+        for _, name in ipairs({ "SetBodygroup", "SetOwner", "SetPos", "SetAngles", "Spawn", "Ignite", "SetMaxHealth", "SetHealth" }) do M[name] = function() end end
+        M.LookupAttachment, M.GetBodygroup, M.GetMaxHealth, M.GetAngles, M.IsOnFire = function() return 0 end, function() return 1 end, function() return 50 end, function() return Angle(0, 0, 0) end, function() return false end
+        M.SetModel, M.Remove = function(e, m) if e == NPC then TORSO = true end end, function(e) if e == NPC then GONE = true end end
+        function HIDDEN_API.BecomeRagdollOnClient() PARTS = PARTS + 1 end
+        function util.TraceHull() return { Hit = NARROW } end
+        function ents.Create() return B end
+        N.stop_move, N.apply_hull = function() end, function() end
+        local function blast(class, kind, part, f)
+            TORSO, GONE, PARTS = false, false, 0
+            local st, d = PUT(NPC, class, 0, 0, { wound_part = part }), DamageInfo()
+            d:SetDamageType(kind)
+            f(N.DEFS[class], st, d)
+            return st
+        end
+        -- Of 4000 dead: how many hundreds end as a torso, and how many as two halves.
+        function SHARES(class, kind, part, narrow)
+            NARROW = narrow or false
+            local torsos, cut = 0, 0
+            for _ = 1, 4000 do
+                blast(class, kind, part, function(def, st, d) st.dead = true def.died(st, d) end)
+                if TORSO then torsos = torsos + 1 elseif GONE and PARTS >= 2 then cut = cut + 1 end
+            end
+            return math.floor(torsos / 100 + 0.5), math.floor(cut / 100 + 0.5)
+        end
+        function LIVES(kind, part) return blast("npc_zombie", kind, part, function(def, st, d) def.hurt(st, d) end).class end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_zombie', 64, 0.5", (0, 13)), ("'npc_zombie', 64, 0.5, true", (40, 0)), ("'npc_fastzombie', 64, 1", (0, 13)), ("'npc_fastzombie', 64, 1, true", (0, 13)), ("'npc_zombie', 64, 0.4", (0, 0)), ("'npc_zombie', 2, 1", (0, 0)), ("'npc_zombine', 64, 1", (0, 0)),
+        ("'npc_zombie', 4194368, 1", (0, 0)),
+    ] {
+        let got: (i64, i64) = e.run(&format!("return SHARES({code})"));
+        assert!((got.0 - want.0).abs() <= 1 && (got.1 - want.1).abs() <= 1 && (got.0 == 0) == (want.0 == 0) && (got.1 == 0) == (want.1 == 0), "{code}: {got:?} instead of {want:?}");
+    }
+    assert_eq!(e.run::<(String, String, String)>("return LIVES(64, 0.5), LIVES(64, 0.4), LIVES(2, 1)"), ("npc_zombie_torso".into(), "npc_zombie".into(), "npc_zombie".into()));
+}
+
+/// Who bursts when it dies, and who leaves a body. A worker always does, an antlion when a blast or far too much damage kills it,
+/// a manhack half of the time. What dissolves stays whole.
+#[test]
+fn some_npcs_burst_when_they_die() {
+    let _alone = alone();
+    let e = npc_env("npc_bursts");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        for _, name in ipairs({ "Remove", "GibBreakClient" }) do M[name] = function() end end
+        function VectorRand() return Vector(1, 0, 0) end
+        M.WaterLevel, M.GetAngles, M.HasSpawnFlags, M.Health = function() return 0 end, function() return Angle(0, 0, 0) end, function() return true end, function() return HP end
+        function I.break_server() return {} end
+        function ents.Create() return NULL end
+        function I.E.blast(d, _, radius, spared) POISON = d:GetDamage() .. " at " .. radius .. (spared == NPC and " but itself" or "") end
+        -- How many of 200 burst.
+        function BURSTS(class, kind, hp)
+            HP = hp
+            local n = 0
+            for _ = 1, 200 do
+                local d = DamageInfo()
+                d:SetDamageType(kind)
+                if N.DEFS[class].died(PUT(NPC, class), d) then n = n + 1 end
+            end
+            return n
+        end
+        "#,
+    );
+    for (code, low, high) in [
+        ("'npc_antlion', 2, -5", 0, 0), ("'npc_antlion', 2, -25", 200, 200), ("'npc_antlion', 64, 0", 200, 200), ("'npc_antlion', 8192, 0", 200, 200), ("'npc_antlion', 4160, -100", 0, 0),
+        ("'npc_antlion', 67108864, -100", 0, 0), ("'npc_antlion_worker', 2, 0", 200, 200), ("'npc_antlion_worker', 67108864, -100", 0, 0), ("'npc_manhack', 128, 0", 200, 200),
+        ("'npc_manhack', 64, 0", 200, 200), ("'npc_manhack', 2, 0", 60, 140), ("'npc_cscanner', 67108864, 0", 200, 200), ("'npc_barnacle', 2, 0", 0, 0),
+    ] {
+        let n: i64 = e.run(&format!("return BURSTS({code})"));
+        assert!((low..=high).contains(&n), "{code}: {n}");
+    }
+    assert_eq!(e.run::<String>("return POISON"), "50 at 160 but itself");
+}
+
+/// What dies of DMG_DISSOLVE dissolves with its weapon, by electricity (type 1) when the damage has DMG_SHOCK too. Workers and
+/// guards do not.
+#[test]
+fn npcs_dissolve_when_they_die_of_it() {
+    let _alone = alone();
+    let e = npc_env("npc_dissolve");
+    e.run::<()>(
+        r#"
+        local M = __lemni_metas.Entity
+        function CurTime() return 100 end
+        for _, name in ipairs({ "SetOwner", "SetPos", "SetAngles", "SetCollisionGroup", "SetSolid", "RemoveSolidFlags", "SetMoveType" }) do M[name] = function() end end
+        M.HasSpawnFlags, M.GetPhysicsObject, M.GetModel = function() return false end, function() return NULL end, function() return "models/x.mdl" end
+        M.Remove = function(e) if e == NPC then OUT = OUT .. "removed " end end
+        M.BecomeRagdollOnClient = function() OUT = OUT .. "client " end
+        M.Dissolve = function(e, kind) OUT = OUT .. (e == NPC and "body" or e == A and "weapon" or "corpse") .. kind .. " " end
+        HIDDEN_API.BecomeRagdollOnClient = M.BecomeRagdollOnClient
+        HIDDEN_API.Dissolve = M.Dissolve
+        function DIES(class, kind, server)
+            OUT = ""
+            I.state(NPC).serverrag = server
+            local d = DamageInfo()
+            d:SetDamageType(kind)
+            N.die(PUT(NPC, class, 0, 0, { weapon = class == "npc_combine_s" and A or nil, vel = Vector(0, 0, 0) }), d)
+            return OUT
+        end
+        "#,
+    );
+    for (code, want) in [
+        ("'npc_combine_s', 2", "client "), ("'npc_combine_s', 67108864", "weapon0 client body0 "), ("'npc_antlionguard', 67108864", "client "), ("'npc_citizen', 4194306", "removed "),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return DIES({code})")), want, "{code}");
+    }
+}
+
+/// The pieces of a model come from the whole text of its .phy file, of which scripts only get the first 4096 bytes.
+#[test]
+fn the_text_of_a_collision_file_is_read_to_its_end() {
+    let _alone = alone();
+    let dir = std::env::temp_dir().join(format!("lemni_phy_text_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    let mut phy: Vec<u8> = [16i32, 0, 1, 0, 4].iter().flat_map(|v| v.to_le_bytes()).collect();
+    phy.extend([0; 4]);
+    phy.extend(b"solid { \"index\" \"0\" }\n".repeat(400));
+    phy.extend(b"break { \"ragdoll\" \"Gibs\\Last\" \"fadetime\" \"7\" }\0rest");
+    std::fs::write(dir.join("models/pieces.phy"), phy).unwrap();
+    let files = vfs::Vfs::new();
+    files.mount_dir("pieces", vfs::Tag::Base, &dir).unwrap();
+    let e = env_with("phy_text", cvar::Registry::new(), Arc::new(files));
+    let text: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_phy_text").unwrap();
+    let got: String = text.call("models/Pieces.mdl").unwrap();
+    assert!(got.len() > 4096 && got.ends_with("\"7\" }"), "{}", &got[got.len() - 40..]);
+    assert!(text.call::<Option<String>>("models/none.mdl").unwrap().is_none());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A poison zombie lets a headcrab leap off its back at an enemy next to it and throws it farther away, up to 800 units, as long
@@ -3793,6 +4079,29 @@ fn a_nextbot_has_no_body_of_its_own() {
     assert_eq!(character("5, {}"), [50000.0, 0.0], "a body that nothing moves");
     assert_eq!(character("6, { true, false }"), [85.0, 1.0]);
     assert_eq!(character("7"), [70.0, 1.0], "an NPC weighs what its model says");
+}
+
+/// Without its locomotion, the methods of a nextbot and those of an entity called one another for good.
+#[test]
+fn a_nextbot_without_locomotion_has_a_velocity() {
+    let _alone = alone();
+    let e = env("nextbot_loco", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_ent", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    let v = e.run::<Vec<f64>>(
+        r#"
+        local I, EM, n = __lemni_int, __lemni_metas.Entity, 0
+        I.E.serial = function() return 1 end
+        EM.IsNextBot = function() n = n + 1 if n > 50 then error("it goes round in circles") end return true end
+        local e = __lemni_ent(4, 1, "nextbot")
+        e:SetVelocity(Vector(1, 2, 3))
+        local v = e:GetVelocity()
+        return { v.x, v.y, v.z }
+        "#,
+    );
+    assert_eq!(v.len(), 3);
 }
 
 /// Read on the stock server: a new model gives its box, times the scale, and nothing else resizes an NPC that has spawned.

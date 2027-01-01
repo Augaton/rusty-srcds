@@ -312,21 +312,23 @@ __lemni_ismatrix = ismat
 local function V(x, y, z) return (vct(x or 0, y or 0, z or 0)) end
 local function A(p, y, r) return (act(p or 0, y or 0, r or 0)) end
 
+-- As on stock, a text gives its three numbers or nothing. What follows the third one does not count.
+local function three(s)
+	local a, b, c = s:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
+	a, b, c = tonumber(a), tonumber(b), tonumber(c) or c and tonumber(c:match("^[-+]?%d*%.?%d*"))
+	if a and b and c then return a, b, c end
+	return 0, 0, 0
+end
+
 function Vector(x, y, z)
 	if rawtype(x) == "cdata" and isvec(x) then return (vct(x.x, x.y, x.z)) end
-	if rawtype(x) == "string" then
-		local a, b, c = x:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
-		return (vct(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0))
-	end
+	if rawtype(x) == "string" then return (vct(three(x))) end
 	return (vct(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0))
 end
 
 function Angle(p, y, r)
 	if rawtype(p) == "cdata" and isang(p) then return (act(p.p, p.y, p.r)) end
-	if rawtype(p) == "string" then
-		local a, b, c = p:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
-		return (act(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0))
-	end
+	if rawtype(p) == "string" then return (act(three(p))) end
 	return (act(tonumber(p) or 0, tonumber(y) or 0, tonumber(r) or 0))
 end
 

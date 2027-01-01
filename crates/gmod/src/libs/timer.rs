@@ -510,10 +510,15 @@ const ERR_FN: &std::ffi::CStr = c"lemni_timer_error_fn";
 unsafe extern "C-unwind" fn traceback(l: *mut mlua::ffi::lua_State) -> std::os::raw::c_int {
     use mlua::ffi;
     // An error that comes from Rust travels as an object with its own trace.
-    if ffi::lua_type(l, 1) != ffi::LUA_TUSERDATA {
-        let s = ffi::luaL_tolstring(l, 1, std::ptr::null_mut());
-        ffi::luaL_traceback(l, l, s, 1);
-    }
+    let s = match ffi::lua_type(l, 1) {
+        ffi::LUA_TUSERDATA => return 1,
+        ffi::LUA_TNIL => c"Nil was passed as the error message!".as_ptr(),
+        ffi::LUA_TTABLE => c"error object is a table value".as_ptr(),
+        ffi::LUA_TFUNCTION => c"error object is a function value".as_ptr(),
+        ffi::LUA_TBOOLEAN => c"error object is a boolean value".as_ptr(),
+        _ => ffi::luaL_tolstring(l, 1, std::ptr::null_mut()),
+    };
+    ffi::luaL_traceback(l, l, s, 1);
     1
 }
 
@@ -627,6 +632,7 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<Arc<str>
                 None => c.print_error(&format!("\n{tag} {msg}\nTimer Failed! [Simple]{at}\n")),
             }
             c.shared.lock().errors += 1;
+            c.tell_error(lua, &e);
         }
     }
 }

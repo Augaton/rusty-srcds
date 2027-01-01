@@ -196,6 +196,7 @@ rawset(_G, "rusty", L)
 rawset(_G, "lemni", L)
 do
 	local EM = __lemni_metas.Entity
+	local isself, argerr = __lemni_isself or IsEntity, __lemni_argerr
 	local function fold(name, keys, test)
 		local m = __lemni_metas[name]
 		if not m then return end
@@ -203,7 +204,12 @@ do
 			local f, base = rawget(m, k), rawget(EM, k)
 			if f ~= nil and base ~= nil then
 				rawset(m, k, nil)
-				EM[k] = function(self, ...) if test(self) then return f(self, ...) end return base(self, ...) end
+				EM[k] = function(...)
+					local self = ...
+					if not isself(self) then argerr(1, "Entity", self, select("#", ...) >= 1, 2) end
+					if test(self) then return f(...) end
+					return base(...)
+				end
 			end
 		end
 	end

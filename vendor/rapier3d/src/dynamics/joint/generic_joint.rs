@@ -342,9 +342,10 @@ impl GenericJoint {
     /// Can this joint use SIMD-accelerated constraint formulations?
     ///
     /// Locked axes and uncoupled limits have wide row formulations, as does the
-    /// 2D angular motor (the workhorse of ragdoll joints); linear motors, 3D
-    /// motors and coupled limit rows don't (yet) and fall back to the scalar
-    /// path.
+    /// 2D angular motor (the workhorse of ragdoll joints) and, in 3D, the
+    /// uncoupled angular motors that only hold a velocity (joint friction);
+    /// the other motors and coupled limit rows don't (yet) and fall back to
+    /// the scalar path.
     #[cfg(feature = "alloc")]
     pub(crate) fn supports_simd_constraints(&self) -> bool {
         #[cfg(feature = "dim2")]
@@ -352,7 +353,15 @@ impl GenericJoint {
             (self.motor_axes.bits() & !self.locked_axes.bits() & JointAxesMask::LIN_AXES.bits())
                 == 0;
         #[cfg(feature = "dim3")]
-        let motors_ok = (self.motor_axes.bits() & !self.locked_axes.bits()) == 0;
+        let motors_ok = {
+            let motors = self.motor_axes & !self.locked_axes;
+            (motors & (JointAxesMask::LIN_AXES | self.coupled_axes)).is_empty()
+                && (crate::math::DIM..crate::math::SPATIAL_DIM).all(|i| {
+                    let m = &self.motors[i];
+                    motors.bits() & (1 << i) == 0
+                        || (m.stiffness == 0.0 && m.model == crate::dynamics::MotorModel::ForceBased)
+                })
+        };
         motors_ok && (self.limit_axes & self.coupled_axes).is_empty()
     }
 
@@ -374,7 +383,8 @@ impl GenericJoint {
         }
         #[cfg(feature = "dim3")]
         {
-            locked | (limits << 8)
+            let motors = (self.motor_axes.bits() & !self.locked_axes.bits()) as u32;
+            locked | (limits << 8) | (motors << 16)
         }
     }
 

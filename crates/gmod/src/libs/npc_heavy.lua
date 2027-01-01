@@ -510,6 +510,102 @@ local function gibs(st, models, speed)
 	end
 end
 
+-- The NPCs that burst, and the pieces that they leave.
+do
+	-- The pieces that the model lists, each away from the middle at `speed` on top of `vel`.
+	local function break_up(st, pos, vel, speed, spin)
+		local turn = VectorRand() * spin
+		for _, g in ipairs(I.break_server(st.e, nil, pos)) do
+			local v = vel + VectorRand():GetNormalized() * speed
+			for n = 0, g:GetPhysicsObjectCount() - 1 do
+				local ph = g:GetPhysicsObjectNum(n)
+				if IsValid(ph) then ph:SetVelocity(v) ph:AddAngleVelocity(turn) end
+			end
+		end
+	end
+	-- CGib::SpawnSpecificGibs: pieces from anywhere in its box, upwards, and faster when the blow was far too strong.
+	local function throw_gibs(st, models, slow, fast)
+		local e, mins, maxs = st.e, st.mins, st.maxs
+		local hp = e:Health()
+		local k = hp > -50 and 0.7 or hp > -200 and 2 or 3
+		for _, m in ipairs(models) do
+			local g = ents.Create("gib")
+			if IsValid(g) then
+				g:SetModel("models/gibs/" .. m .. ".mdl")
+				g:SetPos(e:GetPos() + V(mins.x + random() * (maxs.x - mins.x), mins.y + random() * (maxs.y - mins.y), mins.z + random() * (maxs.z - mins.z)))
+				g:SetAngles(e:GetAngles())
+				g:Spawn()
+				g:PhysicsInit(6)
+				g:SetCollisionGroup(1)
+				local ph = g:GetPhysicsObject()
+				if IsValid(ph) then
+					ph:SetVelocity(V(random() * 0.5 - 0.25, random() * 0.5 - 0.25, 0.75 + random() * 0.5) * (slow + random() * (fast - slow)) * k)
+					ph:AddAngleVelocity(VectorRand() * 300)
+				end
+				SafeRemoveEntityDelayed(g, 25)
+			end
+		end
+	end
+	local function gone(st) st.e:Remove() return true end
+
+	-- An antlion bursts when an explosion kills it, or when a blow takes far more than it had left.
+	local WHOLE = bor(DMG_NEVERGIB, DMG_DISSOLVE)
+	DEFS.npc_antlion.died = function(st, dmg)
+		local t = dmg:GetDamageType()
+		if band(t, WHOLE) ~= 0 or band(t, bor(DMG_BLAST, 8192)) == 0 and st.e:Health() >= -20 then return false end -- DMG_ALWAYSGIB
+		ParticleEffect("AntlionGib", N.center_of(st.e), Angle(0, 0, 0))
+		st.e:GibBreakClient(V(0, 0, 0))
+		return gone(st)
+	end
+	-- A worker always does, and its poison hurts all around.
+	DEFS.npc_antlion_worker.undissolved, DEFS.npc_antlionguard.undissolved = true, true
+	DEFS.npc_antlion_worker.died = function(st, dmg)
+		if band(dmg:GetDamageType(), WHOLE) ~= 0 then return false end
+		local e = st.e
+		if e:WaterLevel() < 2 then
+			local d = __lemni_newdmg()
+			d:SetDamage(setting("sk_antlion_worker_burst_damage", 50))
+			d:SetDamageType(134348800) -- DMG_BLAST_SURFACE, DMG_POISON
+			d:SetAttacker(e)
+			d:SetInflictor(e)
+			E.blast(d, e:GetPos(), setting("sk_antlion_worker_burst_radius", 160), e)
+			ParticleEffect("antlion_gib_02", N.center_of(e), e:GetAngles())
+		end
+		break_up(st, N.eye_of(st), V(0, 0, 150), 250, 150)
+		return gone(st)
+	end
+	-- A club, a crash or a blast shatters a manhack; anything else does half of the time, and the rest leaves it whole.
+	DEFS.npc_manhack.died = function(st, dmg)
+		local t, by = dmg:GetDamageType(), dmg:GetAttacker()
+		if band(t, bor(DMG_CLUB, DMG_CRUSH, DMG_BLAST)) == 0 and random(0, 1) == 0 then return false end
+		local pos, clubbed = st.e:GetPos(), band(t, DMG_CLUB) ~= 0 and IsValid(by)
+		local vel = clubbed and (pos - by:WorldSpaceCenter()):GetNormalized() * 150 or st.e:GetVelocity()
+		break_up(st, pos, vel, 60, clubbed and 2000 or 500)
+		return gone(st)
+	end
+	local function scanner(pieces)
+		return function(st)
+			local e = st.e
+			throw_gibs(st, pieces, 250, 500)
+			if random() < 0.3 and not e:HasSpawnFlags(8192) then
+				local cell = ents.Create("item_battery")
+				if IsValid(cell) then cell:SetPos(e:GetPos()) cell:Spawn() end
+			end
+			explosion(N.center_of(e))
+			return gone(st)
+		end
+	end
+	DEFS.npc_cscanner.died = scanner({ "scanner_gib01", "scanner_gib02", "scanner_gib04", "scanner_gib05" })
+	DEFS.npc_clawscanner.died = scanner({ "shield_scanner_gib1", "shield_scanner_gib2", "shield_scanner_gib3", "shield_scanner_gib4", "shield_scanner_gib5", "shield_scanner_gib6" })
+	-- What a barnacle ate falls with it.
+	DEFS.npc_barnacle.died = function(st)
+		local bones = {}
+		for _, b in ipairs({ "hgibs", "hgibs_rib", "hgibs_spine" }) do if random(0, 1) == 1 then bones[#bones + 1] = b end end
+		throw_gibs(st, bones[1] and bones or { "hgibs" }, 10, 50)
+		return false
+	end
+end
+
 -- Looping sounds: { file, level, volume if it plays from the start }. npc.lua stops `loopsnd` when the NPC goes.
 local function loops(st, list)
 	local on = {}

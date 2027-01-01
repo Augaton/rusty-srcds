@@ -172,9 +172,8 @@ pub struct JointConstraintBuilderSimd {
     /// the lanes (guaranteed by the row-signature grouping).
     limit_axes: u8,
     /// Motorized axes (`motor_axes & !locked_axes`), identical across the
-    /// lanes. Only the 2D angular motor has a wide row (see
+    /// lanes. Only the angular motors have a wide row (see
     /// `GenericJoint::supports_simd_constraints`).
-    #[cfg(feature = "dim2")]
     motor_axes: u8,
     /// The 2D angular motor's per-lane parameters (model shared per chunk via
     /// the row signature).
@@ -193,6 +192,9 @@ pub struct JointConstraintBuilderSimd {
     /// Like `prev_dof_impulses`, for the 2D angular motor row.
     #[cfg(feature = "dim2")]
     prev_motor_impulse: SimdReal,
+    /// The angular motors of each axis, which only hold a velocity in 3D (unset axes are zero).
+    #[cfg(feature = "dim3")]
+    motors: [WideMotor; ANG_DIM],
     /// Per-axis `[min, max]` limits of the limited linear axes (unset axes are zero).
     /// The angular axes go through `ang_limits`.
     limits: [[SimdReal; 2]; DIM],
@@ -214,6 +216,29 @@ pub struct JointConstraintBuilderSimd {
     ii1: <SimdReal as ScalarType>::AngInertia,
     im2: <SimdReal as ScalarType>::Vector,
     ii2: <SimdReal as ScalarType>::AngInertia,
+}
+
+/// A motor with no stiffness, one SIMD lane per joint.
+#[cfg(feature = "dim3")]
+#[derive(Copy, Clone)]
+struct WideMotor {
+    damping: SimdReal,
+    target_vel: SimdReal,
+    max_force: SimdReal,
+    /// Like `JointConstraintBuilderSimd::prev_dof_impulses`.
+    prev_impulse: SimdReal,
+}
+
+#[cfg(feature = "dim3")]
+impl WideMotor {
+    fn gather(motor: [&crate::dynamics::JointMotor; SIMD_WIDTH]) -> Self {
+        Self {
+            damping: array![|ii| motor[ii].damping].into(),
+            target_vel: array![|ii| motor[ii].target_vel].into(),
+            max_force: array![|ii| motor[ii].max_force].into(),
+            prev_impulse: array![|ii| motor[ii].impulse].into(),
+        }
+    }
 }
 
 impl JointConstraintBuilderSimd {
@@ -273,7 +298,6 @@ impl JointConstraintBuilderSimd {
             local_frame2,
             locked_axes,
             limit_axes,
-            #[cfg(feature = "dim2")]
             motor_axes: joint[0].data.motor_axes.bits() & !locked_axes,
             #[cfg(feature = "dim2")]
             motor_model: ang_motor(0).model,
@@ -289,6 +313,10 @@ impl JointConstraintBuilderSimd {
             motor_max_force: array![|ii| ang_motor(ii).max_force].into(),
             #[cfg(feature = "dim2")]
             prev_motor_impulse: array![|ii| ang_motor(ii).impulse].into(),
+            #[cfg(feature = "dim3")]
+            motors: core::array::from_fn(|ang_axis| {
+                WideMotor::gather(array![|ii| &joint[ii].data.motors[DIM + ang_axis]])
+            }),
             limits: core::array::from_fn(|axis| {
                 if limit_axes & (1 << axis) != 0 {
                     [
@@ -356,6 +384,11 @@ impl JointConstraintBuilderSimd {
         {
             self.prev_motor_impulse =
                 array![|ii| joint[ii].data.motors[crate::math::DIM].impulse].into();
+        }
+        #[cfg(feature = "dim3")]
+        for (ang_axis, motor) in self.motors.iter_mut().enumerate() {
+            motor.prev_impulse =
+                array![|ii| joint[ii].data.motors[DIM + ang_axis].impulse].into();
         }
     }
 
@@ -426,7 +459,7 @@ impl JointConstraintBuilderSimd {
         // per-lane motor data (`MotorModel::combine_coefficients` +
         // `JointMotor::motor_params`, wide).
         #[cfg(feature = "dim2")]
-        let ang_motor_params = (self.motor_axes & (1 << DIM) != 0).then(|| {
+        let ang_motor_params = [(self.motor_axes & (1 << DIM) != 0).then(|| {
             use crate::dynamics::MotorModel;
             let dt = SimdReal::splat(params.dt);
             let zero = SimdReal::splat(0.0);
@@ -451,18 +484,33 @@ impl JointConstraintBuilderSimd {
                     self.motor_max_force * dt
                 },
             }
-        });
+        })];
         #[cfg(feature = "dim3")]
-        let ang_motor_params: Option<MotorParameters<SimdReal>> = None;
+        let ang_motor_params: [Option<MotorParameters<SimdReal>>; ANG_DIM] =
+            core::array::from_fn(|ang_axis| {
+                let motor = &self.motors[ang_axis];
+                let dt = SimdReal::splat(params.dt);
+                (self.motor_axes & (1 << (DIM + ang_axis)) != 0).then(|| MotorParameters {
+                    cfm_gain: crate::utils::simd_inv(dt * motor.damping),
+                    target_vel: motor.target_vel,
+                    // See `JointMotor::max_impulse`: an infinite max force times a zero dt is NaN.
+                    max_impulse: if params.dt == 0.0 {
+                        SimdReal::splat(0.0)
+                    } else {
+                        motor.max_force * dt
+                    },
+                    ..Default::default()
+                })
+            });
 
         // See the scalar builder: keep impulses across the row rebuild when warm-starting.
-        // The SIMD builder emits at most one motor row, one row per locked axis and one per
-        // (uncoupled) limited axis; the masks are disjoint.
-        const MAX_WIDE_ROWS: usize = SPATIAL_DIM + 1;
+        // The SIMD builder emits at most one motor row per angular axis, one row per locked axis
+        // and one per (uncoupled) limited axis; the last two masks are disjoint.
+        const MAX_WIDE_ROWS: usize = SPATIAL_DIM + ANG_DIM;
         let mut prev_impulses = [SimdReal::splat(0.0); MAX_WIDE_ROWS];
         if warmstart.is_some() && substep_id > 0 {
             let count = ((self.locked_axes | self.limit_axes).count_ones() as usize
-                + ang_motor_params.is_some() as usize)
+                + ang_motor_params.iter().flatten().count())
                 .min(MAX_WIDE_ROWS);
             for (prev, row) in prev_impulses[..count].iter_mut().zip(out_rows.iter()) {
                 *prev = row.impulse;
@@ -481,7 +529,7 @@ impl JointConstraintBuilderSimd {
             &self.limits,
             &self.ang_limits,
             self.softness,
-            ang_motor_params.as_ref(),
+            &ang_motor_params,
             out_rows,
         );
 
@@ -497,7 +545,9 @@ impl JointConstraintBuilderSimd {
                             row.impulse = self.prev_motor_impulse * coeff;
                         }
                         #[cfg(feature = "dim3")]
-                        WritebackId::Motor(_) => {}
+                        WritebackId::Motor(i) => {
+                            row.impulse = self.motors[i - DIM].prev_impulse * coeff;
+                        }
                         // Impulse-joint rows only; friction rows are
                         // multibody-internal and are never built here.
                         WritebackId::Friction(_) => {}

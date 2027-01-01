@@ -82,7 +82,7 @@ end
 
 local BONES = setmetatable({}, { __mode = "k" })
 local function bones(e) local b = BONES[e] if not b then b = { pos = {}, ang = {}, scale = {}, jiggle = {} } BONES[e] = b end return b end
-local function bone_id(b) b = tonumber(b) if not b then return nil end b = floor(b) if b < 0 or b > 255 then return nil end return b end
+local function bone_id(b) b = tonumber(b) if not b then return nil end b = floor(b) if not (b >= 0 and b <= 255) then return nil end return b end
 
 function EntityMeta:ManipulateBonePosition(b, v)
 	b = bone_id(b)
@@ -133,7 +133,7 @@ function EntityMeta:SetFlexWeight(i, w)
 	i = tonumber(i)
 	if not i or not ix(self) then return end
 	i = floor(i)
-	if i < 0 or i > 95 then return end
+	if not (i >= 0 and i <= 95) then return end
 	w = tonumber(w) or 0
 	local t = FLEX[self] or { w = {}, scale = 1 }
 	FLEX[self] = t
@@ -203,7 +203,7 @@ function EntityMeta:SetSubMaterial(idx, m)
 	local s = state(self)
 	if idx == nil then s.submat = nil push_submats(self, i) return end
 	idx = floor(tonumber(idx) or -1)
-	if idx < 0 or idx > 31 then return end
+	if not (idx >= 0 and idx <= 31) then return end
 	m = m ~= nil and tostring(m) or ""
 	if blocked_material(m) then return end
 	s.submat = s.submat or {}
@@ -790,52 +790,100 @@ local function flames_think(now)
 	end
 end
 
+-- What dissolves floats, brakes hard and only touches the world. After 2 seconds (0.2 for type 3) it takes a last blow that
+-- breaks nothing, and goes, whatever a hook answers. All the values come from the stock server, which ignores EFL_NO_DISSOLVE here.
 local DISSOLVING = {}
+local DRAG, LAST_BLOW = 100, 33540137
+local DEATH = 4194304 + 2048 -- DMG_REMOVENORAGDOLL, DMG_PREVENT_PHYSICS_FORCE
+local function bodies(e, f)
+	for n = 0, e:GetPhysicsObjectCount() - 1 do
+		local p = e:GetPhysicsObjectNum(n)
+		if IsValid(p) then f(p) end
+	end
+end
+local function slow_down(p) p:EnableGravity(false) p:SetDragCoefficient(DRAG) p:SetAngleDragCoefficient(DRAG) end
+local function shake(p) p:ApplyForceCenter(V(math.Rand(-2400, 2400), math.Rand(-2400, 2400), math.Rand(-2400, 2400))) end
+local function strike(e, by, amount, types)
+	local d = __lemni_newdmg()
+	d:SetDamage(amount)
+	d:SetDamageType(types)
+	d:SetAttacker(by)
+	d:SetInflictor(by)
+	d:SetDamagePosition(e:GetPos())
+	e:TakeDamageInfo(d)
+end
 function EntityMeta:Dissolve(dtype, magnitude, origin)
-	local i = ix(self)
-	if not i or i == 0 or self:IsPlayer() then return NULL end
-	if self:IsEFlagSet(EFL_NO_DISSOLVE or 134217728) then return NULL end
-	if DISSOLVING[self] then return NULL end
-	local di, ds = E.create("env_entity_dissolver", "CEntityDissolve", nil)
-	if not di then return NULL end
-	local now = CurTime()
+	if not ix(self) or ix(self) == 0 or self:IsFlagSet(536870912) then return end -- FL_DISSOLVING
+	if self:IsPlayer() then
+		self:SetArmor(0)
+		strike(self, self, self:Health(), DEATH + 67108864) -- DMG_DISSOLVE
+		return
+	end
 	dtype = floor(tonumber(dtype) or 0)
+	local di, ds = E.create("env_entity_dissolver", "CEntityDissolve", nil)
+	if not di then return end
+	local d, e, electric, core = wrap(di, ds), self, dtype == 1 or dtype == 2, dtype == 3
+	e:AddFlags(536870912)
+	-- Electricity kills a character at once, and dissolves its body.
+	if electric and e:IsNPC() then
+		local r = __lemni_ragdoll_from(e, nil, nil, { collisiongroup = 1 })
+		if IsValid(r) then
+			r:AddFlags(536870912)
+			__lemni_hrun("CreateEntityRagdoll", e, r)
+			if e:Health() > 0 then strike(e, d, 10000, DEATH + 256) end -- DMG_SHOCK
+			if IsValid(e) then e:Remove() end
+			e = r
+		end
+	end
+	local i, now = ix(e), CurTime()
+	if not i then d:Remove() return end -- a hook removed the body
 	E.setnum(di, "prop:m_flStartTime", now)
 	E.setnum(di, "prop:m_flFadeInStart", 0)
-	E.setnum(di, "prop:m_flFadeInLength", 1)
-	E.setnum(di, "prop:m_flFadeOutModelStart", 1.9)
-	E.setnum(di, "prop:m_flFadeOutModelLength", 0.1)
-	E.setnum(di, "prop:m_flFadeOutStart", 2)
-	E.setnum(di, "prop:m_flFadeOutLength", 2)
-	if dtype == 3 then
-		E.setnum(di, "prop:m_flFadeInLength", 0)
-		E.setnum(di, "prop:m_flFadeOutModelStart", 0.5)
-		E.setnum(di, "prop:m_flFadeOutModelLength", 0.1)
-		E.setnum(di, "prop:m_flFadeOutStart", 0.6)
-		E.setnum(di, "prop:m_flFadeOutLength", 0.4)
-	end
+	E.setnum(di, "prop:m_flFadeInLength", core and 0.1 or 1)
+	E.setnum(di, "prop:m_flFadeOutModelStart", core and 0.1 or 1.9)
+	E.setnum(di, "prop:m_flFadeOutModelLength", core and 0.05 or 0.1)
+	E.setnum(di, "prop:m_flFadeOutStart", core and 0.2 or 2)
+	E.setnum(di, "prop:m_flFadeOutLength", 0)
 	E.setint(di, "prop:m_nDissolveType", dtype)
 	E.setint(di, "prop:m_nMagnitude", floor(tonumber(magnitude) or 0))
-	local o = isvector(origin) and origin or self:GetPos()
+	local o = isvector(origin) and origin or e:GetPos()
 	E.setvec(di, "prop:m_vDissolverOrigin", o.x, o.y, o.z)
+	d:SetModel("sprites/blueglow1.vmt")
+	d:SetRenderMode(1)
 	E.setint(di, "parent", i)
 	E.setvec(di, "origin", 0, 0, 0)
-	self:AddFlags(FL_DISSOLVING or 536870912)
-	local phys = self.GetPhysicsObject and self:GetPhysicsObject()
-	if IsValid(phys) then phys:EnableGravity(false) phys:SetVelocity(phys:GetVelocity() * 0.1) end
-	DISSOLVING[self] = { idx = di, serial = ds, removeat = now + (dtype == 3 and 1 or 4) }
-	return wrap(di, ds)
+	E.setint(i, "handle:m_hEffectEntity", di)
+	e:SetCollisionGroup(16) -- COLLISION_GROUP_DISSOLVING
+	bodies(e, slow_down)
+	DISSOLVING[e] = {
+		by = d, goes = now + (core and 0.2 or 2), shakes = electric and e:IsRagdoll() and now,
+		-- The client shows the corpse that it made itself (FL_TRANSRAGDOLL), not the entity.
+		hides = e:IsFlagSet(1073741824) and now + engine.TickInterval() * 2,
+	}
 end
 local function dissolve_think(now)
+	local ended
 	for e, d in pairs(DISSOLVING) do
-		if not IsValid(e) then
-			if E.serial(d.idx) == d.serial then E.remove(d.idx) end
-			DISSOLVING[e] = nil
-		elseif now >= d.removeat then
-			DISSOLVING[e] = nil
-			if E.serial(d.idx) == d.serial then E.remove(d.idx) end
-			e:Remove()
+		if not IsValid(e) or now >= d.goes then
+			ended = ended or {}
+			ended[#ended + 1] = e
+		elseif d.shakes and now >= d.shakes then
+			d.shakes = now + math.Rand(0.1, 0.25)
+			bodies(e, shake)
+		elseif d.hides and now >= d.hides and IsValid(d.by) then
+			d.hides = nil
+			d.by:SetColor(Color(255, 255, 255, 0))
 		end
+	end
+	if not ended then return end
+	for _, e in ipairs(ended) do
+		local by = DISSOLVING[e].by
+		DISSOLVING[e] = nil
+		if IsValid(e) then
+			if IsValid(by) and not e:IsFlagSet(1073741824) then strike(e, by, 10000, LAST_BLOW) end
+			if IsValid(e) then e:Remove() end
+		end
+		if IsValid(by) then by:Remove() end
 	end
 end
 
@@ -923,17 +971,15 @@ function EntityMeta:SetAttachment(ent, att)
 	E.setvec(i, "angles", 0, 0, 0)
 end
 local FOLLOWERS = setmetatable({}, { __mode = "k" })
--- The text part of the .phy file of a model. It never changes, and util.GetModelInfo reads the files again to
--- build a table of every bone and sequence, which is too much for each prop that spawns.
+-- The text part of the .phy file of a model. It never changes. util.GetModelInfo only gives its beginning.
 local PHY_KV = {}
 function I.phy_keyvalues(model)
 	if not model then return nil end
 	local kv = PHY_KV[model]
 	if kv == nil then
-		local info = util.GetModelInfo(model)
-		if not info then return nil end
-		kv = info.KeyValues or false
-		PHY_KV[model] = kv
+		kv = __lemni_phy_text(model)
+		if not kv and not __lemni_model_info(model) then return nil end -- an addon may still bring this model
+		PHY_KV[model] = kv or false
 	end
 	return kv or nil
 end
@@ -1138,7 +1184,7 @@ function EntityMeta:SetBoneController(i, v)
 	local x = ix(self)
 	if not x then return end
 	i = floor(tonumber(i) or 0)
-	if i < 0 or i > 3 then return end
+	if not (i >= 0 and i <= 3) then return end
 	state(self).bonectl = state(self).bonectl or {}
 	state(self).bonectl[i] = tonumber(v) or 0
 	E.setnum(x, fmt("prop:m_flEncodedController.%03d", i), tonumber(v) or 0)
@@ -1431,19 +1477,20 @@ function EntityMeta:StopParticlesWithNameAndAttachment(name, att)
 end
 function EntityMeta:RemoveAllDecals() local i = ix(self) if i then E.entmsg(i, string.char(1)) end end
 
+-- The pieces that a model breaks into. Some are ragdolls.
 local function phy_breaks(model)
 	local kv = I.phy_keyvalues(model)
 	local out = {}
 	if not kv then return out end
 	for block in string.gmatch(kv, "break%s*{(.-)}") do
-		local m = string.match(block, '"model"%s*"([^"]+)"')
+		local function get(key) return string.match(block, '"' .. key .. '"%s*"([^"]+)"') end
+		local doll = get("ragdoll")
+		local m = doll or get("model")
 		if m then
-			m = string.gsub(m, "\\", "/")
+			m = string.lower(string.gsub(m, "\\", "/"))
 			if not string.find(m, "^models/") then m = "models/" .. m end
 			if not string.find(m, "%.mdl$") then m = m .. ".mdl" end
-			local health = tonumber(string.match(block, '"health"%s*"([^"]+)"') or "")
-			local fade = tonumber(string.match(block, '"fadetime"%s*"([^"]+)"') or "") or 20
-			out[#out + 1] = { model = m, health = health, fade = fade }
+			out[#out + 1] = { model = m, class = doll and "prop_ragdoll" or "prop_physics", fade = tonumber(get("fadetime") or "") or 20, bone = get("placementbone") }
 		end
 	end
 	return out
@@ -1453,16 +1500,16 @@ function EntityMeta:PrecacheGibs()
 	for _, g in ipairs(list) do util.PrecacheModel(g.model) end
 	return #list
 end
-function EntityMeta:GibBreakServer(force)
+function I.break_server(self, force, pos)
 	local list = phy_breaks(self:GetModel())
-	local pos, ang = self:GetPos(), self:GetAngles()
+	local ang = self:GetAngles()
 	local col = self:GetColor()
 	local skin = self:GetSkin()
 	local mat = self:GetMaterial()
 	force = isvector(force) and force or V(0, 0, 0)
 	local out = {}
 	for _, g in ipairs(list) do
-		local e = ents.Create("prop_physics")
+		local e = ents.Create(g.class)
 		if IsValid(e) then
 			e:SetModel(g.model)
 			e:SetPos(pos)
@@ -1480,12 +1527,15 @@ function EntityMeta:GibBreakServer(force)
 	end
 	return out
 end
+function EntityMeta:GibBreakServer(force) return I.break_server(self, force, self:GetPos()) end
 function EntityMeta:GibBreakClient(force, color)
 	local list = phy_breaks(self:GetModel())
-	local pos, ang = self:GetPos(), self:GetAngles()
+	local ang = self:GetAngles()
 	force = isvector(force) and force or V(0, 0, 0)
 	for _, g in ipairs(list) do
 		local mi = util.PrecacheModel(g.model) or 0
+		local bone = g.bone and self:LookupBone(g.bone)
+		local pos = bone and self:GetBonePosition(bone) or self:GetPos()
 		E.tempent("CTEBreakModel", { m_vecOrigin = { pos.x, pos.y, pos.z }, ["m_angRotation[0]"] = ang.p, ["m_angRotation[1]"] = ang.y, ["m_angRotation[2]"] = ang.r, m_vecSize = { 1, 1, 1 }, m_vecVelocity = { force.x, force.y, force.z }, m_nModelIndex = mi, m_nRandomization = 10, m_nCount = 1, m_fTime = g.fade or 20, m_nFlags = 0 }, { pos.x, pos.y, pos.z }, nil)
 	end
 end
@@ -1533,7 +1583,7 @@ end
 function EntityMeta:GetTouchTrace()
 	local s = STATE[self]
 	if s and s.touchtrace then return s.touchtrace end
-	if not IsEntity(self) then return util.TraceLine({ start = Vector(0, 0, 0), endpos = Vector(0, 0, 0) }) end
+	if (IDX[self] or -1) < 0 then return util.TraceLine({ start = Vector(0, 0, 0), endpos = Vector(0, 0, 0) }) end
 	local p = self:WorldSpaceCenter()
 	return util.TraceLine({ start = p, endpos = p, filter = self })
 end
