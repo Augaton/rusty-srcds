@@ -286,6 +286,9 @@ pub struct RigidPairContacts {
     /// reference pose, or its first update recomputes manifolds (and re-derives the
     /// world-frozen solver anchors) where the uninterrupted run would have recycled.
     pub(crate) recycle_state: Option<ContactRecycleState>,
+    /// The manifolds were computed since the pair was made or last cleared.
+    #[cfg_attr(feature = "serde-serialize", serde(default))]
+    pub(crate) computed: bool,
     /// The soft contacts of a soft-rigid pair beside its manifolds (the predictive vertex
     /// contacts and the volume patch, see `SoftRigidContacts`), rebuilt by every update; `None`
     /// for every other pair.
@@ -303,6 +306,7 @@ impl RigidPairContacts {
             solver_color_bodies: [u32::MAX; 2],
             workspace: None,
             recycle_state: None,
+            computed: false,
             soft: None,
         }
     }
@@ -333,6 +337,7 @@ impl RigidPairContacts {
         self.solver_clusters_prev.clear();
         self.workspace = None;
         self.recycle_state = None;
+        self.computed = false;
         self.soft = None;
     }
 

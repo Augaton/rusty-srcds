@@ -286,6 +286,8 @@ struct Hooks<'a> {
     wheels: &'a HashMap<RigidBodyHandle, RigidBodyHandle>,
     slick: &'a HashSet<RigidBodyHandle>,
     terrain_recovery: &'a terrain_recovery::TerrainRecovery,
+    crowd: &'a crowd::Crowd,
+    extra: &'a [BodyExtra],
     world_body: RigidBodyHandle,
     player_overlap_dt: f32,
 }
@@ -293,7 +295,7 @@ struct Hooks<'a> {
 impl PhysicsHooks for Hooks<'_> {
     fn filter_contact_pair(&self, ctx: &PairFilterContext) -> Option<SolverFlags> {
         if let (Some(a), Some(b)) = (ctx.rigid_body1, ctx.rigid_body2) {
-            if self.pairs.contains(&ordered(a, b)) || self.terrain_recovery.filters(a, b, self.world_body) {
+            if self.pairs.contains(&ordered(a, b)) || self.terrain_recovery.filters(a, b, self.world_body) || self.crowd.leaves_out(a, b) {
                 return None;
             }
             let pa = self.players.get(&a);
@@ -335,6 +337,21 @@ impl PhysicsHooks for Hooks<'_> {
             }
         }
         Some(SolverFlags::default())
+    }
+
+    fn start_contact_pair(&self, ctx: &PairFilterContext) -> bool {
+        let (Some(a), Some(b)) = (ctx.rigid_body1, ctx.rigid_body2) else { return true };
+        if a == self.world_body || b == self.world_body || self.players.contains_key(&a) || self.players.contains_key(&b) {
+            return true;
+        }
+        let parts = |c| ctx.colliders.get(c).and_then(|c| c.shape().as_compound()).map_or(1, |s| s.shapes().len() as u32);
+        let body = |h: RigidBodyHandle| ctx.bodies.get(h).map_or((Vector::ZERO, 0.0), |b| (b.center_of_mass(), self.extra.get(hidx(h)).map_or(0.0, |e| e.radius)));
+        let ((c1, r1), (c2, r2)) = (body(a), body(b));
+        self.crowd.starts(a, b, parts(ctx.collider1) * parts(ctx.collider2), c1.distance(c2) < 0.5 * (r1 + r2))
+    }
+
+    fn sweep_body(&self, body: RigidBodyHandle, other: RigidBodyHandle) -> bool {
+        !(self.crowd.crowded(body) && self.crowd.crowded(other))
     }
 
     fn before_velocity_solve(&self, dt: f32, bodies: &mut RigidBodySet, colliders: &ColliderSet, narrow_phase: &NarrowPhase) {
@@ -384,6 +401,7 @@ pub struct PhysWorld {
     source_welds: HashMap<ImpulseJointHandle, Vector>,
     slick: HashSet<RigidBodyHandle>,
     terrain_recovery: terrain_recovery::TerrainRecovery,
+    crowd: crowd::Crowd,
     motion_bodies: Vec<RigidBodyHandle>,
     world: PhysicsWorld,
     world_body: RigidBodyHandle,
@@ -455,6 +473,7 @@ impl PhysWorld {
             source_welds: HashMap::default(),
             slick: HashSet::default(),
             terrain_recovery: terrain_recovery::TerrainRecovery::default(),
+            crowd: crowd::Crowd::default(),
             motion_bodies: Vec::new(),
             world,
             world_body,
@@ -1650,7 +1669,7 @@ impl PhysWorld {
     }
 
     fn refresh_collider_flags(&mut self, h: RigidBodyHandle) {
-        let filter = if self.nocollide_count.contains_key(&h) || self.player_ignore.contains(&h) || self.terrain_recovery.contains(h) { ActiveHooks::FILTER_CONTACT_PAIRS } else { ActiveHooks::empty() };
+        let filter = if self.nocollide_count.contains_key(&h) || self.player_ignore.contains(&h) || self.terrain_recovery.contains(h) || self.crowd.filters(h) { ActiveHooks::FILTER_CONTACT_PAIRS } else { ActiveHooks::empty() };
         let wheel = if self.wheels.contains_key(&h) || self.slick.contains(&h) { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
         let Some(body) = self.world.bodies.get(h) else { return };
         for &handle in body.colliders() {
@@ -2057,7 +2076,7 @@ impl PhysWorld {
             self.world
                 .islands
                 .active_bodies()
-                .filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll))
+                .filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll) && !self.crowd.crowded(*h))
                 .filter_map(|h| self.world.bodies.get(h))
                 .filter(|b| b.is_dynamic() && b.additional_solver_iterations() >= JOINT_EXTRA_ITERATIONS && !b.is_sleeping())
                 .map(|b| b.linvel().length())
@@ -2119,11 +2138,12 @@ impl PhysWorld {
             }
         }
         for i in 0..n {
+            self.update_crowd(n);
             self.apply_shadows(sub);
             self.apply_players(sub);
             self.pre_substep(sub);
             self.update_tension_springs();
-            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, player_pen: &self.player_pen, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, world_body: self.world_body, player_overlap_dt: dt };
+            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, player_pen: &self.player_pen, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, crowd: &self.crowd, extra: &self.extra, world_body: self.world_body, player_overlap_dt: dt };
             self.world.physics_pipeline.step(
                 self.world.gravity,
                 &self.world.integration_parameters,
@@ -3024,6 +3044,7 @@ fn axis_frame(origin: Vector, axis: Vector) -> Pose {
 }
 
 mod blow;
+mod crowd;
 mod player;
 mod ragdoll;
 mod sat;

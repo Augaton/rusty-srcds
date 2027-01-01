@@ -461,6 +461,21 @@ pub(super) fn process_pair(
             prediction_distance + contact_skin_sum + soft_body_prediction
         };
 
+        // Nothing is known of this pair yet: the user may put its contacts off.
+        if pair.rigid().is_some_and(|r| !r.computed) {
+            let context = PairFilterContext {
+                bodies,
+                colliders,
+                rigid_body1: rb_handle1,
+                rigid_body2: rb_handle2,
+                collider1: pair.collider1,
+                collider2: pair.collider2,
+            };
+            if !hooks.start_contact_pair(&context) {
+                break 'emit_events;
+            }
+        }
+
         outcome = OUTCOME_FULL;
         let friction = CoefficientCombineRule::combine(
             co1.material.friction,
@@ -550,6 +565,7 @@ pub(super) fn process_pair(
             &mut rigid.manifolds,
             &mut rigid.workspace,
         );
+        rigid.computed = true;
 
         #[cfg(feature = "dim3")]
         if !rigid.manifolds.is_empty() {

@@ -620,6 +620,9 @@ pub(super) fn sweep_fast_body(
             if is_pseudo && pseudo_mode == PseudoHitMode::Ignore {
                 return;
             }
+            if bh2.is_some_and(|other| !hooks.sweep_body(handle, other)) {
+                return;
+            }
             if pair_filtered_out_by_hooks(
                 hooks, bodies, colliders, co1, co2, *ch1, ch2, handle, bh2,
             ) {

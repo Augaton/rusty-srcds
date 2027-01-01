@@ -35,6 +35,8 @@ impl Rng {
 
 fn play(seed: u64, steps: usize) {
     let mut r = Rng(seed);
+    // One world in two packs its bodies in one another.
+    let spread = if seed % 2 == 0 { 300.0 } else { 15.0 };
     let mut w = PhysWorld::new();
     w.add_static(&CollisionShape::cuboid([-2000.0, -2000.0, -40.0], [2000.0, 2000.0, 0.0]), [0.0; 3], [0.0; 3], 0);
     let mut bodies: Vec<BodyId> = vec![w.world_body()];
@@ -50,7 +52,7 @@ fn play(seed: u64, steps: usize) {
                     let shape = if r.below(4) == 0 { CollisionShape::sphere(half[0]) } else { CollisionShape::cuboid(half.map(|v| -v), half) };
                     let motion = [MotionType::Dynamic, MotionType::Dynamic, MotionType::Dynamic, MotionType::Kinematic, MotionType::Static][r.below(5)];
                     let params = BodyParams { mass: r.num(0.1, 500.0), inertia_scale: r.num(0.1, 3.0), damping: r.num(0.0, 1.0), rot_damping: r.num(0.0, 1.0), ..Default::default() };
-                    bodies.extend(w.add_body_with(&shape, motion, &params, [r.num(-300.0, 300.0), r.num(-300.0, 300.0), r.num(0.0, 200.0)], r.vec(180.0), r.below(4) as u32 + 1));
+                    bodies.extend(w.add_body_with(&shape, motion, &params, [r.num(-spread, spread), r.num(-spread, spread), r.num(0.0, spread.min(200.0))], r.vec(180.0), r.below(4) as u32 + 1));
                 }
                 8 if bodies.len() > 1 => {
                     let i = 1 + r.below(bodies.len() - 1);

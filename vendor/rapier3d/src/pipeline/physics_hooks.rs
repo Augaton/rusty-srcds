@@ -262,6 +262,19 @@ pub trait PhysicsHooks: crate::utils::MaybeSync {
         Some(SolverFlags::COMPUTE_RIGID_IMPULSES)
     }
 
+    /// May the contacts of this pair, of which nothing is known yet, be computed in this step?
+    /// Called for every pair, whatever its active hooks, once its bounding boxes meet. If not, the
+    /// pair has no contact in this step, and the question comes again at the next one.
+    fn start_contact_pair(&self, _context: &PairFilterContext) -> bool {
+        true
+    }
+
+    /// Must this fast body be stopped where it meets the other one during the step (continuous
+    /// collision detection)? Called for every pair, whatever its active hooks.
+    fn sweep_body(&self, _body: RigidBodyHandle, _other: RigidBodyHandle) -> bool {
+        true
+    }
+
     /// Applies the intersection pair filter.
     ///
     /// Note that this method will only be called if at least one of the colliders
