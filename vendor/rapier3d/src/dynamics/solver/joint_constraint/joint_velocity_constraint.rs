@@ -196,7 +196,11 @@ impl JointConstraint<Real, 1> {
                     body2,
                     i - DIM,
                     &joint.motors[i].motor_params(params.dt),
-                    WritebackId::Motor(i),
+                    if joint.motors[i].is_friction() {
+                        WritebackId::Friction(i)
+                    } else {
+                        WritebackId::Motor(i)
+                    },
                 );
                 len += 1;
             }
@@ -383,8 +387,9 @@ impl JointConstraint<Real, 1> {
         match self.writeback_id {
             WritebackId::Dof(i) => joint.impulses[i] = self.impulse,
             WritebackId::Limit(i) => joint.data.limits[i].impulse = self.impulse,
-            WritebackId::Motor(i) => joint.data.motors[i].impulse = self.impulse,
-            WritebackId::Friction(_) => {}
+            WritebackId::Motor(i) | WritebackId::Friction(i) => {
+                joint.data.motors[i].impulse = self.impulse
+            }
         }
     }
 }

@@ -5194,3 +5194,26 @@ fn forces_act_on_the_object_that_lua_gives() {
     }
     assert!(e.run::<bool>("return UPRIGHT()"), "keep upright has its object");
 }
+
+/// The Axis, Motor and Wheel tools write the friction of the axle on their hinge, and it was left there.
+#[test]
+fn a_hinge_hands_over_its_friction() {
+    let _alone = alone();
+    let e = npc_env("lua_hinge_friction");
+    let wrap: mlua::Function = gmod::ienv(&e.rt.lua).get("__lemni_ent").unwrap();
+    e.rt.lua.globals().set("WRAP", wrap).unwrap();
+    let friction = e.run::<f64>(
+        r#"
+        local EM, got = __lemni_metas.Entity
+        I.E.c_physvalid = function() return 1 end
+        EM.WorldToLocal = function(_, v) return v end
+        I.E.constraint = function(_, kind, _, _, args) got = kind == "hinge" and args[36] return true end
+        local c = WRAP(300, 1, "phys_hinge")
+        c:SetKeyValue("hingefriction", "2.5")
+        c:SetPhysConstraintObjects(A:GetPhysicsObject(), B:GetPhysicsObject())
+        c:Activate()
+        return got or -1
+        "#,
+    );
+    assert_eq!(friction, 2.5);
+}

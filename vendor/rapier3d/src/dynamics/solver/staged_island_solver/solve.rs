@@ -4,6 +4,7 @@
 
 use crate::dynamics::IntegrationParameters;
 use crate::dynamics::solver::JointConstraintsSet;
+use crate::dynamics::solver::joint_constraint::WritebackId;
 use crate::math::Real;
 
 use super::{SharedCtx, stage_batch};
@@ -99,6 +100,9 @@ pub(super) unsafe fn solve_pass(
         || ctx.base_params.friction_in_bias_pass
         || ctx.base_params.num_internal_stabilization_iterations == 0;
 
+    let solve_joint_friction =
+        wo_bias || ctx.base_params.num_internal_stabilization_iterations == 0;
+
     // Helpers solving one scalar joint (all its rows), one SIMD joint chunk, or
     // one contact chunk.
     let solve_joint = |joint_id: usize| {
@@ -111,8 +115,15 @@ pub(super) unsafe fn solve_pass(
             if wo_bias {
                 c.remove_bias_from_rhs();
             }
-            if warmstart_joints {
+            // The friction of a joint only repeats its last impulse in the biased pass, and is solved
+            // once the locked axes carry their load: before them, a body held far from the axis falls
+            // without turning, and nothing seems to need friction.
+            let friction = matches!(c.writeback_id, WritebackId::Friction(_));
+            if warmstart_joints || (friction && soft_update && !wo_bias) {
                 c.warmstart(&mut vs.solver_bodies);
+            }
+            if friction && !solve_joint_friction {
+                continue;
             }
             c.solve(&mut vs.solver_bodies);
         }

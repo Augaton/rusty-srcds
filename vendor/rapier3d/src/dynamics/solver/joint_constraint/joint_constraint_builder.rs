@@ -83,7 +83,7 @@ impl JointConstraintBuilder {
     }
 
     pub fn update(
-        &self,
+        &mut self,
         params: &IntegrationParameters,
         substep_id: usize,
         // `Some(warmstart_coefficient)` when joint warm-starting is enabled.
@@ -128,6 +128,14 @@ impl JointConstraintBuilder {
             }
         }
 
+        if substep_id > 0 {
+            for row in &out_rows[..joint_data_num_constraints(&self.joint)] {
+                if let WritebackId::Friction(i) = row.writeback_id {
+                    self.joint.motors[i].impulse = row.impulse;
+                }
+            }
+        }
+
         let len = JointConstraint::<Real, 1>::update(
             params,
             self.joint_id,
@@ -140,6 +148,14 @@ impl JointConstraintBuilder {
             out_rows,
         );
 
+        // Friction starts from its last impulse, warm-starting or not: see `solve_pass`.
+        for row in &mut out_rows[..len] {
+            if let WritebackId::Friction(i) = row.writeback_id {
+                let [min, max] = row.impulse_bounds;
+                row.impulse = self.joint.motors[i].impulse.clamp(min, max);
+            }
+        }
+
         if let Some(coeff) = warmstart {
             if substep_id == 0 {
                 // Seed from the impulses written back at the end of the previous step.
@@ -148,7 +164,7 @@ impl JointConstraintBuilder {
                         WritebackId::Dof(i) => self.prev_dof_impulses[i],
                         WritebackId::Limit(i) => self.joint.limits[i].impulse,
                         WritebackId::Motor(i) => self.joint.motors[i].impulse,
-                        WritebackId::Friction(_) => 0.0,
+                        WritebackId::Friction(i) => self.joint.motors[i].impulse,
                     };
                     row.impulse = seed * coeff;
                 }

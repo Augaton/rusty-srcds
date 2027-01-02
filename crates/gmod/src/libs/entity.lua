@@ -5044,7 +5044,7 @@ local function make_constraint(self)
 	local function tolocal(i, e, r, p, v) if i == 0 then return v end if r then return p:WorldToLocal(v) end return e:WorldToLocal(v) end
 	local la, lb = tolocal(ia, ea, ra, s.cobj1, pos), tolocal(ib, eb, rb, s.cobj2, pos)
 	local wa, wb, axis, length, rigid = pos, pos, Vector(0, 0, 1), 0, 0
-	local lim, onlyrot, ang, constant, damping, relative_damping = { 0, 0, 0, 0, 0, 0 }, 0, self:GetAngles(), 0, 0, 0
+	local lim, onlyrot, ang, constant, damping, relative_damping, friction = { 0, 0, 0, 0, 0, 0 }, 0, self:GetAngles(), 0, 0, 0, 0
 	local kind
 	if cls == "logic_collision_pair" then
 		if tonumber(kv.startdisabled or "0") == 1 then return end
@@ -5061,6 +5061,7 @@ local function make_constraint(self)
 	elseif kind == "hinge" then
 		local p2 = vecarg(kv.hingeaxis)
 		axis = (p2 - pos):GetNormalized()
+		friction = tonumber(kv.hingefriction or "0") or 0
 	elseif kind == "slider" then
 		wb = vecarg(kv.slideaxis)
 	elseif kind == "ragdoll" then
@@ -5079,7 +5080,7 @@ local function make_constraint(self)
 		relative_damping = tonumber(kv.relativedamping or "0.01") or 0.01
 	end
 	s.cdone = true
-	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping, relative_damping })
+	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping, relative_damping, friction })
 end
 local base_activate = EntityMeta.Activate
 function EntityMeta:Activate()

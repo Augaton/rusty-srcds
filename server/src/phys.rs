@@ -838,7 +838,7 @@ impl Game {
             "weld" => p.world.add_source_weld(ba, bb, cp),
             "ballsocket" => p.world.add_ballsocket(ba, bb, params.local_a, params.local_b, cp),
             "rope" => p.world.add_rope(ba, bb, params.local_a, params.local_b, params.length, params.rigid, cp),
-            "hinge" => p.world.add_hinge(ba, bb, params.world_a, params.axis, cp),
+            "hinge" => p.world.add_hinge(ba, bb, params.world_a, params.axis, cp).inspect(|&id| p.world.set_hinge_friction(id, params.friction)),
             "slider" => p.world.add_slider(ba, bb, params.world_a, params.world_b, cp),
             "ragdoll" => p.world.add_ragdoll_constraint(ba, bb, params.world_a, params.ang, params.limits, params.only_rotation, cp),
             "spring" => p.world.add_spring(ba, bb, params.local_a, params.local_b, physics::SpringParams {
@@ -884,6 +884,7 @@ pub struct ConstraintArgs {
     pub constant: f32,
     pub damping: f32,
     pub relative_damping: f32,
+    pub friction: f32,
 }
 
 fn split_bone(key: &str) -> (Option<usize>, String) {
