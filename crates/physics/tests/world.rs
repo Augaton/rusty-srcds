@@ -619,6 +619,48 @@ fn a_cart_rolls_on_soft_axles() {
     assert!(way > 200.0, "the cart rolled {way} units");
 }
 
+/// The friction of an axis is one torque at any speed: it stops a wheel, turns what the wheel is on, and holds a plate by its edge.
+#[test]
+fn the_friction_of_an_axis_brakes_and_holds() {
+    let mut w = PhysWorld::new();
+    let params = ConstraintParams { nocollide: true, ..Default::default() };
+    let spin = |w: &PhysWorld, b| w.get_angular_velocity(b).unwrap()[2];
+    let mut pair = |w: &mut PhysWorld, x: f32, friction: f32| {
+        let plate = w.add_body(&CollisionShape::cuboid([-47.0, -47.0, -1.5], [47.0, 47.0, 1.5]), 40.0, [x, 0.0, 100.0], [0.0; 3], 1).unwrap();
+        let wheel = w.add_body(&prism(32, 19.57, 3.4), 40.0, [x, 0.0, 106.0], [0.0; 3], 1).unwrap();
+        let hinge = w.add_hinge(wheel, plate, [x, 0.0, 106.0], [0.0, 0.0, 1.0], params).unwrap();
+        w.set_hinge_friction(hinge, friction);
+        for b in [plate, wheel] {
+            w.enable_gravity(b, false);
+            w.set_drag_enabled(b, false);
+            w.set_damping(b, 0.0, 0.0);
+        }
+        w.set_angular_velocity(wheel, [0.0, 0.0, 1000.0]);
+        (wheel, plate)
+    };
+    let (free, slow, fast) = (pair(&mut w, 0.0, 0.0), pair(&mut w, 500.0, 1.0), pair(&mut w, 1000.0, 5.0));
+    settle(&mut w, 33);
+    for ((wheel, _), friction) in [(free, 0.0), (slow, 1.0), (fast, 5.0)] {
+        let inertia = w.get_inertia(wheel).unwrap().into_iter().fold(0.0, f32::max);
+        let (lost, stock) = (1000.0 - spin(&w, wheel), 500.0 * friction / inertia);
+        assert!((lost - stock).abs() < 1.0 + stock * 0.03, "a friction of {friction} took {lost} degrees per second in half a second, for {stock} on stock");
+    }
+    settle(&mut w, 133);
+    let (wheel, plate) = (spin(&w, fast.0), spin(&w, fast.1));
+    assert!((wheel - plate).abs() < 0.1 && plate > 20.0, "the wheel turns at {wheel}, its plate at {plate}");
+
+    let ground = w.world_body();
+    for (k, (friction, holds)) in [(20.0, true), (5.0, false)].into_iter().enumerate() {
+        let y = 500.0 + 200.0 * k as f32;
+        let plate = w.add_body(&CollisionShape::cuboid([-23.7, -23.7, -1.5], [23.7, 23.7, 1.5]), 20.0, [0.0, y, 100.0], [0.0; 3], 1).unwrap();
+        let hinge = w.add_hinge(plate, ground, [-23.7, y, 100.0], [0.0, 1.0, 0.0], params).unwrap();
+        w.set_hinge_friction(hinge, friction);
+        settle(&mut w, 133);
+        let pitch = w.get_pos_ang(plate).unwrap().1[0];
+        assert!(if holds { pitch.abs() < 0.5 } else { pitch > 45.0 }, "with a friction of {friction}, the plate hangs at {pitch} degrees");
+    }
+}
+
 /// A plate of 3000 kg on four wheels with as many sides.
 fn heavy_car(w: &mut PhysWorld, sides: i32, mass: f32) -> (BodyId, [BodyId; 4]) {
     let wheel = prism(sides, 19.57, 3.4);

@@ -248,6 +248,15 @@ impl JointMotor {
         }
     }
 
+    /// Whether this motor is dry friction: a bounded force that only slows its axis down, and holds it
+    /// once it stops. A force-based motor slips instead, and has a wide row, which keeps no impulse.
+    pub(crate) fn is_friction(&self) -> bool {
+        self.model == MotorModel::AccelerationBased
+            && self.stiffness == 0.0
+            && self.target_vel == 0.0
+            && self.max_force < Real::MAX
+    }
+
     /// The largest impulse a motor with the given max force can apply during `dt`.
     ///
     /// This is zero if `dt` is zero, even for an infinite `max_force` (whose product with `dt`

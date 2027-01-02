@@ -1564,6 +1564,7 @@ impl Engine for GameEngine {
             constant: f(32),
             damping: f(33),
             relative_damping: f(34),
+            friction: f(35),
         };
         self.0.lock().phys_constraint(cidx as usize, kind, a as usize, b as usize, &ca)
     }

@@ -20,6 +20,9 @@ const JOINT_EXTRA_ITERATIONS: usize = 4;
 /// early. A hinge on a fixed or frozen body does not give, there either.
 const HINGE_FREQUENCY: f32 = 8.5;
 const HINGE_DAMPING: f32 = 1.5;
+/// The torque of one unit of `hingefriction`, in newton metres, as measured on stock on wheels of 10 to 160 kg: stock takes a
+/// thousand times the value, and turns it from degrees to radians.
+const HINGE_FRICTION: f32 = 1000.0 * DEG;
 const WATER_DENSITY: f32 = 1000.0;
 const WATER_LIN_DRAG: f32 = 1.0;
 const WATER_ANG_DRAG: f32 = 2.0;
@@ -1895,6 +1898,13 @@ impl PhysWorld {
         let id = self.insert_joint(ConstraintKind::Hinge, a, b, joint, params);
         self.update_hinges(a);
         id
+    }
+
+    /// Brakes a hinge with the same torque at any speed, down to a stop, and holds it there. Both bodies feel it.
+    pub fn set_hinge_friction(&mut self, id: ConstraintId, friction: f32) {
+        let Some(joint) = self.world.impulse_joints.get_mut(id.0, true).filter(|_| friction > 0.0) else { return };
+        joint.data.set_motor_velocity(JointAxis::AngX, 0.0, 1.0e6);
+        joint.data.set_motor_max_force(JointAxis::AngX, friction * HINGE_FRICTION);
     }
 
     /// Lets the hinges of a body give where both of their ends are free.
