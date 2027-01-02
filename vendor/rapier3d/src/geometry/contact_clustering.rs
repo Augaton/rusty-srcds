@@ -40,6 +40,9 @@ pub(crate) fn cluster_manifolds_for_solver(
     let dedup_eps_sq = dedup_eps * dedup_eps;
 
     let mut num_out = 0;
+    // For each full cluster, the distance of its shallowest point. A body wider than the map touches thousands of
+    // triangles at once: a point that is no deeper than that changes nothing, and is not compared with the 255 others.
+    let mut limits: Vec<Real> = Vec::new();
 
     for manifold in manifolds {
         if manifold.points.is_empty() {
@@ -83,6 +86,10 @@ pub(crate) fn cluster_manifolds_for_solver(
         let cluster = &mut out[cluster_id];
 
         for pt in &manifold.points {
+            if limits.get(cluster_id).is_some_and(|limit| pt.dist >= *limit) {
+                continue;
+            }
+
             let mut pt = *pt;
             if let Some(pos1) = manifold.subshape_pos1() {
                 pt.local_p1 = *pos1 * pt.local_p1;
@@ -114,6 +121,13 @@ pub(crate) fn cluster_manifolds_for_solver(
                 if pt.dist < shallowest.dist {
                     *shallowest = pt;
                 }
+            }
+
+            if cluster.points.len() == MAX_CLUSTER_POINTS {
+                if limits.len() <= cluster_id {
+                    limits.resize(cluster_id + 1, Real::INFINITY);
+                }
+                limits[cluster_id] = cluster.points.iter().map(|c| c.dist).fold(-Real::INFINITY, Real::max);
             }
         }
     }

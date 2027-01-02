@@ -35,6 +35,9 @@ const JOINT_FAST_SPEED: f32 = 500.0;
 /// How many joints a step may solve through its extra parts. A contraption with more of them has most of its props held
 /// several times over, so it stays stiff without these parts.
 const JOINT_WORK: usize = 3000;
+/// How many points of contact a step may solve through its extra parts, those between two props that move counted twice. Props
+/// of many parts welded inside one another have thousands of them, and would cost several times what they do on the stock server.
+const CONTACT_WORK: usize = 16_000;
 const VEHICLE_SUBSTEPS: usize = 3;
 const SLICK_WALL_FRICTION: f32 = 0.2;
 pub(crate) const WHEEL_GROUND_DOT: f32 = 0.5;
@@ -2145,7 +2148,17 @@ impl PhysWorld {
         let joint_steps = if joint_steps > 1 {
             let moving = self.world.islands.active_bodies().filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll));
             let ends: usize = moving.map(|h| self.world.impulse_joints.attached_joints(h).count()).sum();
-            joint_steps.min((JOINT_WORK / (ends / 2).max(1)).max(1))
+            let contacts: usize = self
+                .world
+                .islands
+                .active_bodies()
+                .filter_map(|h| self.world.bodies.get(h))
+                .flat_map(|b| b.colliders())
+                .flat_map(|c| self.world.narrow_phase.contact_pairs_with(*c))
+                .flat_map(|p| p.manifolds())
+                .map(|m| m.points.len())
+                .sum();
+            joint_steps.min((JOINT_WORK / (ends / 2).max(1)).min(CONTACT_WORK / contacts.max(1)).max(1))
         } else {
             1
         };
@@ -3144,5 +3157,30 @@ mod tests {
             }
         }
         assert!(w.get_pos(bodies[0]).unwrap()[2] < 300.0, "the block did not fall");
+    }
+
+    /// A chain of props welded inside one another and thrown about by a player.
+    #[test]
+    fn a_thrown_heap_of_welded_props_moves_in_few_parts() {
+        let parts_of = |spread: f32| {
+            let mut w = PhysWorld::new();
+            w.add_static(&CollisionShape::cuboid([-4000.0, -4000.0, -64.0], [4000.0, 4000.0, 0.0]), [0.0; 3], [0.0; 3], 0);
+            let corner = |i: usize, s: f32| -> [f32; 3] { std::array::from_fn(|k| if i >> k & 1 == 1 { s } else { -s }) };
+            let hulls = (0..8).map(|h| (0..8).map(|i| std::array::from_fn(|k| corner(h, 10.0)[k] + corner(i, 14.0)[k])).collect()).collect();
+            let shape = CollisionShape::convex_hulls(hulls);
+            let at = |i: usize, k: f32| (i as f32 * k).sin() * spread;
+            let bodies: Vec<BodyId> = (0..24).map(|i| w.add_body(&shape, 30.0, [at(i, 1.0), at(i, 2.3), 2000.0 + at(i, 3.1)], [i as f32 * 20.0, 0.0, 0.0], i as u32 + 1).unwrap()).collect();
+            for pair in bodies.windows(2) {
+                w.add_source_weld(pair[0], pair[1], ConstraintParams { force_limit: 0.0, torque_limit: 0.0, nocollide: false, user_data: 1 }).unwrap();
+            }
+            w.step(1.0 / 66.0);
+            w.set_velocity(bodies[0], [3000.0, 0.0, 0.0]);
+            let parts = w.step_id;
+            w.step(1.0 / 66.0);
+            w.step_id - parts
+        };
+        assert_eq!(parts_of(1000.0), JOINT_SUBSTEPS_FAST as u32, "props apart from one another");
+        let heap = parts_of(10.0);
+        assert!(heap <= 2, "{heap} parts in one step");
     }
 }
