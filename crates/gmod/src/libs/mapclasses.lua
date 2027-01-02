@@ -1306,8 +1306,10 @@ end
 MC.trigger_look = LOOK
 
 MC.trigger_gravity = trigger({ onstart = function(e, s, o) o:SetGravity(kn(s.lkv, "gravity", 1)) end })
-MC.trigger_remove = trigger({ onstart = function(e, s, o)
-	if o:IsPlayer() then return end
+MC.trigger_remove = trigger({ touch = function(e, s, o)
+	s.removed = s.removed or setmetatable({}, { __mode = "k" })
+	if s.disabled or o:IsPlayer() or s.removed[o] or not trig_passes(e, s, o) then return end
+	s.removed[o] = true
 	fire(e, "OnRemove", o)
 	timer.Simple(0, function() if isvalid(o) then o:Remove() end end)
 end })
@@ -1331,6 +1333,7 @@ MC.trigger_vphysics_motion = trigger({
 	init = function(e, s, kv)
 		TRIG.init(e, s, kv)
 		s.sf = bor(s.sf or 0, 8)
+		addsf(e, 512) -- FSOLID_TRIGGER_TOUCH_DEBRIS: this one moves debris whatever its flags.
 		s.grav = kn(kv, "setgravityscale", 1)
 		s.vlimit = kn(kv, "setvelocitylimit", -1)
 		s.force = kn(kv, "setlinearforce", 0)
@@ -1339,11 +1342,12 @@ MC.trigger_vphysics_motion = trigger({
 	onstart = function(e, s, o) local ph = o:GetPhysicsObject() if IsValid(ph) and ph.EnableGravity and s.grav == 0 then ph:EnableGravity(false) end end,
 	onstop = function(e, s, o) local ph = o:GetPhysicsObject() if IsValid(ph) and ph.EnableGravity then ph:EnableGravity(true) end end,
 	touch = function(e, s, o)
-		if s.disabled or not s.touching[o] then return end
+		if s.disabled or not trig_passes(e, s, o) then return end
 		local ph = o:GetPhysicsObject()
 		if not IsValid(ph) then return end
 		local dt = engine.TickInterval()
-		if s.grav ~= 1 and s.grav ~= 0 then ph:ApplyForceCenter(Vector(0, 0, (1 - s.grav) * GetConVarNumber("sv_gravity") * ph:GetMass() * dt)) end
+		-- The start of a touch takes the gravity of an object away, but nothing tells when a weapon or an item leaves.
+		if s.grav ~= 1 and (s.grav ~= 0 or not s.touching[o]) then ph:ApplyForceCenter(Vector(0, 0, (1 - s.grav) * GetConVarNumber("sv_gravity") * ph:GetMass() * dt)) end
 		if s.force ~= 0 then ph:ApplyForceCenter(s.forcedir * s.force * ph:GetMass() * dt) end
 		if s.vlimit >= 0 then local v = ph:GetVelocity() local l = v:Length() if l > s.vlimit and l > 0 then ph:SetVelocity(v * (s.vlimit / l)) end end
 		ph:Wake()

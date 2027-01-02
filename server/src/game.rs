@@ -170,12 +170,15 @@ pub struct Game {
     pub vehicles: crate::vehicle::Vehicles,
     pub ai: crate::ainet::AiState,
 
-    pub touching: rustc_hash::FxHashMap<(usize, usize), (u32, u32)>,
+    /// The pairs that touch: a trigger, or what asked for its contacts, and the other one. With their serial numbers and who is
+    /// told when it starts and ends (see `Game::compute_touch_events`).
+    pub touching: rustc_hash::FxHashMap<(usize, usize), (u32, u32, u8)>,
     pub touch_gen: u64,
     pub touch_memo: Option<(u64, u64, u64, u64, Vec<(u32, u32)>)>,
     pub areas: Option<crate::mapsim::AreaPortals>,
     pub push_blocked: i32,
-    pub touch_solids: std::collections::HashSet<usize>,
+    /// The solid objects that want to hear of their contacts, and whether a script defines them.
+    pub touch_solids: std::collections::HashMap<usize, bool>,
     pub last_precache: i32,
     pub anim: crate::anim::AnimStore,
     pub lag: crate::lagcomp::LagComp,
@@ -261,7 +264,7 @@ impl Game {
             touch_memo: None,
             areas: None,
             push_blocked: -1,
-            touch_solids: std::collections::HashSet::new(),
+            touch_solids: Default::default(),
             last_precache: 0,
             anim: Default::default(),
             lag: Default::default(),

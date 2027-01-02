@@ -31,7 +31,7 @@ end
 local function own_touches(e, r, own)
 	if r.own == own or not wants_touch(e) then return end
 	r.own = own
-	E.setint(IDX[e], "wanttouch", own and 0 or 1)
+	E.setint(IDX[e], "wanttouch", own and 0 or 2)
 end
 local function touch(kind, e, o)
 	if is_world(o) then

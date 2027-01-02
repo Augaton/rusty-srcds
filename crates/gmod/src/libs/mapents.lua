@@ -634,7 +634,7 @@ function EntityMeta:Spawn()
 	base_spawn(self)
 	if first and i and SCRIPTED[i] and valid(self) then
 		local t = I.TABLES[self]
-		if t and (t.StartTouch or t.Touch or t.EndTouch) then E.setint(i, "wanttouch", 1) end
+		if t and (t.StartTouch or t.Touch or t.EndTouch) then E.setint(i, "wanttouch", 2) end
 	end
 	if d and not s.mapinit and valid(self) then
 		map_init(self, nil)
@@ -661,10 +661,12 @@ function EntityMeta:Remove()
 	base_remove(self)
 end
 
-local function touch_dispatch(kind, t, o)
+-- `told` says which one hears of a start or an end: 1 the first, 2 the second, 3 both. All along, both are touched.
+local function touch_dispatch(kind, t, o, told)
 	if not valid(t) or not valid(o) then return end
 	local ti = IDX[t]
 	local s = STATE[t]
+	local first, second = told ~= 0 and told ~= 2, told ~= 0 and told ~= 1
 	if t:IsWeapon() then
 		if kind ~= 2 and o:IsPlayer() and __lemni_weapon_touch then __lemni_weapon_touch(t, o) end
 	elseif SCRIPTED[ti] then
@@ -675,39 +677,39 @@ local function touch_dispatch(kind, t, o)
 				local ok, r = pcall(pf, t, o)
 				if ok and r == false then state(t).tfilt = state(t).tfilt or {} STATE[t].tfilt[o] = true return end
 			end
-			call_ent(t, "StartTouch", o)
+			if first then call_ent(t, "StartTouch", o) end
 		elseif kind == 1 then
 			if s and s.tfilt and s.tfilt[o] then return end
 			call_ent(t, "Touch", o)
 		else
 			if s and s.tfilt and s.tfilt[o] then s.tfilt[o] = nil return end
-			call_ent(t, "EndTouch", o)
+			if first then call_ent(t, "EndTouch", o) end
 		end
 	elseif s and s.def then
 		local d = s.def
-		local f = (kind == 0 and d.start) or (kind == 1 and d.touch) or (kind == 2 and d.stop)
+		local f = (kind == 0 and first and d.start) or (kind == 1 and d.touch) or (kind == 2 and first and d.stop)
 		if f then
 			local ok, err = pcall(f, t, s, o)
 			if not ok then ErrorNoHalt("touch " .. tostring(CLASSES[t]) .. ": " .. tostring(err) .. "\n") end
 		end
 		if kind == 0 and d.touch then pcall(d.touch, t, s, o) end
 	end
-	if SCRIPTED[IDX[o] or -1] then
+	if second and SCRIPTED[IDX[o] or -1] then
 		if kind == 0 then call_ent(o, "StartTouch", t) elseif kind == 1 then call_ent(o, "Touch", t) else call_ent(o, "EndTouch", t) end
 	end
 end
 
 function __lemni_touch(starts, ends, stays)
-	for i = 1, #ends, 2 do
+	for i = 1, #ends, 3 do
 		local a, b = ends[i], ends[i + 1]
-		if a >= 0 and b >= 0 then touch_dispatch(2, wrap(a), wrap(b))
+		if a >= 0 and b >= 0 then touch_dispatch(2, wrap(a), wrap(b), ends[i + 2])
 		elseif a >= 0 then
 			local t = wrap(a)
 			local s = STATE[t]
 			if s and s.def and s.def.purge then pcall(s.def.purge, t, s) end
 		end
 	end
-	for i = 1, #starts, 2 do touch_dispatch(0, wrap(starts[i]), wrap(starts[i + 1])) end
+	for i = 1, #starts, 3 do touch_dispatch(0, wrap(starts[i]), wrap(starts[i + 1]), starts[i + 2]) end
 	for i = 1, #stays, 2 do touch_dispatch(1, wrap(stays[i]), wrap(stays[i + 1])) end
 end
 

@@ -1,4 +1,5 @@
 use crate::game::{local_to_world, world_to_local, Game, EHANDLE_INVALID, TABLE_MODELPRECACHE};
+use crate::mapents::FSOLID_TRIGGER_TOUCH_DEBRIS;
 use crate::server::Server;
 use sendtable::Value;
 use std::collections::HashMap;
@@ -6,6 +7,7 @@ use std::collections::HashMap;
 pub const FSOLID_NOT_SOLID: i32 = 4;
 pub const FSOLID_TRIGGER: i32 = 8;
 pub const FSOLID_USE_TRIGGER_BOUNDS: i32 = 128;
+const COLLISION_GROUP_DEBRIS: i32 = 1;
 pub const MOVETYPE_OBSERVER: i32 = 10;
 pub const MOVETYPE_NOCLIP: i32 = 8;
 pub const OBS_MODE_NONE: i32 = 0;
@@ -347,7 +349,10 @@ impl Game {
         box_in_brush(cm, m, self.world_transform(idx), b, 0.0)
     }
 
-    pub fn compute_touch_events(&mut self) -> (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>) {
+    /// What starts, ends and goes on touching a trigger or what asked for its contacts. As on stock, both are told all along, but
+    /// neither hears of the start and the end if the other one is a trigger itself, as weapons and items on the ground are: the
+    /// third number of a start and an end tells which one hears of it, 1 for the first, 2 for the second and 3 for both.
+    pub fn compute_touch_events(&mut self) -> (Vec<(u32, u32, u8)>, Vec<(u32, u32, u8)>, Vec<(u32, u32)>) {
         let np = self.players.len();
         let mut ph = np as u64;
         for idx in 1..=np.min(self.world.high_water.saturating_sub(1)) {
@@ -368,9 +373,9 @@ impl Game {
             }
         }
         let hw = self.world.high_water;
-        let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, bool)> = Vec::new();
-        let mut touchers: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
-        let mut cand: Vec<(usize, [f32; 3], f32)> = Vec::new();
+        let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, i32)> = Vec::new();
+        let mut touchers: Vec<(usize, [f32; 3], [f32; 3], bool, bool)> = Vec::new();
+        let mut cand: Vec<(usize, [f32; 3], f32, bool)> = Vec::new();
         let (roles_gen, mut roles) = std::mem::take(&mut self.touch_roles);
         if roles_gen != self.touch_gen {
             roles.clear();
@@ -384,7 +389,7 @@ impl Game {
                     TouchRole::Unknown => {}
                     TouchRole::Nothing => continue,
                     TouchRole::Toucher(origin, radius) => {
-                        cand.push((idx, origin, radius));
+                        cand.push((idx, origin, radius, false));
                         continue;
                     }
                 }
@@ -417,7 +422,7 @@ impl Game {
                 if mt == MOVETYPE_OBSERVER || gi(2) & FSOLID_NOT_SOLID != 0 && mt != MOVETYPE_NOCLIP {
                     continue;
                 }
-                cand.push((idx, gv(5), 128.0));
+                cand.push((idx, gv(5), 128.0, false));
                 continue;
             }
             roles[idx] = KnownTouchRole { changes, role: TouchRole::Nothing };
@@ -426,7 +431,7 @@ impl Game {
                 continue;
             }
             let sf = gi(2);
-            let solid_touch = sf & FSOLID_TRIGGER == 0 && self.touch_solids.contains(&idx) && sf & FSOLID_NOT_SOLID == 0;
+            let solid_touch = sf & FSOLID_TRIGGER == 0 && self.touch_solids.contains_key(&idx) && sf & FSOLID_NOT_SOLID == 0;
             if sf & FSOLID_TRIGGER != 0 || solid_touch {
                 // Its box depends on more than its own properties: read it again every time.
                 roles[idx].role = TouchRole::Unknown;
@@ -437,10 +442,7 @@ impl Game {
                             mx[k] += 2.0;
                         }
                     }
-                    triggers.push((idx, mn, mx, if solid == 1 { self.brush_of(idx) } else { None }, solid_touch));
-                }
-                if !solid_touch {
-                    continue;
+                    triggers.push((idx, mn, mx, if solid == 1 { self.brush_of(idx) } else { None }, sf));
                 }
             }
             if e.dontsend || sf & FSOLID_NOT_SOLID != 0 {
@@ -457,10 +459,10 @@ impl Game {
                 continue;
             }
             let (origin, radius) = (gv(5), rad(gv(6), gv(7)));
-            if !solid_touch {
+            if !solid_touch && sf & FSOLID_TRIGGER == 0 {
                 roles[idx].role = TouchRole::Toucher(origin, radius);
             }
-            cand.push((idx, origin, radius));
+            cand.push((idx, origin, radius, sf & FSOLID_TRIGGER != 0));
         }
         self.touch_roles = (self.touch_gen, roles);
         if !triggers.is_empty() {
@@ -472,11 +474,14 @@ impl Game {
                     uhi[k] = uhi[k].max(mx[k]);
                 }
             }
-            for (idx, o, r) in cand {
+            // A weapon lying among others is only worth a search near a zone or a scripted trigger.
+            let feels_triggers = |t: &usize, tsf: &i32| tsf & FSOLID_TRIGGER != 0 && (tsf & FSOLID_NOT_SOLID != 0 || self.touch_solids.contains_key(t));
+            let felt: Vec<_> = triggers.iter().filter(|(t, _, _, _, tsf)| feels_triggers(t, tsf)).cloned().collect();
+            for (idx, o, r, other) in cand {
                 if (0..3).any(|k| o[k] + r < ulo[k] || o[k] - r > uhi[k]) {
                     continue;
                 }
-                if !triggers.iter().any(|(t, mn, mx, _, _)| *t != idx && (0..3).all(|k| o[k] + r >= mn[k] && o[k] - r <= mx[k])) {
+                if !(if other { &felt } else { &triggers }).iter().any(|(t, mn, mx, _, _)| *t != idx && (0..3).all(|k| o[k] + r >= mn[k] && o[k] - r <= mx[k])) {
                     continue;
                 }
                 let changes = self.world.changes[idx];
@@ -497,36 +502,54 @@ impl Game {
                     }
                 };
                 if let Some((mn, mx)) = tb {
-                    touchers.push((idx, mn, mx));
+                    touchers.push((idx, mn, mx, other, geti(self, idx, "m_CollisionGroup") == COLLISION_GROUP_DEBRIS));
                 }
             }
         }
         let cm = self.collision.clone();
-        let mut now: rustc_hash::FxHashMap<(usize, usize), (u32, u32)> = Default::default();
-        for (t, tmn, tmx, brush, grow) in &triggers {
+        let mut now: rustc_hash::FxHashMap<(usize, usize), (u32, u32, u8)> = Default::default();
+        for (t, tmn, tmx, brush, tsf) in &triggers {
+            let (trigger, listens) = (tsf & FSOLID_TRIGGER != 0, self.touch_solids.get(t));
+            let grow = !trigger;
             let (to, ta) = if brush.is_some() { self.world_transform(*t) } else { ([0.0; 3], [0.0; 3]) };
-            for (o, omn, omx) in &touchers {
-                if o == t {
+            for (o, omn, omx, other, debris) in &touchers {
+                // Debris does not exist for a trigger, yet it may lie on a solid one.
+                let ignored = *debris && trigger && tsf & FSOLID_TRIGGER_TOUCH_DEBRIS == 0;
+                if o == t || ignored && tsf & FSOLID_NOT_SOLID != 0 {
                     continue;
                 }
                 if (0..3).any(|k| omx[k] < tmn[k] || omn[k] > tmx[k]) {
                     continue;
                 }
+                // A scripted object hears of a pair from either side, a map entity only from its own, and each must hear of it once.
+                // A trigger finds by itself what listens to it, and two solid objects of the same kind find each other: for nothing
+                // if neither listens, as in a heap of weapons.
+                let found_twice = || match listens {
+                    None => true,
+                    Some(true) => self.touch_solids.get(o).is_some_and(|scripted| !scripted || o < t),
+                    Some(false) => false,
+                };
+                if *other && !trigger || *other == trigger && tsf & FSOLID_NOT_SOLID == 0 && found_twice() {
+                    continue;
+                }
                 if let (Some(m), Some(cm)) = (brush, cm.as_ref()) {
-                    if !box_in_brush(cm, *m, (to, ta), (*omn, *omx), if *grow { 2.0 } else { 0.0 }) {
+                    if !box_in_brush(cm, *m, (to, ta), (*omn, *omx), if grow { 2.0 } else { 0.0 }) {
                         continue;
                     }
                 }
-                if *grow {
-                    if let (Some(p), Some(bt), Some(bo)) = (self.phys.as_ref(), self.phys_body(*t), self.phys_body(*o)) {
-                        if !p.world.bodies_can_touch(bt, bo) {
-                            continue;
-                        }
+                if grow || ignored {
+                    let collide = match (self.phys.as_ref(), self.phys_body(*t), self.phys_body(*o)) {
+                        (Some(p), Some(bt), Some(bo)) if ignored => p.world.body_contacts(bo).iter().any(|c| c.other == bt),
+                        (Some(p), Some(bt), Some(bo)) => p.world.bodies_can_touch(bt, bo),
+                        _ => !ignored,
+                    };
+                    if !collide {
+                        continue;
                     }
                 }
                 let st = self.world.ents[*t].as_ref().map(|e| e.serial).unwrap_or(0);
                 let so = self.world.ents[*o].as_ref().map(|e| e.serial).unwrap_or(0);
-                now.insert((*t, *o), (st, so));
+                now.insert((*t, *o), (st, so, (!other) as u8 | ((!trigger) as u8) << 1));
             }
         }
         let mut starts = Vec::new();
@@ -534,22 +557,26 @@ impl Game {
         let mut stays = Vec::new();
         let old = std::mem::take(&mut self.touching);
         for (k, s) in &old {
-            match now.get(k) {
-                Some(n) if n == s => stays.push((k.0 as u32, k.1 as u32)),
+            match now.get_mut(k) {
+                Some(n) if (n.0, n.1) == (s.0, s.1) => {
+                    // Whoever heard of the start hears of the end.
+                    n.2 = s.2;
+                    stays.push((k.0 as u32, k.1 as u32));
+                }
                 _ => {
                     let alive_t = self.world.ents.get(k.0).and_then(|e| e.as_ref()).map(|e| e.serial == s.0).unwrap_or(false);
                     let alive_o = self.world.ents.get(k.1).and_then(|e| e.as_ref()).map(|e| e.serial == s.1).unwrap_or(false);
                     if alive_t && alive_o {
-                        ends.push((k.0 as u32, k.1 as u32));
+                        ends.push((k.0 as u32, k.1 as u32, s.2));
                     } else {
-                        ends.push((if alive_t { k.0 as u32 } else { u32::MAX }, if alive_o { k.1 as u32 } else { u32::MAX }));
+                        ends.push((if alive_t { k.0 as u32 } else { u32::MAX }, if alive_o { k.1 as u32 } else { u32::MAX }, s.2));
                     }
                 }
             }
         }
         for (k, s) in &now {
-            if old.get(k) != Some(s) {
-                starts.push((k.0 as u32, k.1 as u32));
+            if old.get(k).map(|o| (o.0, o.1)) != Some((s.0, s.1)) {
+                starts.push((k.0 as u32, k.1 as u32, s.2));
             }
         }
         self.touching = now;
@@ -1014,15 +1041,10 @@ impl Server {
             return;
         }
         let Ok(f) = gmod::ienv(&rt.lua).get::<mlua::Function>("__lemni_touch") else { return };
-        let flat = |v: &[(u32, u32)]| -> Option<mlua::Table> {
-            let t = rt.lua.create_table_with_capacity(v.len() * 2, 0).ok()?;
-            for (i, (a, b)) in v.iter().enumerate() {
-                let _ = t.raw_set(i * 2 + 1, if *a == u32::MAX { -1 } else { *a as i64 });
-                let _ = t.raw_set(i * 2 + 2, if *b == u32::MAX { -1 } else { *b as i64 });
-            }
-            Some(t)
-        };
-        let (Some(a), Some(b), Some(c)) = (flat(&starts), flat(&ends), flat(&stays)) else { return };
+        let id = |i: u32| if i == u32::MAX { -1 } else { i as i64 };
+        let changes = |v: &[(u32, u32, u8)]| rt.lua.create_sequence_from(v.iter().flat_map(|e| [id(e.0), id(e.1), e.2 as i64])).ok();
+        let Ok(c) = rt.lua.create_sequence_from(stays.iter().flat_map(|e| [id(e.0), id(e.1)])) else { return };
+        let (Some(a), Some(b)) = (changes(&starts), changes(&ends)) else { return };
         if let Err(e) = f.call::<()>((a, b, c)) {
             rt.report_error(&e);
         }
@@ -1083,5 +1105,49 @@ mod tests {
             assert_eq!(kept, g.touching, "step {step}");
         }
         assert!(touched > 100, "the scene must have contacts: {touched}");
+    }
+
+    /// Read on the stock server: a zone touches weapons, items and scripted triggers all along without a start nor an end, and
+    /// debris does not exist for it unless it has the flag for it.
+    #[test]
+    fn a_zone_touches_weapons_in_silence_and_ignores_debris() {
+        const ZONE: i32 = FSOLID_TRIGGER | FSOLID_NOT_SOLID;
+        const WEAPON: i32 = FSOLID_TRIGGER | FSOLID_USE_TRIGGER_BOUNDS;
+        const DEAF: Option<bool> = None;
+        const SCRIPTED: Option<bool> = Some(true);
+        const DOOR: Option<bool> = Some(false);
+        // Two objects in the same place, 2 then 3: what one hears at the start, then when 3 leaves.
+        let meet = |first: (i32, i32, Option<bool>), second: (i32, i32, Option<bool>)| {
+            let reg = sendtable::Registry::load_json(include_str!("../../data/sendtables.json")).unwrap();
+            let mut g = Game::new(world::World::new(std::sync::Arc::new(reg)), 1);
+            let class = g.world.class_index("CPhysicsProp").unwrap();
+            for (idx, (flags, group, listens)) in [(2, first), (3, second)] {
+                g.world.spawn_at(idx, class, None);
+                g.world.set(idx, "m_vecMins", Value::Vector([-10.0; 3]));
+                g.world.set(idx, "m_vecMaxs", Value::Vector([10.0; 3]));
+                g.world.set(idx, "m_nSolidType", Value::Int(2));
+                g.world.set(idx, "movetype", Value::Int(6));
+                g.world.set(idx, "m_usSolidFlags", Value::Int(flags));
+                g.world.set(idx, "m_CollisionGroup", Value::Int(group));
+                g.touch_solids.extend(listens.map(|scripted| (idx, scripted)));
+            }
+            let (starts, _, _) = g.compute_touch_events();
+            // What stays must not change who hears of the end.
+            g.world.set(2, "m_vecOrigin", Value::Vector([1.0, 0.0, 0.0]));
+            assert_eq!(g.compute_touch_events().2.len(), starts.len());
+            g.world.set(3, "m_vecOrigin", Value::Vector([500.0, 0.0, 0.0]));
+            assert_eq!(g.compute_touch_events().1, starts);
+            starts
+        };
+        assert_eq!(meet((ZONE, 0, DEAF), (0, 0, DEAF)), [(2, 3, 1)], "a prop in a zone");
+        assert_eq!(meet((ZONE, 0, DEAF), (WEAPON, 11, DEAF)), [(2, 3, 0)], "a weapon in a zone");
+        assert_eq!(meet((0, 0, SCRIPTED), (WEAPON, 11, DEAF)), [(3, 2, 1)], "a weapon on a scripted object");
+        assert_eq!(meet((0, 0, SCRIPTED), (0, 0, DOOR)), [(3, 2, 3)], "a scripted object on a door");
+        assert_eq!(meet((ZONE, 0, DEAF), (0, COLLISION_GROUP_DEBRIS, DEAF)), [], "debris in a zone");
+        assert_eq!(meet((ZONE | FSOLID_TRIGGER_TOUCH_DEBRIS, 0, DEAF), (0, COLLISION_GROUP_DEBRIS, DEAF)), [(2, 3, 1)], "debris in a zone that wants it");
+        assert_eq!(meet((WEAPON, 11, DEAF), (WEAPON, 11, DEAF)), [], "two weapons");
+        assert_eq!(meet((0, 0, SCRIPTED), (0, 0, SCRIPTED)), [(2, 3, 3)], "two scripted objects");
+        assert_eq!(meet((FSOLID_TRIGGER, 0, SCRIPTED), (FSOLID_TRIGGER, 0, SCRIPTED)), [(2, 3, 0)], "two scripted triggers");
+        assert_eq!(meet((FSOLID_TRIGGER, 0, DEAF), (FSOLID_TRIGGER, 0, SCRIPTED)), [(3, 2, 0)], "only the second one listens");
     }
 }

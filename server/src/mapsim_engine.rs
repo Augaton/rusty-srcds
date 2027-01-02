@@ -185,11 +185,11 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
         "physinit_map" => Some(create_phys_for(g, idx)),
         "wanttouch" => {
             g.touch_gen += 1;
-            if eval_i(v) != 0 {
-                g.touch_solids.insert(idx);
-            } else {
-                g.touch_solids.remove(&idx);
-            }
+            // 1 for a map entity, 2 for a scripted one.
+            match eval_i(v) {
+                0 => g.touch_solids.remove(&idx),
+                kind => g.touch_solids.insert(idx, kind == 2),
+            };
             Some(true)
         }
         "physremove" => {

@@ -4810,6 +4810,34 @@ fn an_entity_that_became_a_body_thinks_no_more() {
     assert_eq!(thoughts, [10, 0]);
 }
 
+/// Read on the stock server: nobody hears of the start nor of the end of a contact with a weapon, an item or a scripted trigger, and
+/// both sides are touched all along.
+#[test]
+fn a_silent_contact_is_still_a_touch() {
+    let e = npc_env("silent_contact");
+    e.rt.lua.globals().set("TOUCH", gmod::ienv(&e.rt.lua).get::<mlua::Value>("__lemni_touch").unwrap()).unwrap();
+    let heard = e.run::<Vec<String>>(
+        r#"
+        local EM, log = __lemni_metas.Entity, {}
+        EM.IsWeapon = function() return false end
+        for name, e in pairs({ a = A, b = B }) do
+            local t = {}
+            for _, what in ipairs({ "StartTouch", "Touch", "EndTouch" }) do t[what] = function() log[#log + 1] = name .. " " .. what end end
+            I.SCRIPTED[e:EntIndex()], I.TABLES[e] = e, t
+        end
+        local a, b, out = A:EntIndex(), B:EntIndex(), {}
+        for told = 0, 3 do
+            log = {}
+            TOUCH({ a, b, told }, {}, {}) TOUCH({}, {}, { a, b }) TOUCH({}, { a, b, told }, {})
+            out[#out + 1] = table.concat(log, ", ")
+        end
+        return out
+        "#,
+    );
+    let all = ["a Touch, b Touch", "a StartTouch, a Touch, b Touch, a EndTouch", "b StartTouch, a Touch, b Touch, b EndTouch", "a StartTouch, b StartTouch, a Touch, b Touch, a EndTouch, b EndTouch"];
+    assert_eq!(heard, all);
+}
+
 /// Read on the stock server: the time given to SetPhysicsAttacker changes nothing.
 #[test]
 fn who_threw_an_object_answers_for_it_during_five_seconds() {
