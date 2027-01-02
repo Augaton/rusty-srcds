@@ -229,7 +229,7 @@ fn source_weld_uses_mass_normalized_impulses() {
         for (index, (limit, gravity, supported)) in [(88.0, true, false), (89.0, true, true), (98.0, false, false), (99.0, false, true)].into_iter().enumerate() {
             let body = world.add_body(&shape, 20.0, [index as f32 * 25.0, 0.0, 60.0], [0.0; 3], 0).unwrap();
             world.enable_gravity(body, gravity);
-            let weld = world.add_source_weld(anchor, body, ConstraintParams { force_limit: limit, nocollide: true, ..Default::default() }).unwrap();
+            let weld = world.add_weld(anchor, body, ConstraintParams { force_limit: limit, nocollide: true, ..Default::default() }).unwrap();
             if !gravity {
                 world.apply_force_center(body, [0.0, 0.0, -200.0]);
             }
@@ -252,7 +252,7 @@ fn unlimited_source_weld_preserves_fall_acceleration_after_mass_change() {
     world.set_drag_enabled(parent, false);
     world.set_drag_enabled(child, false);
     world.enable_gravity(child, false);
-    world.add_source_weld(parent, child, ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
+    world.add_weld(parent, child, ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
     world.set_mass(parent, 2_000.0);
 
     let steps = 40;
@@ -385,7 +385,7 @@ fn weld_holds_and_breaks() {
     let a = w.add_body(&s, 10.0, [0.0, 0.0, 90.0], [0.0, 0.0, 0.0], 2).unwrap();
     let b = w.add_body(&s, 10.0, [15.0, 0.0, 90.0], [0.0, 45.0, 0.0], 3).unwrap();
     let wa = w.add_weld(anchor, a, ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
-    let wb = w.add_weld(a, b, ConstraintParams { nocollide: true, force_limit: 1.0e7, ..Default::default() }).unwrap();
+    let wb = w.add_weld(a, b, ConstraintParams { nocollide: true, force_limit: 200.0, ..Default::default() }).unwrap();
     w.set_additional_iterations(b, 10);
     let rel0 = w.get_ang(b).unwrap();
     settle(&mut w, 132);
@@ -398,8 +398,6 @@ fn weld_holds_and_breaks() {
     let info = w.constraint_info(wa).unwrap();
     let expected = 20.0 * 600.0;
     assert!((info.last_force - expected).abs() < expected * 0.05, "weld force {} expected ~{}", info.last_force, expected);
-    w.set_constraint_limits(wb, 8000.0, 0.0);
-    settle(&mut w, 10);
     assert!(w.constraint_info(wb).is_some());
     w.apply_force_center(b, [0.0, 0.0, -600.0]);
     let mut broke = false;
@@ -708,6 +706,123 @@ fn a_map_drives_switches_and_stops_its_constraints() {
         let z = w.get_pos_ang(b).unwrap().0[2];
         assert!((z - 50.0).abs() < 1.0, "a slider that stops after 50 units went {}", 100.0 - z);
     }
+}
+
+/// Measured on stock: what one load of a pulley gives, the other one takes, `ratio` times, but both feel the same pull. Two
+/// loads of the same weight hang still even with a ratio of 2.
+#[test]
+fn a_pulley_hangs_two_loads_from_one_rope() {
+    let ball = CollisionShape::sphere(10.0);
+    for (masses, ratio, longer, fall) in [([50.0, 50.0], 1.0, 0.0, [0.0, 0.0]), ([100.0, 50.0], 1.0, 0.0, [61.0, -61.0]), ([50.0, 50.0], 2.0, 0.0, [0.0, 0.0]), ([50.0, 100.0], 2.0, 0.0, [-91.0, 46.0]), ([50.0, 50.0], 1.0, 50.0, [25.0, 25.0])] {
+        let mut w = PhysWorld::new();
+        let loads = [0, 1].map(|i| w.add_body(&ball, masses[i], [150.0 * i as f32, 0.0, 1000.0], [0.0; 3], 1).unwrap());
+        let wheels = [[0.0, 0.0, 1200.0], [150.0, 0.0, 1200.0]];
+        w.add_pulley(loads[0], loads[1], [0.0; 3], [0.0; 3], wheels, ratio, 200.0 + 200.0 * ratio + longer, ConstraintParams::default()).unwrap();
+        settle(&mut w, 51);
+        let gave = loads.map(|b| 1000.0 - w.get_pos(b).unwrap()[2]);
+        assert!((0..2).all(|i| (gave[i] - fall[i]).abs() < 4.0), "loads of {masses:?} kg with a ratio of {ratio} went down by {gave:?}, and by {fall:?} on stock");
+        assert!((gave[0] + gave[1] * ratio - longer).abs() < 1.0, "the rope changed by {}", gave[0] + gave[1] * ratio - longer);
+    }
+}
+
+/// The limits, in pounds, that hold and do not hold a load of 200 kg on stock.
+#[test]
+fn constraints_break_under_the_loads_of_stock() {
+    let ball = CollisionShape::sphere(10.0);
+    let (at, above) = ([0.0, 0.0, 1000.0], [0.0, 0.0, 1200.0]);
+    for (name, breaks, holds) in [("weld", 275.0, 286.0), ("ball socket", 275.0, 286.0), ("hinge", 275.0, 286.0), ("rope", 137.0, 144.0), ("pulley", 275.0, 286.0)] {
+        for (limit, held) in [(breaks, false), (holds, true)] {
+            let mut w = PhysWorld::new();
+            let (ground, load) = (w.world_body(), w.add_body(&ball, 200.0, at, [0.0; 3], 1).unwrap());
+            let params = ConstraintParams { force_limit: limit, ..Default::default() };
+            let id = match name {
+                "weld" => w.add_weld(load, ground, params),
+                "ball socket" => w.add_ballsocket_world(load, ground, at, params),
+                "hinge" => w.add_hinge(load, ground, at, [1.0, 0.0, 0.0], params),
+                "rope" => w.add_rope(load, ground, [0.0; 3], above, 200.0, false, params),
+                _ => {
+                    let other = w.add_body(&ball, 200.0, [150.0, 0.0, 1000.0], [0.0; 3], 1).unwrap();
+                    w.add_pulley(load, other, [0.0; 3], [0.0; 3], [above, [150.0, 0.0, 1200.0]], 1.0, 400.0, params)
+                }
+            };
+            settle(&mut w, 30);
+            assert_eq!(w.constraint_info(id.unwrap()).is_some(), held, "a {name} limited to {limit} pounds");
+        }
+    }
+}
+
+/// Read on stock: the limit that holds a plate of 200 kg given 300 degrees per second, alone or welded to another one, and at rest.
+#[test]
+fn torque_limits_hold_as_on_stock() {
+    let plate = CollisionShape::cuboid([-23.73, -23.73, -1.5], [23.73, 23.73, 1.5]);
+    let at = [0.0, 0.0, 1000.0];
+    for (case, limit) in [("weld", 15970.0), ("far hinge", 15970.0), ("two", 8925.0), ("two, the other kicked", 8925.0), ("heavy", 14585.0)] {
+        for (limit, held) in [(limit * 0.97, false), (limit * 1.03, true)] {
+            let mut w = PhysWorld::new();
+            let a = w.add_body(&plate, 200.0, at, [0.0; 3], 1).unwrap();
+            let params = ConstraintParams { torque_limit: limit, nocollide: true, ..Default::default() };
+            let other = match case {
+                "weld" | "far hinge" => w.world_body(),
+                _ => w.add_body(&plate, if case == "heavy" { 2000.0 } else { 200.0 }, [0.0, 0.0, 1010.0], [0.0; 3], 2).unwrap(),
+            };
+            let id = if case == "far hinge" { w.add_hinge(a, other, [0.0, 40.0, 1000.0], [0.0, 1.0, 0.0], params) } else { w.add_weld(a, other, params) }.unwrap();
+            settle(&mut w, 10);
+            assert!(w.constraint_info(id).is_some(), "{case}: broken at rest");
+            w.set_angular_velocity(if case == "two, the other kicked" { other } else { a }, [300.0, 0.0, 0.0]);
+            settle(&mut w, 10);
+            assert_eq!(w.constraint_info(id).is_some(), held, "{case}: limited to {limit}");
+        }
+    }
+    // At rest far from the axis, no limit is too small.
+    let mut w = PhysWorld::new();
+    let (ground, load) = (w.world_body(), w.add_body(&plate, 200.0, at, [0.0; 3], 1).unwrap());
+    let id = w.add_hinge(load, ground, [0.0, 40.0, 1000.0], [0.0, 1.0, 0.0], ConstraintParams { torque_limit: 1.0, ..Default::default() }).unwrap();
+    settle(&mut w, 66);
+    assert!(w.constraint_info(id).is_some());
+}
+
+/// Measured on stock with plates of 200 kg that hang in a chain. In a constraint system, two joints that share a plate hold
+/// twice what one alone does, and the lighter body of a joint counts alone: 176 pounds hold the lower of two plates there.
+#[test]
+fn the_joints_of_a_system_share_a_load() {
+    let plate = CollisionShape::cuboid([-23.73, -23.73, -1.5], [23.73, 23.73, 1.5]);
+    for (plates, limited, grouped, limit) in [(1, 0, true, 281.0), (2, 0, true, 282.0), (2, 1, true, 141.0), (2, 0, false, 562.0), (2, 1, false, 281.0)] {
+        for (limit, held) in [(limit * 0.95, false), (limit * 1.05, true)] {
+            let mut w = PhysWorld::new();
+            let (mut above, mut joint) = (w.world_body(), None);
+            for i in 0..plates {
+                let at = if i == 0 { [0.0, 0.0, 1040.0] } else { [0.0, 0.0, -40.0] };
+                let body = w.add_body(&plate, 200.0, [0.0, 0.0, 1000.0 - 80.0 * i as f32], [0.0; 3], i + 1).unwrap();
+                let params = ConstraintParams { force_limit: if i == limited { limit } else { 0.0 }, grouped, ..Default::default() };
+                let id = w.add_ballsocket(above, body, at, [0.0, 0.0, 40.0], params).unwrap();
+                if i == limited {
+                    joint = Some(id);
+                }
+                above = body;
+            }
+            settle(&mut w, 33);
+            assert_eq!(w.constraint_info(joint.unwrap()).is_some(), held, "joint {limited} of {plates}, grouped {grouped}, limited to {limit}");
+        }
+    }
+}
+
+/// A step that a fast jointed object cuts in parts counted the last effort of a sleeping joint once for each part, and broke it.
+#[test]
+fn a_joint_at_rest_does_not_add_up_its_last_effort() {
+    let mut w = PhysWorld::new();
+    let world = w.world_body();
+    let load = w.add_body(&CollisionShape::cuboid([-20.0; 3], [20.0; 3]), 200.0, [0.0, 0.0, 1000.0], [0.0; 3], 1).unwrap();
+    let id = w.add_ballsocket(world, load, [0.0, 0.0, 1040.0], [0.0, 0.0, 40.0], ConstraintParams { force_limit: 300.0, ..Default::default() }).unwrap();
+    settle(&mut w, 5);
+    w.sleep(load);
+    let fast = [0.0, 30.0].map(|x| w.add_body(&CollisionShape::cuboid([-8.0; 3], [8.0; 3]), 20.0, [500.0 + x, 0.0, 1000.0], [0.0; 3], 2).unwrap());
+    w.add_weld(fast[0], fast[1], ConstraintParams::default()).unwrap();
+    for b in fast {
+        w.set_velocity(b, [0.0, 2000.0, 0.0]);
+    }
+    settle(&mut w, 10);
+    assert!(w.is_asleep(load));
+    assert!(w.constraint_info(id).is_some());
 }
 
 /// A plate of 3000 kg on four wheels with as many sides.
@@ -1656,6 +1771,131 @@ fn a_body_put_to_sleep_keeps_its_joints_while_the_others_move() {
     }
     w.step(DT);
     assert!(b.iter().all(|h| w.is_asleep(*h)) && !w.any_active());
+}
+
+/// A map lays objects on the ground that sleep before their first step: woken later, they fell 2.5 units into it, and a whole
+/// temple of blocks welded together burst as it was pushed back out.
+#[test]
+fn what_starts_asleep_lies_on_the_ground_once_awake() {
+    let mut w = PhysWorld::new();
+    w.add_static(&CollisionShape::cuboid([-500.0, -500.0, -10.0], [500.0, 500.0, 0.0]), [0.0; 3], [0.0; 3], 0);
+    let cube = CollisionShape::cuboid([-20.0; 3], [20.0; 3]);
+    let pile = [20.0, 60.0, 100.0].map(|z| w.add_body(&cube, 5000.0, [0.0, 0.0, z], [0.0; 3], 1).unwrap());
+    for b in pile {
+        w.sleep(b);
+    }
+    settle(&mut w, 30);
+    assert!(pile.iter().all(|b| w.is_asleep(*b)));
+    w.wake(pile[0]);
+    for step in 0..30 {
+        w.step(DT);
+        for (b, z) in pile.iter().zip([20.0, 60.0, 100.0]) {
+            let at = w.get_pos(*b).unwrap()[2];
+            // A contact keeps half a unit between its two objects, so the pile rises a little. It must not sink.
+            assert!((-0.1..1.6).contains(&(at - z)), "step {step}: {at} instead of {z}");
+        }
+    }
+}
+
+/// As on stock: a map ties objects that start asleep, and none of them may move before something wakes them.
+#[test]
+fn ties_and_pairs_leave_the_sleeping_asleep() {
+    type Tie = fn(&mut PhysWorld, physics::BodyId, physics::BodyId, ConstraintParams) -> Option<physics::ConstraintId>;
+    let ties: [(&str, Tie); 6] = [
+        ("ball socket", |w, a, b, p| w.add_ballsocket(a, b, [15.0, 0.0, 0.0], [-15.0, 0.0, 0.0], p)),
+        ("rope", |w, a, b, p| w.add_rope(a, b, [0.0; 3], [0.0; 3], 20.0, false, p)),
+        ("pulley", |w, a, b, p| w.add_pulley(a, b, [0.0; 3], [0.0; 3], [[0.0, 0.0, 300.0], [30.0, 0.0, 300.0]], 1.0, 350.0, p)),
+        ("hinge", |w, a, b, p| w.add_hinge(a, b, [15.0, 0.0, 200.0], [0.0, 1.0, 0.0], p).inspect(|&id| w.set_hinge_friction(id, 5.0))),
+        ("slider", |w, a, b, p| {
+            w.add_slider(a, b, [0.0, 0.0, 200.0], [30.0, 0.0, 200.0], p).inspect(|&id| {
+                w.set_slider_friction(id, 5.0);
+                w.set_slider_limits(id, [0.0, 10.0]);
+            })
+        }),
+        ("no collide", |w, a, b, _| {
+            w.add_nocollide(a, b);
+            None
+        }),
+    ];
+    let pair = |w: &mut PhysWorld| [0.0, 30.0].map(|x| w.add_body(&CollisionShape::cuboid([-8.0; 3], [8.0; 3]), 20.0, [x, 0.0, 200.0], [0.0; 3], 1).unwrap());
+    let heights = |w: &PhysWorld, pair: [physics::BodyId; 2]| pair.map(|h| w.get_pos(h).unwrap()[2]);
+    for (name, tie) in ties {
+        for late in [false, true] {
+            let mut w = PhysWorld::new();
+            let [a, b] = pair(&mut w);
+            w.sleep(a);
+            w.sleep(b);
+            if late {
+                settle(&mut w, 2);
+            }
+            let tied = tie(&mut w, a, b, ConstraintParams::default());
+            settle(&mut w, 30);
+            let at = heights(&w, [a, b]);
+            assert!(w.is_asleep(a) && w.is_asleep(b) && at.iter().all(|z| *z > 199.0), "{name}: heights {at:?}");
+            if tied.is_some() {
+                w.wake(a);
+                settle(&mut w, 2);
+                assert!(!w.is_asleep(a) && !w.is_asleep(b), "{name}: one sleeps on, tied to the one that woke");
+            } else {
+                w.remove_nocollide(a, b);
+                settle(&mut w, 2);
+                assert!(w.is_asleep(a) && w.is_asleep(b), "{name}: its removal woke them");
+            }
+        }
+    }
+    // Tied to a body that moves, one that slept moves too.
+    let mut w = PhysWorld::new();
+    let [a, b] = pair(&mut w);
+    w.sleep(b);
+    settle(&mut w, 1);
+    w.add_weld(a, b, ConstraintParams::default()).unwrap();
+    settle(&mut w, 30);
+    let at = heights(&w, [a, b]);
+    assert!(at.iter().all(|z| *z < 150.0), "heights {at:?}");
+}
+
+/// A drum that carried another solid one flew away for ever: its own load pushed it at each step.
+#[test]
+fn what_an_object_carries_does_not_push_it() {
+    let drift = |parents: &[(u32, u32)]| {
+        let mut w = PhysWorld::new();
+        let cube = CollisionShape::cuboid([-10.0; 3], [10.0; 3]);
+        let load = w.add_body(&cube, 30.0, [0.0; 3], [0.0; 3], 5).unwrap();
+        w.enable_gravity(load, false);
+        let carried = [(6, 5.0), (7, -4.0)].map(|(entity, x)| (w.add_kinematic(&cube, [x, 0.0, 5.0], [0.0; 3], entity).unwrap(), x));
+        for _ in 0..66 {
+            w.set_roots(parents.iter().copied().collect());
+            let at = w.get_pos(load).unwrap();
+            for (b, x) in carried {
+                w.follow_target(b, [at[0] + x, at[1], at[2] + 5.0], [0.0; 3]);
+            }
+            w.step(DT);
+        }
+        let at = w.get_pos(load).unwrap();
+        at.iter().map(|v| v * v).sum::<f32>().sqrt()
+    };
+    assert!(drift(&[]) > 50.0, "two strangers push each other: {}", drift(&[]));
+    assert!(drift(&[(6, 5), (7, 5)]) < 0.01, "not those of one family: {}", drift(&[(6, 5), (7, 5)]));
+}
+
+/// Read on stock: 5.07 units per second squared for 1 kg and one unit of `slidefriction`, at any speed, then the load stays there.
+#[test]
+fn a_slider_brakes_with_the_same_force_at_any_speed() {
+    for (mass, friction, speed, slope) in [(50.0, 1000.0, 200.0, 0.0), (20.0, 400.0, 400.0, 0.0), (200.0, 2000.0, 100.0, 0.0), (50.0, 1000.0, 200.0, 0.05)] {
+        let mut w = PhysWorld::new();
+        let b = w.add_body(&CollisionShape::cuboid([-8.0; 3], [8.0; 3]), mass, [0.0, 0.0, 200.0], [0.0; 3], 1).unwrap();
+        let id = w.add_slider(b, w.world_body(), [0.0, 0.0, 200.0], [100.0, 0.0, 200.0 + 100.0 * slope], ConstraintParams::default()).unwrap();
+        w.set_slider_friction(id, friction);
+        w.set_drag_enabled(b, false);
+        w.set_velocity(b, [speed, 0.0, speed * slope]);
+        settle(&mut w, 33);
+        let (now, want) = (w.get_velocity(b).unwrap()[0], speed - (friction * 5.07 / mass + 600.0 * slope) * 33.0 * DT);
+        assert!((now - want).abs() < 3.0, "{mass} kg, {friction}: {now} units per second instead of {want}");
+        settle(&mut w, 400);
+        let stopped = w.get_pos(b).unwrap()[0];
+        settle(&mut w, 200);
+        assert!((w.get_pos(b).unwrap()[0] - stopped).abs() < 0.1, "{mass} kg, {friction}: it still slides");
+    }
 }
 
 /// Two corpses go through each other, but the limbs of one do not.

@@ -16,7 +16,7 @@ use crate::dynamics::solver::solver_contact_graph::ContactRef;
 use crate::dynamics::solver::joint_constraint::WritebackId;
 use crate::dynamics::{JointGraphEdge, RigidBodyType, RigidBodyVelocity};
 use crate::geometry::ContactManifold;
-use crate::math::Real;
+use crate::math::{DIM, Real};
 use parry::math::SIMD_WIDTH;
 
 use super::solve::solve_pass;
@@ -739,8 +739,12 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                     let joint = unsafe { &mut (*ctx.joints.add(*joint)).weight };
                     if let Some(sum) = &mut joint.solver_impulse_sum {
                         for row in &joints.velocity_constraints[rows.clone()] {
-                            if let WritebackId::Dof(axis) = row.writeback_id {
-                                sum[axis] += row.impulse;
+                            if let WritebackId::Dof(axis) | WritebackId::Limit(axis) = row.writeback_id {
+                                if axis < DIM {
+                                    sum.linear[axis] += row.impulse;
+                                }
+                                sum.angular[0] += row.ang_jac1 * row.impulse;
+                                sum.angular[1] += row.ang_jac2 * row.impulse;
                             }
                         }
                     }

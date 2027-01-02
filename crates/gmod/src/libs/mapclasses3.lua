@@ -134,6 +134,7 @@ PHYSPROP.init = function(e, s, kv)
 		e:SetMoveType(0)
 		if hasf(s, 4) then e:SetCollisionGroup(1) end
 	end
+	M.start_phys(e, kv, hasf(s, 1))
 end
 MC.prop_physics = PHYSPROP
 MC.prop_physics_override = PHYSPROP

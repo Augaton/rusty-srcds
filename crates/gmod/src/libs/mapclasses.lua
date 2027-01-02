@@ -758,6 +758,15 @@ BREAKABLE.wantstouch = function(e, s) return hasf(s, 2) end
 MC.func_breakable = BREAKABLE
 MC.func_breakable_surf = BREAKABLE
 
+-- How the body of a map object starts. At once, before any constraint ties it to another one.
+function M.start_phys(e, kv, asleep)
+	local ph = e:GetPhysicsObject()
+	if not IsValid(ph) then return end
+	local scale = kn(kv, "massscale", 0)
+	if scale > 0 then ph:SetMass(ph:GetMass() * scale) end
+	if asleep then ph:Sleep() end
+end
+
 local PHYSBOX = inherit(BREAKABLE, { input = {} })
 PHYSBOX.init = function(e, s, kv)
 	BREAKABLE.init(e, s, kv)
@@ -766,16 +775,7 @@ PHYSBOX.init = function(e, s, kv)
 		if e:GetMoveType() == 0 then e:SetMoveType(MOVETYPE_VPHYSICS or 6) end
 	end
 	if e:GetMaxHealth() <= 0 then e:SetMaxHealth(1) end
-	timer.Simple(0, function()
-		if not isvalid(e) then return end
-		local ph = e:GetPhysicsObject()
-		if IsValid(ph) then
-			if hasf(s, 32768) then ph:EnableMotion(false) end
-			if hasf(s, 4096) then ph:Sleep() end
-			local m = kn(kv, "massscale", 0)
-			if m > 0 then ph:SetMass(ph:GetMass() * m) end
-		end
-	end)
+	M.start_phys(e, kv, hasf(s, 4096))
 end
 PHYSBOX.damage = function(e, s, dmg)
 	local ph, f = e:GetPhysicsObject(), dmg:GetDamageForce()
@@ -1069,10 +1069,12 @@ end
 TT.blocked = function(e, s, o) if s.dmg ~= 0 and isvalid(o) then hurt(o, s.dmg, DMG_CRUSH, e, e) end end
 MC.func_tracktrain = TT
 
+local DEBRIS = { [1] = true, [2] = true, [3] = true } -- the collision groups of debris, of debris that triggers feel and of interactive debris
 local function trig_passes(e, s, o)
 	if not isvalid(o) then return false end
 	local f = s.sf or 0
 	local ok = band(f, 64) ~= 0 or (band(f, 1) ~= 0 and o:IsPlayer()) or (band(f, 2) ~= 0 and (o:IsNPC() or (o.IsNextBot and o:IsNextBot()))) or (band(f, 4) ~= 0 and o:GetClass() == "func_pushable") or (band(f, 8) ~= 0 and o:GetMoveType() == MOVETYPE_VPHYSICS)
+		or (band(f, 1024) ~= 0 and DEBRIS[o:GetCollisionGroup()])
 	if not ok then return false end
 	if o:IsPlayer() then
 		if band(f, 32) ~= 0 and not o:InVehicle() then return false end
@@ -1091,6 +1093,7 @@ local function trig_enable(e, s, on)
 end
 TRIG.init = function(e, s, kv)
 	addsf(e, FSOLID_NOT_SOLID)
+	if e:GetSolid() == 0 then e:SetSolid(1) end -- SOLID_BSP: a map has it already, a trigger that Lua makes does not.
 	addfx(e, EF_NODRAW)
 	s.touching = setmetatable({}, { __mode = "k" })
 	trig_enable(e, s, not kb(kv, "startdisabled", false))
@@ -1346,9 +1349,12 @@ MC.trigger_vphysics_motion = trigger({
 		ph:Wake()
 	end,
 })
-MC.trigger_proximity = trigger({})
-MC.trigger_impact = trigger({})
-MC.trigger_serverragdoll = trigger({})
+-- It dissolves whatever passes its filters.
+MC.trigger_physics_trap = trigger({ touch = function(e, s, o)
+	if not s.disabled and trig_passes(e, s, o) then o:Dissolve(kn(s.lkv, "dissolvetype", 0), 0, Vector(0, 0, 0)) end
+end })
+-- These only report what touches them. Without a class of their own they would stand as solid blocks.
+for _, c in ipairs({ "proximity", "impact", "serverragdoll", "hierarchy", "waterydeath", "rpgfire", "togglesave", "super_armor" }) do MC["trigger_" .. c] = trigger({}) end
 MC.func_ladder = { init = function(e, s) addsf(e, FSOLID_NOT_SOLID) end }
 
 local FILTER = { input = {} }

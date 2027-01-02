@@ -1,5 +1,14 @@
 use crate::dynamics::{GenericJoint, ImpulseJointHandle, RigidBodyHandle};
-use crate::math::SpatialVector;
+use crate::math::{AngVector, SpatialVector, Vector};
+
+/// What the locked and limited axes of a joint applied during the last step, all substeps together.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct JointImpulseSum {
+    /// Along the axes of the joint.
+    pub linear: Vector,
+    /// Around the centre of mass of each body, the lever of the linear part included.
+    pub angular: [AngVector; 2],
+}
 
 #[cfg_attr(feature = "serde-serialize", derive(Serialize, Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +37,7 @@ pub struct ImpulseJoint {
 
     #[cfg_attr(feature = "serde-serialize", serde(skip))]
     #[doc(hidden)]
-    pub solver_impulse_sum: Option<SpatialVector>,
+    pub solver_impulse_sum: Option<JointImpulseSum>,
 
     // A joint needs to know its handle to simplify its removal.
     pub(crate) handle: ImpulseJointHandle,

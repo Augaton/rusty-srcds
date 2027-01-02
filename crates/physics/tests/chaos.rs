@@ -45,7 +45,7 @@ fn play(seed: u64, steps: usize) {
         for _ in 0..r.below(12) {
             let b = bodies[r.below(bodies.len())];
             let o = bodies[r.below(bodies.len())];
-            let limits = ConstraintParams { force_limit: if r.below(3) == 0 { r.num(0.0, 5000.0) } else { 0.0 }, torque_limit: if r.below(4) == 0 { r.num(0.0, 5000.0) } else { 0.0 }, nocollide: r.yes(), user_data: 1 };
+            let limits = ConstraintParams { force_limit: if r.below(3) == 0 { r.num(0.0, 5000.0) } else { 0.0 }, torque_limit: if r.below(4) == 0 { r.num(0.0, 5000.0) } else { 0.0 }, nocollide: r.yes(), grouped: r.yes(), user_data: 1 };
             match r.below(40) {
                 0..=7 if bodies.len() < 60 => {
                     let half = [r.within(1.0, 40.0), r.within(1.0, 40.0), r.within(1.0, 40.0)];
@@ -74,7 +74,7 @@ fn play(seed: u64, steps: usize) {
                 23 => w.enable_gravity(b, r.yes()),
                 24 => w.set_buoyancy_ratio(b, r.num(0.0, 1.0)),
                 25 => joints.extend(w.add_weld(b, o, limits)),
-                26 => joints.extend(w.add_source_weld(b, o, limits)),
+                26 => joints.extend(w.add_pulley(b, o, r.vec(20.0), r.vec(20.0), [r.vec(300.0), r.vec(300.0)], r.num(0.0, 4.0), r.num(0.0, 600.0), limits)),
                 27 => joints.extend(w.add_ballsocket(b, o, r.vec(20.0), r.vec(20.0), limits)),
                 28 => joints.extend(w.add_rope(b, o, r.vec(20.0), r.vec(20.0), r.num(0.0, 300.0), r.yes(), limits)),
                 29 => {

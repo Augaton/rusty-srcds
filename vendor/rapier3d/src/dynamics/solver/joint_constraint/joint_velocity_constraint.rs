@@ -1,10 +1,10 @@
 use crate::dynamics::solver::SolverVel;
 use crate::dynamics::solver::joint_constraint::{AngularLimitParams, JointConstraintHelper};
 use crate::dynamics::{
-    GenericJoint, IntegrationParameters, JointAxesMask, JointGraphEdge, JointIndex,
+    GenericJoint, IntegrationParameters, JointAxesMask, JointGraphEdge, JointIndex, JointPulley,
 };
-use crate::math::{ANG_DIM, DIM, Real, SPATIAL_DIM};
-use crate::utils::{ComponentMul, DotProduct, ScalarType, SimdRealCopy};
+use crate::math::{ANG_DIM, DIM, Real, SPATIAL_DIM, Vector};
+use crate::utils::{AngularInertiaOps, ComponentMul, CrossProduct, DotProduct, ScalarType, SimdRealCopy};
 
 use crate::dynamics::solver::solver_body::SolverBodies;
 use crate::math::{SIMD_WIDTH, SimdReal};
@@ -90,6 +90,9 @@ pub struct JointConstraint<N: ScalarType, const LANES: usize> {
     pub im1: N::Vector,
     pub im2: N::Vector,
 
+    /// For a pulley, which has no wide row: the direction of the first body, where `lin_jac` is only that of the second.
+    pub pulley: Option<Vector>,
+
     pub writeback_id: WritebackId,
 }
 
@@ -167,6 +170,21 @@ impl JointConstraint<Real, 1> {
         let erp_inv_dt = joint.softness.erp_inv_dt(params.dt);
         let cfm_coeff = joint.softness.cfm_coeff(params.dt);
 
+        if let Some(pulley) = &joint.pulley {
+            out[0] = Self::pulley(
+                params,
+                joint_id,
+                body1,
+                body2,
+                [frame1.translation, frame2.translation],
+                pulley,
+                joint.limits[0].max,
+                erp_inv_dt,
+                cfm_coeff,
+            );
+            return 1;
+        }
+
         // The has_lin/ang_coupling test is needed to avoid shl overflow later.
         let has_lin_coupling = (coupled_axes & JointAxesMask::LIN_AXES.bits()) != 0;
         let first_coupled_lin_axis_id =
@@ -187,6 +205,14 @@ impl JointConstraint<Real, 1> {
             (locked_axes | limit_axes | motor_axes) & JointAxesMask::ANG_AXES.bits() != 0,
         );
 
+        let motor_id = |i: usize| {
+            if joint.motors[i].is_friction() {
+                WritebackId::Friction(i)
+            } else {
+                WritebackId::Motor(i)
+            }
+        };
+
         let start = len;
         for i in DIM..SPATIAL_DIM {
             if (motor_axes & !coupled_axes) & (1 << i) != 0 {
@@ -196,11 +222,7 @@ impl JointConstraint<Real, 1> {
                     body2,
                     i - DIM,
                     &joint.motors[i].motor_params(params.dt),
-                    if joint.motors[i].is_friction() {
-                        WritebackId::Friction(i)
-                    } else {
-                        WritebackId::Motor(i)
-                    },
+                    motor_id(i),
                 );
                 len += 1;
             }
@@ -221,7 +243,7 @@ impl JointConstraint<Real, 1> {
                     i,
                     &joint.motors[i].motor_params(params.dt),
                     limits,
-                    WritebackId::Motor(i),
+                    motor_id(i),
                 );
                 len += 1;
             }
@@ -362,17 +384,96 @@ impl JointConstraint<Real, 1> {
         len
     }
 
+    /// The row of a pulley, which keeps the length of its ropes: what the second body gives counts `ratio` times, but the
+    /// force on it does not, so that `im2` is divided by the ratio that `lin_jac` already holds.
+    #[allow(clippy::too_many_arguments)]
+    fn pulley(
+        params: &IntegrationParameters,
+        joint_id: JointIndex,
+        body1: &JointSolverBody<Real, 1>,
+        body2: &JointSolverBody<Real, 1>,
+        anchors: [Vector; 2],
+        pulley: &JointPulley,
+        length: Real,
+        erp_inv_dt: Real,
+        cfm_coeff: Real,
+    ) -> Self {
+        let ropes = [anchors[0] - pulley.wheels[0], anchors[1] - pulley.wheels[1]];
+        let lengths = ropes.map(|rope| rope.length());
+        let [dir1, dir2] = ropes.map(|rope| rope.normalize_or_zero());
+        let ang1 = -(anchors[0] - body1.world_com).gcross(dir1);
+        let ang2 = (anchors[1] - body2.world_com).gcross(dir2);
+        let (ii_ang_jac1, ii_ang_jac2) = (body1.ii.transform_vector(ang1), body2.ii.transform_vector(ang2));
+        let gave = dir1.gdot(body1.im.component_mul(&dir1))
+            + ii_ang_jac1.gdot(ang1)
+            + (dir2.gdot(body2.im.component_mul(&dir2)) + ii_ang_jac2.gdot(ang2)) * pulley.ratio;
+        let cfm_gain = gave * cfm_coeff;
+        let max_bias = params.max_corrective_velocity();
+        let error = lengths[0] + lengths[1] * pulley.ratio - length;
+
+        Self {
+            joint_id: [joint_id],
+            solver_vel1: body1.solver_vel,
+            solver_vel2: body2.solver_vel,
+            im1: body1.im,
+            im2: body2.im / pulley.ratio,
+            impulse: 0.0,
+            impulse_bounds: [-Real::MAX, Real::MAX],
+            lin_jac: dir2 * pulley.ratio,
+            ang_jac1: ang1,
+            ang_jac2: ang2 * pulley.ratio,
+            ii_ang_jac1,
+            ii_ang_jac2,
+            inv_lhs: crate::utils::inv(gave + cfm_gain),
+            cfm_coeff,
+            cfm_gain,
+            rhs: (error * erp_inv_dt).clamp(-max_bias, max_bias),
+            rhs_wo_bias: 0.0,
+            pulley: Some(-dir1),
+            writeback_id: WritebackId::Limit(0),
+        }
+    }
+
+    /// As `solve_generic`, with a direction for each body.
+    fn solve_pulley(
+        &mut self,
+        dir1: Vector,
+        solver_vel1: &mut SolverVel<Real>,
+        solver_vel2: &mut SolverVel<Real>,
+    ) {
+        let dvel = self.lin_jac.gdot(solver_vel2.linear) - dir1.gdot(solver_vel1.linear)
+            + self.ang_jac2.gdot(solver_vel2.angular)
+            - self.ang_jac1.gdot(solver_vel1.angular);
+        let delta_impulse =
+            self.inv_lhs * (dvel + self.rhs - self.cfm_gain * self.impulse);
+        self.impulse += delta_impulse;
+
+        solver_vel1.linear += (dir1 * delta_impulse).component_mul(&self.im1);
+        solver_vel1.angular += self.ii_ang_jac1 * delta_impulse;
+        solver_vel2.linear -= (self.lin_jac * delta_impulse).component_mul(&self.im2);
+        solver_vel2.angular -= self.ii_ang_jac2 * delta_impulse;
+    }
+
     pub fn solve(&mut self, solver_vels: &mut SolverBodies) {
         let mut solver_vel1 = solver_vels.get_vel(self.solver_vel1[0]);
         let mut solver_vel2 = solver_vels.get_vel(self.solver_vel2[0]);
 
-        self.solve_generic(&mut solver_vel1, &mut solver_vel2);
+        if let Some(dir1) = self.pulley {
+            self.solve_pulley(dir1, &mut solver_vel1, &mut solver_vel2);
+        } else {
+            self.solve_generic(&mut solver_vel1, &mut solver_vel2);
+        }
 
         solver_vels.set_vel(self.solver_vel1[0], solver_vel1);
         solver_vels.set_vel(self.solver_vel2[0], solver_vel2);
     }
 
     pub fn warmstart(&mut self, solver_vels: &mut SolverBodies) {
+        // A pulley starts anew instead: its last impulse pulled along other directions.
+        if self.pulley.is_some() {
+            self.impulse = 0.0;
+            return;
+        }
         let mut solver_vel1 = solver_vels.get_vel(self.solver_vel1[0]);
         let mut solver_vel2 = solver_vels.get_vel(self.solver_vel2[0]);
 

@@ -114,7 +114,7 @@ impl StagedIslandSolver {
         for &index in joint_indices {
             let joint = &mut impulse_joints[index].weight;
             if let Some(sum) = &mut joint.solver_impulse_sum {
-                *sum = [0.0; crate::math::SPATIAL_DIM];
+                *sum = Default::default();
                 track_impulses = true;
             }
             let last_slot = joint

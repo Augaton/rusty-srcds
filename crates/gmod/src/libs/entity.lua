@@ -1672,6 +1672,7 @@ function __lemni_remove_now(self)
 	s.removed = true
 	E.tell_removed(self)
 	E.take_along(self, i, s)
+	if CLASSES[self] == "logic_collision_pair" then E.pair_removed(self) end
 	SCRIPTED[i] = nil
 	THINK_NEXT[i] = nil
 	local q = E.RMQ
@@ -3026,6 +3027,9 @@ function EntityMeta:SetModel(m)
 	if info and not self:IsPlayer() then
 		local a, b = info.mins, info.maxs
 		self:SetCollisionBounds(Vector(a[1], a[2], a[3]), Vector(b[1], b[2], b[3]))
+	elseif string.sub(m, 1, 1) == "*" and E.get(i, "bmodel_mins") then
+		-- A brush model of the map.
+		self:SetCollisionBounds(Vector(E.get(i, "bmodel_mins")), Vector(E.get(i, "bmodel_maxs")))
 	end
 end
 
@@ -5191,15 +5195,29 @@ end
 function EntityMeta:SetPhysConstraintObjects(p1, p2) local s = state(self) s.cobj1, s.cobj2 = p1, p2 end
 -- In a block of its own: the file is near the 200 locals that Lua allows.
 do
-local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "spring", phys_hinge = "hinge", phys_slideconstraint = "slider", phys_ragdollconstraint = "ragdoll" }
+local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "spring", phys_hinge = "hinge", phys_slideconstraint = "slider", phys_ragdollconstraint = "ragdoll", phys_pulleyconstraint = "pulley" }
 local function pent_of(p) if p == nil then return nil end local e = p.GetEntity and p:GetEntity() if e == game.GetWorld() then return 0 end if IsValid(e) then return IDX[e] end return nil end
 local function vecarg(s) local x, y, z = tostring(s or ""):match("(%S+)%s+(%S+)%s+(%S+)") return Vector(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0) end
--- What a map attaches by its name: an anchor stands for its parent, and a name that nothing solid bears for the world.
+-- What a map attaches by its name, where an anchor stands for its parent. A name that nothing solid bears stands for the world.
 local function named_phys(name)
 	local e = __lemni_mapapi.find_by_name(name or "")[1]
 	if IsValid(e) and CLASSES[e] == "info_constraint_anchor" then e = e:GetParent() end
 	local p = IsValid(e) and e:GetPhysicsObject()
 	return IsValid(p) and p or game.GetWorld():GetPhysicsObject()
+end
+-- Whether the two objects of a `logic_collision_pair` pass through each other. Pairs do not add up: the last word counts.
+local function keep_apart(self, apart)
+	local s = state(self)
+	local kv = s.lkv or s.kv
+	local p1, p2 = s.cobj1 or named_phys(kv.attach1), s.cobj2 or named_phys(kv.attach2)
+	local a, b = pent_of(p1), pent_of(p2)
+	if not a or not b then return end
+	s.apart = apart
+	E.constraint(IDX[self], apart and "nocollide" or "collide", a, b, { PH[p1] and PH[p1].bone or 0, PH[p2] and PH[p2].bone or 0 })
+end
+function E.pair_removed(self)
+	local s = state(self)
+	if s.apart and tonumber((s.lkv or s.kv).disable_on_remove or "") == 1 then keep_apart(self, false) end
 end
 -- Returns false for a constraint that cannot be: stock removes it.
 local function make_constraint(self)
@@ -5207,7 +5225,7 @@ local function make_constraint(self)
 	if not s or s.cdone then return end
 	local cls = CLASSES[self] or ""
 	local kv = s.lkv or s.kv
-	if not s.cobj1 and not s.cobj2 and cls ~= "phys_spring" and cls ~= "logic_collision_pair" then
+	if not s.cobj1 and not s.cobj2 and cls ~= "phys_spring" then
 		s.cobj1, s.cobj2 = named_phys(kv.attach1), named_phys(kv.attach2)
 		if pent_of(s.cobj1) == 0 and pent_of(s.cobj2) == 0 then return false end
 	end
@@ -5224,20 +5242,22 @@ local function make_constraint(self)
 	local function tolocal(i, e, r, p, v) if i == 0 then return v end if r then return p:WorldToLocal(v) end return e:WorldToLocal(v) end
 	local la, lb = tolocal(ia, ea, ra, s.cobj1, pos), tolocal(ib, eb, rb, s.cobj2, pos)
 	local wa, wb, axis, length, rigid = pos, pos, Vector(0, 0, 1), 0, 0
-	local lim, onlyrot, ang, constant, damping, relative_damping, friction = { 0, 0, 0, 0, 0, 0 }, 0, self:GetAngles(), 0, 0, 0, 0
-	local kind
-	if cls == "logic_collision_pair" then
-		if tonumber(kv.startdisabled or "0") == 1 then return end
-		kind = "nocollide"
-	else
-		kind = CKIND[cls]
-	end
+	local lim, onlyrot, ang, constant, damping, relative_damping, friction, ratio = { 0, 0, 0, 0, 0, 0 }, 0, self:GetAngles(), 0, 0, 0, 0, 0
+	local kind = CKIND[cls]
 	if not kind then return end
-	if kind == "rope" then
+	if kind == "ballsocket" then
+		-- Neither does the torque limit of this one.
+		torque = 0
+	elseif kind == "rope" then
 		local ap = vecarg(kv.attachpoint or kv.springaxis)
 		lb = tolocal(ib, eb, rb, s.cobj2, ap)
 		length = tonumber(kv.length or "") or pos:Distance(ap) + (tonumber(kv.addlength or "") or 0)
 		rigid = bit.band(flags, 2) ~= 0 and 1 or 0
+	elseif kind == "pulley" then
+		-- Each rope is tied to a point of its object, and runs from there to its wheel.
+		la, lb, wb = vecarg(kv.objoffset1), vecarg(kv.objoffset2), vecarg(kv.position2)
+		ratio = tonumber(kv.gearratio or "") or 0
+		length = (tonumber(kv.addlength or "") or 0) + pos:Distance(s.cobj1:LocalToWorld(la)) + wb:Distance(s.cobj2:LocalToWorld(lb)) * ratio
 	elseif kind == "hinge" then
 		local p2 = vecarg(kv.hingeaxis)
 		if p2 == pos then return false end
@@ -5245,6 +5265,7 @@ local function make_constraint(self)
 		friction = tonumber(kv.hingefriction or "0") or 0
 	elseif kind == "slider" then
 		wb = vecarg(kv.slideaxis)
+		friction = tonumber(kv.slidefriction or "") or 0
 		if bit.band(flags, 2) ~= 0 then
 			-- From where the object is to both ends of the line, or no further if it starts beyond one.
 			local dir, at = (wb - pos):GetNormalized(), ib == 0 and ea:GetPos() or eb:GetPos()
@@ -5254,6 +5275,8 @@ local function make_constraint(self)
 		local function k(n) return tonumber(kv[n] or "0") or 0 end
 		lim = { k("xmin"), k("xmax"), k("ymin"), k("ymax"), k("zmin"), k("zmax") }
 		onlyrot = bit.band(flags, 2) ~= 0 and 1 or 0
+		-- Its limits count for nothing on stock.
+		force, torque = 0, 0
 	elseif kind == "spring" then
 		local ap = vecarg(kv.springaxis)
 		lb = tolocal(ib, eb, rb, s.cobj2, ap)
@@ -5266,14 +5289,17 @@ local function make_constraint(self)
 		relative_damping = tonumber(kv.relativedamping or "0.01") or 0.01
 	end
 	s.cdone = true
-	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping, relative_damping, friction })
+	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping, relative_damping, friction, ratio, (IsValid(__lemni_int.CONSTRAINT_SYSTEM) or (kv.constraintsystem or "") ~= "") and 1 or 0 })
 	if kind ~= "spring" and bit.band(flags, 4) ~= 0 then E.setnum(IDX[self], "phys_constraint_on", 0) end
 end
 local base_activate = EntityMeta.Activate
 function EntityMeta:Activate()
 	if base_activate then base_activate(self) end
 	local c = CLASSES[self] or ""
-	if c == "phys_spring" or c == "logic_collision_pair" then make_constraint(self)
+	if c == "phys_spring" then make_constraint(self)
+	elseif c == "logic_collision_pair" then
+		local s = state(self)
+		if tonumber((s.lkv or s.kv).startdisabled or "") == 1 then keep_apart(self, true) end
 	elseif CKIND[c] and bit.band(self:GetSpawnFlags(), 16) == 0 and make_constraint(self) == false then self:Remove() end
 end
 -- The inputs of the constraints of a map. Turned back on, a constraint pulls its objects to where it was made.
@@ -5307,9 +5333,7 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	if IsValid(e) and CLASSES[e] ~= "phys_spring" and CKIND[CLASSES[e]] and constraint_input(e, string.lower(tostring(input)), param) then return true end
 	if IsValid(e) and CLASSES[e] == "logic_collision_pair" then
 		local l = string.lower(tostring(input))
-		local s = state(e)
-		if l == "disablecollisions" then (s.lkv or s.kv).startdisabled = "0" s.cdone = nil make_constraint(e) return true end
-		if l == "enablecollisions" then E.setint(idx, "physdestroy", 1) return true end
+		if l == "disablecollisions" or l == "enablecollisions" then keep_apart(e, l == "disablecollisions") return true end
 	end
 	return base_accept(idx, input, param, activator, caller, direct)
 end
@@ -5324,7 +5348,6 @@ function EntityMeta:GetPhysicsObject()
 	return base_getphys2(self)
 end
 
-function SetPhysConstraintSystem(e) end
 function EntityMeta:SetEntity(name, ent)
 	local i = IDX[self]
 	if not i or i < 0 then return end

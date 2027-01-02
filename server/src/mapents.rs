@@ -991,8 +991,9 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
         }
         _ => {}
     }
-    if engine_class(cls) == Some("CBaseTrigger") && spawnflags & 0x400 != 0 {
-        add_bits(game, idx, "m_usSolidFlags", FSOLID_TRIGGER_TOUCH_DEBRIS);
+    // A trigger is never solid. Said here, before the bodies of the map are made: as a block it would throw out all it covers.
+    if matches!(engine_class(cls), Some("CBaseTrigger" | "CTriggerPlayerMovement")) {
+        add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID | if spawnflags & 0x400 != 0 { FSOLID_TRIGGER_TOUCH_DEBRIS } else { 0 });
     }
 }
 

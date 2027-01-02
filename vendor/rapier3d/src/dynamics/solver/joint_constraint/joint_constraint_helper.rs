@@ -282,6 +282,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -408,6 +409,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -457,6 +459,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -563,6 +566,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -625,6 +629,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -672,6 +677,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,
@@ -788,6 +794,7 @@ impl JointConstraintHelper<Real> {
 
         JointConstraint {
             joint_id,
+            pulley: None,
             solver_vel1: body1.solver_vel,
             solver_vel2: body2.solver_vel,
             im1: body1.im,

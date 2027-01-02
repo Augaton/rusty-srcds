@@ -279,6 +279,17 @@ pub enum JointEnabled {
     Disabled,
 }
 
+/// Turns the coupled linear limit of a joint into the length of two ropes: one from a fixed wheel to the first body, and one
+/// from another wheel to the second body, which counts `ratio` times. Both ropes pull with the same force, as on stock.
+#[cfg_attr(feature = "serde-serialize", derive(Serialize, Deserialize))]
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct JointPulley {
+    /// Where each rope runs over its wheel, in world-space.
+    pub wheels: [Vector; 2],
+    /// How much of the first rope one unit of the second one takes.
+    pub ratio: Real,
+}
+
 #[cfg_attr(feature = "serde-serialize", derive(Serialize, Deserialize))]
 #[derive(Copy, Clone, Debug, PartialEq)]
 /// A generic joint.
@@ -314,6 +325,8 @@ pub struct GenericJoint {
     pub motors: [JointMotor; SPATIAL_DIM],
     /// The coefficients controlling the joint constraints’ softness.
     pub softness: SpringCoefficients<Real>,
+    /// Set for a pulley, whose only row is then that of the first linear limit.
+    pub pulley: Option<JointPulley>,
     /// Are contacts between the attached rigid-bodies enabled?
     pub contacts_enabled: bool,
     /// Whether the joint is enabled.
@@ -334,6 +347,7 @@ impl Default for GenericJoint {
             limits: [JointLimits::default(); SPATIAL_DIM],
             motors: [JointMotor::default(); SPATIAL_DIM],
             softness: SpringCoefficients::joint_defaults(),
+            pulley: None,
             contacts_enabled: true,
             enabled: JointEnabled::Enabled,
             user_data: 0,

@@ -74,22 +74,18 @@ pub fn create_phys_for(g: &mut Game, idx: usize) -> bool {
     let solid = geti(g, idx, "m_nSolidType");
     if cls.starts_with("prop_physics") || cls == "func_physbox" || cls == "func_physbox_multiplayer" {
         let flags = geti(g, idx, "m_spawnflags");
-        let motion = flags & 8 == 0;
+        let physbox = cls.starts_with("func_physbox");
+        let motion_off = if physbox { 0x8000 } else { 8 };
         return match brush {
-            Some(m) => {
-                let physbox = cls.starts_with("func_physbox");
-                let mt = if physbox { physics::MotionType::Dynamic } else { physics::MotionType::Static };
-                if let Some(b) = g.phys_add_brush_motion(idx, m, mt) {
-                    if physbox && flags & 0x8000 != 0 {
-                        if let Some(p) = g.phys.as_mut() {
-                            p.world.enable_motion(b, false);
-                        }
-                    }
-                }
+            Some(m) if !physbox => {
+                g.phys_add_brush(idx, m, false);
                 true
             }
-            None => g.phys_create(idx, crate::phys::BodyShape::Model, motion),
+            _ => g.phys_create(idx, crate::phys::BodyShape::Model, flags & motion_off == 0),
         };
+    }
+    if cls == "prop_ragdoll" {
+        return g.phys_create_ragdoll(idx, None);
     }
     if let Some(m) = brush {
         let nonsolid = geti(g, idx, "m_usSolidFlags") & (crate::mapsim::FSOLID_NOT_SOLID | crate::mapsim::FSOLID_TRIGGER) != 0;

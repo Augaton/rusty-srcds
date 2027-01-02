@@ -1544,6 +1544,9 @@ impl Engine for GameEngine {
 
     fn constraint(&mut self, cidx: u32, kind: &str, a: u32, b: u32, args: &[f32]) -> bool {
         let f = |i: usize| args.get(i).copied().unwrap_or(0.0);
+        if let "nocollide" | "collide" = kind {
+            return self.0.lock().phys_pair([(a as usize, f(0) as usize), (b as usize, f(1) as usize)], kind == "nocollide");
+        }
         let v = |i: usize| [f(i), f(i + 1), f(i + 2)];
         let ca = crate::phys::ConstraintArgs {
             force_limit: f(0),
@@ -1565,6 +1568,8 @@ impl Engine for GameEngine {
             damping: f(33),
             relative_damping: f(34),
             friction: f(35),
+            ratio: f(36),
+            grouped: f(37) != 0.0,
         };
         self.0.lock().phys_constraint(cidx as usize, kind, a as usize, b as usize, &ca)
     }

@@ -6046,7 +6046,7 @@ fn a_dead_player_takes_the_best_weapon_even_removed() {
 fn constraints_of_a_map_bind_what_it_names() {
     let _alone = alone();
     let e = npc_env("lua_map_constraints");
-    for (name, func) in [("WRAP", "__lemni_ent"), ("INPUT", "__lemni_accept_input")] {
+    for (name, func) in [("WRAP", "__lemni_ent"), ("INPUT", "__lemni_accept_input"), ("GONE", "__lemni_remove_now")] {
         e.rt.lua.globals().set(name, gmod::ienv(&e.rt.lua).get::<mlua::Function>(func).unwrap()).unwrap();
     }
     let log = e.run::<String>(
@@ -6056,7 +6056,10 @@ fn constraints_of_a_map_bind_what_it_names() {
         EM.WorldToLocal = function(_, v) return v end
         EM.Remove = function() log[#log + 1] = "removed" end
         local function name(i) return i == A:EntIndex() and "A" or i == B:EntIndex() and "B" or i end
-        I.E.constraint = function(_, kind, a, b) log[#log + 1] = kind .. " " .. name(a) .. " " .. name(b) return true end
+        I.E.constraint = function(_, kind, a, b, t)
+            log[#log + 1] = kind .. " " .. name(a) .. " " .. name(b) .. (kind == "pulley" and string.format(" %g %g", t[19], t[37]) or "") .. (t[38] == 1 and " grouped" or "")
+            return true
+        end
         local num, vec = I.E.setnum, I.E.setvec
         I.E.setnum = function(i, k, v) if i >= 300 then log[#log + 1] = k .. " " .. v else num(i, k, v) end end
         I.E.setvec = function(i, k, x, y, z) if i >= 300 then log[#log + 1] = k .. " " .. x .. " " .. y else vec(i, k, x, y, z) end end
@@ -6071,17 +6074,24 @@ fn constraints_of_a_map_bind_what_it_names() {
             return n
         end
         make("phys_hinge", { attach1 = "Door", attach2 = "frame", hingeaxis = "0 0 9" })
-        make("phys_ballsocket", { attach1 = "door", attach2 = "nobody" })
+        make("phys_ballsocket", { attach1 = "door", attach2 = "nobody", constraintsystem = "walls" })
         make("phys_constraint", { attach1 = "nobody" })
         make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 0" })
         local off = make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 9", spawnflags = "4", SystemLoadScale = "2" })
         INPUT(off, "TurnOn", "") INPUT(off, "SetAngularVelocity", "90") INPUT(off, "TurnOff", "")
         local late = make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 9", spawnflags = "16" })
         log[#log + 1] = "later" INPUT(late, "TurnOn", "")
-        -- The No Collide tool, which shares that code, gives its objects itself.
+        -- The ropes of a pulley run from its wheels to a point of each object, here 40 and 30 units away.
+        n = 499
+        make("phys_pulleyconstraint", { attach2 = "door", position2 = "0 30 0", ObjOffset1 = "0 0 40", addlength = "5", gearratio = "2" })
+        -- The No Collide tool gives its objects itself.
         local pair = WRAP(400, 1, "logic_collision_pair")
-        pair:SetKeyValue("startdisabled", "1") pair:SetPhysConstraintObjects(A:GetPhysicsObject(), B:GetPhysicsObject())
-        log[#log + 1] = "|" pair:Activate() INPUT(400, "DisableCollisions", "")
+        pair:SetKeyValue("startdisabled", "1") pair:SetKeyValue("disable_on_remove", "1") pair:SetPhysConstraintObjects(A:GetPhysicsObject(), B:GetPhysicsObject())
+        log[#log + 1] = "|" pair:Activate() INPUT(400, "DisableCollisions", "") log[#log + 1] = "gone" GONE(pair)
+        n = 400
+        INPUT(make("logic_collision_pair", { attach1 = "door", attach2 = "frame" }), "DisableCollisions", "") INPUT(n, "EnableCollisions", "") GONE(WRAP(n))
+        make("logic_collision_pair", { attach1 = "door", attach2 = "frame", startdisabled = "1" }) GONE(WRAP(n))
+        make("logic_collision_pair", { attach1 = "door", attach2 = "nobody", startdisabled = "1" })
         return table.concat(log, ", ")
         "#,
     );
@@ -6091,14 +6101,69 @@ fn constraints_of_a_map_bind_what_it_names() {
         [
             "",
             "hinge A B",
-            "ballsocket A 0",
+            "ballsocket A 0 grouped",
             "removed",
             "removed",
             "hinge A 0, phys_constraint_on 0, phys_constraint_on 1, phys_hinge_speed 90 2, phys_constraint_on 0",
             "later, hinge A 0, phys_constraint_on 1",
+            "pulley 0 A 105 2",
+            "nocollide A B, nocollide A B, gone, collide A B",
+            "nocollide A B, collide A B",
             "nocollide A B",
+            "nocollide A 0",
         ]
     );
+}
+
+/// A physics trap had no class: it stood as a solid block that threw out all it covered. It dissolves what its flags let in.
+#[test]
+fn a_physics_trap_dissolves_what_its_flags_let_in() {
+    let _alone = alone();
+    let e = npc_env("lua_physics_trap");
+    e.rt.lua.globals().set("WRAP", gmod::ienv(&e.rt.lua).get::<mlua::Function>("__lemni_ent").unwrap()).unwrap();
+    let log = e.run::<String>(
+        r#"
+        local EM, trap, log = __lemni_metas.Entity, __lemni_mapapi_test.MC.trigger_physics_trap, {}
+        local move, group, gone, flags = 6, 0, 0, 0
+        EM.GetMoveType, EM.GetCollisionGroup = function() return move end, function() return group end
+        local prop = WRAP(300, 1, "prop_physics")
+        EM.Dissolve = function(_, kind) gone = gone + 1 + kind end
+        EM.GetSolidFlags, EM.AddSolidFlags = function() return flags end, function(_, f) flags = bit.bor(flags, f) end
+        local function touch(spawnflags, off)
+            local s = { sf = spawnflags, lkv = { dissolvetype = "2" }, def = trap }
+            trap.init(A, s, { startdisabled = off and "1" or "0" })
+            gone = 0
+            trap.touch(A, s, prop)
+            log[#log + 1] = tostring(gone)
+        end
+        touch(8) touch(2) touch(1024) touch(8, true)
+        group = 1 touch(1024)
+        move = 0 touch(8)
+        return table.concat(log, " ")
+        "#,
+    );
+    assert_eq!(log, "3 0 0 0 3 0", "a prop, a prop for NPCs only, for debris only, for a trap turned off, debris, what has no body");
+    assert!(e.run::<bool>("for _, c in ipairs({ 'hierarchy', 'waterydeath', 'rpgfire', 'togglesave', 'super_armor', 'proximity' }) do if not __lemni_mapapi_test.MC['trigger_' .. c] then return false end end return true"));
+}
+
+/// A trigger that Lua makes with the brush model of another one had no box, so it touched nothing.
+#[test]
+fn a_brush_model_gives_its_box() {
+    let _alone = alone();
+    let e = npc_env("lua_brush_box");
+    let set = e.run::<String>(
+        r#"
+        local EM, log = __lemni_metas.Entity, {}
+        I.E.setstr = function() end
+        I.E.get = function(_, key) if key == "bmodel_mins" then return -1, -2, -3 elseif key == "bmodel_maxs" then return 4, 5, 6 end end
+        EM.SetCollisionBounds = function(_, a, b) log[#log + 1] = tostring(a) .. " / " .. tostring(b) end
+        A:SetModel("*12")
+        I.E.get = function() end
+        A:SetModel("*999")
+        return table.concat(log, ", ")
+        "#,
+    );
+    assert_eq!(set, "-1.000000 -2.000000 -3.000000 / 4.000000 5.000000 6.000000");
 }
 
 /// The Axis, Motor and Wheel tools write the friction of the axle on their hinge, and it was left there.
