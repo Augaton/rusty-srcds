@@ -590,6 +590,7 @@ local function run_pending_inits()
 	for _, x in ipairs(p) do
 		local e = x[1]
 		local s = STATE[e]
+		if valid(e) then e:Activate() end
 		if valid(e) and s and s.def and s.def.activate then
 			local ok, err = pcall(s.def.activate, e, s, s.lkv)
 			if not ok then ErrorNoHalt("map entity " .. tostring(CLASSES[e]) .. " activate: " .. tostring(err) .. "\n") end

@@ -661,6 +661,55 @@ fn the_friction_of_an_axis_brakes_and_holds() {
     }
 }
 
+/// What the inputs and the flags of a map ask of its constraints: to drive a hinge, to let go and take back, to stop a slider.
+#[test]
+fn a_map_drives_switches_and_stops_its_constraints() {
+    let mut w = PhysWorld::new();
+    let ground = w.world_body();
+    let plate = CollisionShape::cuboid([-23.7, -23.7, -1.5], [23.7, 23.7, 1.5]);
+    let spin = |w: &PhysWorld, b| w.get_angular_velocity(b).unwrap()[2];
+    let add = |w: &mut PhysWorld, x: f32| w.add_body(&plate, 16.0, [x, 0.0, 100.0], [0.0; 3], 1).unwrap();
+    let plain = ConstraintParams::default();
+
+    // The world counts as the first body, whichever side it is on.
+    for (x, world_first) in [(0.0, true), (200.0, false)] {
+        let b = add(&mut w, x);
+        let (first, second) = if world_first { (ground, b) } else { (b, ground) };
+        let hinge = w.add_hinge(first, second, [x, 0.0, 100.0], [0.0, 0.0, 1.0], plain).unwrap();
+        w.drive_hinge(hinge, 360.0, 1.0, 0.015);
+        settle(&mut w, 20);
+        assert!((spin(&w, b) + 360.0).abs() < 1.0, "driven at 360 degrees per second, a plate turns at {}", spin(&w, b));
+    }
+    let (a, b) = (add(&mut w, 600.0), add(&mut w, 800.0));
+    let hinge = w.add_hinge(a, b, [700.0, 0.0, 100.0], [0.0, 0.0, 1.0], plain).unwrap();
+    w.drive_hinge(hinge, 90.0, 1.0, 0.015);
+    settle(&mut w, 20);
+    assert!((spin(&w, a) - spin(&w, b) - 90.0).abs() < 1.0, "two plates turn at {} and {}", spin(&w, a), spin(&w, b));
+
+    let hung = add(&mut w, 1000.0);
+    let hinge = w.add_hinge(hung, ground, [976.3, 0.0, 100.0], [0.0, 1.0, 0.0], plain).unwrap();
+    let from_axis = |w: &PhysWorld| {
+        let p = w.get_pos_ang(hung).unwrap().0;
+        (p[0] - 976.3).hypot(p[2] - 100.0)
+    };
+    w.set_constraint_enabled(hinge, false);
+    settle(&mut w, 33);
+    assert!(from_axis(&w) > 60.0, "let go, the plate is still {} units from its axis", from_axis(&w));
+    w.set_constraint_enabled(hinge, true);
+    settle(&mut w, 66);
+    assert!((from_axis(&w) - 23.7).abs() < 1.0, "taken back, the plate is {} units from its axis", from_axis(&w));
+
+    for (x, world_first) in [(1200.0, true), (1400.0, false)] {
+        let b = add(&mut w, x);
+        let (first, second) = if world_first { (ground, b) } else { (b, ground) };
+        let slider = w.add_slider(first, second, [x, 0.0, 100.0], [x, 0.0, 0.0], plain).unwrap();
+        w.set_slider_limits(slider, [0.0, 50.0]);
+        settle(&mut w, 133);
+        let z = w.get_pos_ang(b).unwrap().0[2];
+        assert!((z - 50.0).abs() < 1.0, "a slider that stops after 50 units went {}", 100.0 - z);
+    }
+}
+
 /// A plate of 3000 kg on four wheels with as many sides.
 fn heavy_car(w: &mut PhysWorld, sides: i32, mass: f32) -> (BodyId, [BodyId; 4]) {
     let wheel = prism(sides, 19.57, 3.4);

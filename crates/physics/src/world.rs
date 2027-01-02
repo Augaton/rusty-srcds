@@ -1907,6 +1907,35 @@ impl PhysWorld {
         joint.data.set_motor_max_force(JointAxis::AngX, friction * HINGE_FRICTION);
     }
 
+    /// Drives a hinge, as `SetAngularVelocity` does on a map: `speed`, in degrees per second, is that of the first body seen
+    /// from the second one, and the world always counts as the first. The motor is as strong as it takes to get there in one
+    /// tick, times the square of `load`, and replaces the friction.
+    pub fn drive_hinge(&mut self, id: ConstraintId, speed: f32, load: f32, tick: f32) {
+        let Some((a, b)) = self.world.impulse_joints.get(id.0).map(|j| (j.body1(), j.body2())) else { return };
+        let free: Vec<f32> = [a, b]
+            .iter()
+            .filter(|h| self.world.bodies.get(**h).is_some_and(|b| b.is_dynamic()))
+            .filter_map(|h| self.get_inertia(BodyId(*h)))
+            .map(|i| Vector::from(i).length())
+            .collect();
+        if free.is_empty() {
+            return;
+        }
+        let inertia = (1.0 + free.iter().sum::<f32>()) / free.len() as f32;
+        let speed = if b == self.world_body { speed } else { -speed } * DEG;
+        let Some(joint) = self.world.impulse_joints.get_mut(id.0, true) else { return };
+        joint.data.set_motor_velocity(JointAxis::AngX, speed, 1.0e6);
+        joint.data.set_motor_max_force(JointAxis::AngX, inertia * speed.abs() * load * load / tick);
+    }
+
+    /// Switches a constraint off, or back on with its anchors where they were.
+    pub fn set_constraint_enabled(&mut self, id: ConstraintId, on: bool) {
+        let Some(joint) = self.world.impulse_joints.get_mut(id.0, true) else { return };
+        joint.data.set_enabled(on);
+        let a = joint.body1();
+        self.update_hinges(BodyId(a));
+    }
+
     /// Lets the hinges of a body give where both of their ends are free.
     fn update_hinges(&mut self, id: BodyId) {
         let joints = self.world.impulse_joints.attached_joints(id.0);
@@ -1914,6 +1943,7 @@ impl PhysWorld {
         for (a, b, h) in hinges {
             let free = [a, b].iter().all(|b| self.world.bodies.get(*b).is_some_and(|b| b.is_dynamic()));
             if let Some(joint) = self.world.impulse_joints.get_mut(h, false) {
+                let free = free && joint.data.is_enabled();
                 joint.data.softness = if free { SpringCoefficients::new(HINGE_FREQUENCY, HINGE_DAMPING) } else { SpringCoefficients::joint_defaults() };
                 let frames = [(a, joint.data.local_frame1), (b, joint.data.local_frame2)];
                 for (body, frame) in frames {
@@ -1940,6 +1970,19 @@ impl PhysWorld {
             .local_frame2(self.pose_of(b.0).inverse() * fb)
             .build();
         self.insert_joint(ConstraintKind::Slider, a, b, joint, params)
+    }
+
+    /// How far a slider may go along its line from where it is, back and forth. The second body moves, or the first one if the
+    /// second is the world.
+    pub fn set_slider_limits(&mut self, id: ConstraintId, limits: [f32; 2]) {
+        let Some((a, b)) = self.world.impulse_joints.get(id.0).map(|j| (j.body1(), j.body2())) else { return };
+        let (pa, pb) = (self.pose_of(a), self.pose_of(b));
+        let Some(joint) = self.world.impulse_joints.get_mut(id.0, true) else { return };
+        let (fa, fb) = (pa * joint.data.local_frame1, pb * joint.data.local_frame2);
+        let now = (fb.translation - fa.translation).dot(fa.rotation * Vector::X);
+        let [lo, hi] = limits.map(coord_m);
+        let [lo, hi] = if b == self.world_body { [-hi, -lo] } else { [lo, hi] };
+        joint.data.set_limits(JointAxis::LinX, [now + lo, now + hi]);
     }
 
     pub fn add_wheel_joint(&mut self, body: BodyId, wheel: BodyId, local_anchor: [f32; 3]) -> Option<ConstraintId> {

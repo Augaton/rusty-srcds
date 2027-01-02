@@ -5181,20 +5181,36 @@ function __lemni_constraint_broken(idx)
 	local c = wrap(idx)
 	if IsValid(c) then
 		call_ent(c, "OnBroken")
+		local snd = (state(c).lkv or {}).breaksound
+		if snd and snd ~= "" then sound.Play(snd, c:GetPos()) end
 		__lemni_fire_output(c, "OnBreak", c)
 		__lemni_remove_now(c)
 	end
 end
 
 function EntityMeta:SetPhysConstraintObjects(p1, p2) local s = state(self) s.cobj1, s.cobj2 = p1, p2 end
+-- In a block of its own: the file is near the 200 locals that Lua allows.
+do
 local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "spring", phys_hinge = "hinge", phys_slideconstraint = "slider", phys_ragdollconstraint = "ragdoll" }
 local function pent_of(p) if p == nil then return nil end local e = p.GetEntity and p:GetEntity() if e == game.GetWorld() then return 0 end if IsValid(e) then return IDX[e] end return nil end
 local function vecarg(s) local x, y, z = tostring(s or ""):match("(%S+)%s+(%S+)%s+(%S+)") return Vector(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0) end
+-- What a map attaches by its name: an anchor stands for its parent, and a name that nothing solid bears for the world.
+local function named_phys(name)
+	local e = __lemni_mapapi.find_by_name(name or "")[1]
+	if IsValid(e) and CLASSES[e] == "info_constraint_anchor" then e = e:GetParent() end
+	local p = IsValid(e) and e:GetPhysicsObject()
+	return IsValid(p) and p or game.GetWorld():GetPhysicsObject()
+end
+-- Returns false for a constraint that cannot be: stock removes it.
 local function make_constraint(self)
 	local s = STATE[self]
 	if not s or s.cdone then return end
 	local cls = CLASSES[self] or ""
-	local kv = s.kv
+	local kv = s.lkv or s.kv
+	if not s.cobj1 and not s.cobj2 and cls ~= "phys_spring" and cls ~= "logic_collision_pair" then
+		s.cobj1, s.cobj2 = named_phys(kv.attach1), named_phys(kv.attach2)
+		if pent_of(s.cobj1) == 0 and pent_of(s.cobj2) == 0 then return false end
+	end
 	local ia, ib = pent_of(s.cobj1), pent_of(s.cobj2)
 	if ia == nil or ib == nil then return end
 	local ea = ia == 0 and game.GetWorld() or wrap(ia)
@@ -5220,14 +5236,20 @@ local function make_constraint(self)
 	if kind == "rope" then
 		local ap = vecarg(kv.attachpoint or kv.springaxis)
 		lb = tolocal(ib, eb, rb, s.cobj2, ap)
-		length = tonumber(kv.length or "") or pos:Distance(ap)
+		length = tonumber(kv.length or "") or pos:Distance(ap) + (tonumber(kv.addlength or "") or 0)
 		rigid = bit.band(flags, 2) ~= 0 and 1 or 0
 	elseif kind == "hinge" then
 		local p2 = vecarg(kv.hingeaxis)
+		if p2 == pos then return false end
 		axis = (p2 - pos):GetNormalized()
 		friction = tonumber(kv.hingefriction or "0") or 0
 	elseif kind == "slider" then
 		wb = vecarg(kv.slideaxis)
+		if bit.band(flags, 2) ~= 0 then
+			-- From where the object is to both ends of the line, or no further if it starts beyond one.
+			local dir, at = (wb - pos):GetNormalized(), ib == 0 and ea:GetPos() or eb:GetPos()
+			rigid, lim[1], lim[2] = 1, math.min(dir:Dot(pos - at), 0), math.max(dir:Dot(wb - at), 0)
+		end
 	elseif kind == "ragdoll" then
 		local function k(n) return tonumber(kv[n] or "0") or 0 end
 		lim = { k("xmin"), k("xmax"), k("ymin"), k("ymax"), k("zmin"), k("zmax") }
@@ -5245,12 +5267,27 @@ local function make_constraint(self)
 	end
 	s.cdone = true
 	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping, relative_damping, friction })
+	if kind ~= "spring" and bit.band(flags, 4) ~= 0 then E.setnum(IDX[self], "phys_constraint_on", 0) end
 end
 local base_activate = EntityMeta.Activate
 function EntityMeta:Activate()
 	if base_activate then base_activate(self) end
 	local c = CLASSES[self] or ""
-	if CKIND[c] or c == "logic_collision_pair" then make_constraint(self) end
+	if c == "phys_spring" or c == "logic_collision_pair" then make_constraint(self)
+	elseif CKIND[c] and bit.band(self:GetSpawnFlags(), 16) == 0 and make_constraint(self) == false then self:Remove() end
+end
+-- The inputs of the constraints of a map. Turned back on, a constraint pulls its objects to where it was made.
+local function constraint_input(e, input, param)
+	local i, cls = IDX[e], CLASSES[e]
+	if input == "turnon" or input == "turnoff" then
+		if input == "turnon" then make_constraint(e) end
+		E.setnum(i, "phys_constraint_on", input == "turnon" and 1 or 0)
+	elseif input == "break" then __lemni_constraint_broken(i)
+	elseif input == "setangularvelocity" and cls == "phys_hinge" then
+		local load = tonumber((state(e).lkv or {}).systemloadscale or "") or 1
+		E.setvec(i, "phys_hinge_speed", tonumber(param) or 0, load, engine.TickInterval())
+	else return false end
+	return true
 end
 function __lemni_cspring(e, input, param)
 	local s = STATE[e]
@@ -5258,22 +5295,24 @@ function __lemni_cspring(e, input, param)
 	local i = IDX[e]
 	local x = tonumber(param)
 	if not i or not x then return false end
-	if input == "setspringlength" then E.setnum(i, "cspring_length", x) return true end
-	if input == "setspringconstant" then E.setnum(i, "cspring_constant", x) return true end
-	if input == "setspringdamping" then E.setnum(i, "cspring_damping", x) return true end
+	if input == "setspringlength" then E.setnum(i, "phys_spring_length", x) return true end
+	if input == "setspringconstant" then E.setnum(i, "phys_spring_constant", x) return true end
+	if input == "setspringdamping" then E.setnum(i, "phys_spring_damping", x) return true end
 	return false
 end
 local base_accept = __lemni_accept_input
 function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	local e = wrap(idx)
 	if IsValid(e) and CLASSES[e] == "phys_spring" and __lemni_cspring(e, string.lower(tostring(input)), param) then return true end
+	if IsValid(e) and CLASSES[e] ~= "phys_spring" and CKIND[CLASSES[e]] and constraint_input(e, string.lower(tostring(input)), param) then return true end
 	if IsValid(e) and CLASSES[e] == "logic_collision_pair" then
 		local l = string.lower(tostring(input))
 		local s = state(e)
-		if l == "disablecollisions" then s.kv.startdisabled = "0" s.cdone = nil make_constraint(e) return true end
+		if l == "disablecollisions" then (s.lkv or s.kv).startdisabled = "0" s.cdone = nil make_constraint(e) return true end
 		if l == "enablecollisions" then E.setint(idx, "physdestroy", 1) return true end
 	end
 	return base_accept(idx, input, param, activator, caller, direct)
+end
 end
 local base_getphys2 = EntityMeta.GetPhysicsObject
 function EntityMeta:GetPhysicsObject()

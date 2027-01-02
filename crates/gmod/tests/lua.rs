@@ -6041,6 +6041,66 @@ fn a_dead_player_takes_the_best_weapon_even_removed() {
     }
 }
 
+/// A map names what its constraints bind, and nothing read those names: none of them was made.
+#[test]
+fn constraints_of_a_map_bind_what_it_names() {
+    let _alone = alone();
+    let e = npc_env("lua_map_constraints");
+    for (name, func) in [("WRAP", "__lemni_ent"), ("INPUT", "__lemni_accept_input")] {
+        e.rt.lua.globals().set(name, gmod::ienv(&e.rt.lua).get::<mlua::Function>(func).unwrap()).unwrap();
+    }
+    let log = e.run::<String>(
+        r#"
+        local EM, log = __lemni_metas.Entity, {}
+        I.E.c_physvalid = function() return 1 end
+        EM.WorldToLocal = function(_, v) return v end
+        EM.Remove = function() log[#log + 1] = "removed" end
+        local function name(i) return i == A:EntIndex() and "A" or i == B:EntIndex() and "B" or i end
+        I.E.constraint = function(_, kind, a, b) log[#log + 1] = kind .. " " .. name(a) .. " " .. name(b) return true end
+        local num, vec = I.E.setnum, I.E.setvec
+        I.E.setnum = function(i, k, v) if i >= 300 then log[#log + 1] = k .. " " .. v else num(i, k, v) end end
+        I.E.setvec = function(i, k, x, y, z) if i >= 300 then log[#log + 1] = k .. " " .. x .. " " .. y else vec(i, k, x, y, z) end end
+        A:SetKeyValue("targetname", "door") B:SetKeyValue("targetname", "frame")
+        local n = 299
+        local function make(class, kv)
+            n = n + 1
+            local c = WRAP(n, 1, class)
+            for k, v in pairs(kv) do c:SetKeyValue(k, v) end
+            log[#log + 1] = "|"
+            c:Activate()
+            return n
+        end
+        make("phys_hinge", { attach1 = "Door", attach2 = "frame", hingeaxis = "0 0 9" })
+        make("phys_ballsocket", { attach1 = "door", attach2 = "nobody" })
+        make("phys_constraint", { attach1 = "nobody" })
+        make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 0" })
+        local off = make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 9", spawnflags = "4", SystemLoadScale = "2" })
+        INPUT(off, "TurnOn", "") INPUT(off, "SetAngularVelocity", "90") INPUT(off, "TurnOff", "")
+        local late = make("phys_hinge", { attach1 = "door", hingeaxis = "0 0 9", spawnflags = "16" })
+        log[#log + 1] = "later" INPUT(late, "TurnOn", "")
+        -- The No Collide tool, which shares that code, gives its objects itself.
+        local pair = WRAP(400, 1, "logic_collision_pair")
+        pair:SetKeyValue("startdisabled", "1") pair:SetPhysConstraintObjects(A:GetPhysicsObject(), B:GetPhysicsObject())
+        log[#log + 1] = "|" pair:Activate() INPUT(400, "DisableCollisions", "")
+        return table.concat(log, ", ")
+        "#,
+    );
+    let made: Vec<&str> = log.split('|').map(|m| m.trim_matches([',', ' '])).collect();
+    assert_eq!(
+        made,
+        [
+            "",
+            "hinge A B",
+            "ballsocket A 0",
+            "removed",
+            "removed",
+            "hinge A 0, phys_constraint_on 0, phys_constraint_on 1, phys_hinge_speed 90 2, phys_constraint_on 0",
+            "later, hinge A 0, phys_constraint_on 1",
+            "nocollide A B",
+        ]
+    );
+}
+
 /// The Axis, Motor and Wheel tools write the friction of the axle on their hinge, and it was left there.
 #[test]
 fn a_hinge_hands_over_its_friction() {
@@ -6055,7 +6115,7 @@ fn a_hinge_hands_over_its_friction() {
         EM.WorldToLocal = function(_, v) return v end
         I.E.constraint = function(_, kind, _, _, args) got = kind == "hinge" and args[36] return true end
         local c = WRAP(300, 1, "phys_hinge")
-        c:SetKeyValue("hingefriction", "2.5")
+        c:SetKeyValue("hingefriction", "2.5") c:SetKeyValue("hingeaxis", "0 0 9")
         c:SetPhysConstraintObjects(A:GetPhysicsObject(), B:GetPhysicsObject())
         c:Activate()
         return got or -1
