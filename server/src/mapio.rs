@@ -27,6 +27,10 @@ impl Server {
         let lua_sent = |c: &str| sent_info.as_ref().and_then(|f| f.call::<LuaValue>(c).ok()).map(|v| !v.is_nil()).unwrap_or(false);
         let mut st = {
             let mut g = self.game.lock();
+            // Before anything spawns: what a script defines asks for its contacts as it does.
+            g.touching.clear();
+            g.touch_solids.clear();
+            g.touch_gen += 1;
             g.classnames.retain(|&i, _| i >= 1 && i <= max);
             mapents::spawn_map(&mut g, &b, &map, &vfs, max, &lua_sent)
         };
@@ -128,9 +132,6 @@ impl Server {
         {
             let mut g = self.game.lock();
             g.areas = crate::mapsim::AreaPortals::load(&b);
-            g.touching.clear();
-            g.touch_solids.clear();
-            g.touch_gen += 1;
         }
         self.create_map_physics();
         {

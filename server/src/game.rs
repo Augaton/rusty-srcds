@@ -1665,6 +1665,10 @@ impl Engine for GameEngine {
         }
     }
 
+    fn end_touches(&mut self, gone: &[u32]) -> Vec<u32> {
+        self.0.lock().end_touches(gone)
+    }
+
     fn brush_faces(&self, index: u32) -> Vec<gmod::engine::BrushFaceInfo> {
         let mut g = self.0.lock();
         let Some(model) = (if index == 0 { Some(0) } else { g.brush_of(index as usize) }) else { return Vec::new() };

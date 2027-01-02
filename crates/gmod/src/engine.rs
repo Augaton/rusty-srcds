@@ -255,6 +255,11 @@ pub trait Engine: Send {
     fn create_bot(&mut self, _name: &str) -> Option<u32> {
         None
     }
+    /// Forgets the touches of what is being removed. Three numbers for each one that somebody left must hear of: both entities and
+    /// who hears, as in the ends that `__lemni_touch` reads.
+    fn end_touches(&mut self, _gone: &[u32]) -> Vec<u32> {
+        Vec::new()
+    }
     fn brush_faces(&self, _index: u32) -> Vec<BrushFaceInfo> {
         Vec::new()
     }

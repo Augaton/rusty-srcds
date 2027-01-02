@@ -1389,6 +1389,7 @@ function EntityMeta:Spawn()
 	if SCRIPTED[i or -1] and not self:IsWeapon() then
 		local t = TABLES[self]
 		if t and t.Type == "anim" and (self:GetModel() or "") == "" then self:SetModel("models/error.mdl") end
+		if t and t.Type == "brush" then E.becomes_zone(self) end
 	end
 	call_ent(self, "Initialize")
 	if i and SCRIPTED[i] and THINK_NEXT[i] == nil then
@@ -1681,9 +1682,10 @@ function __lemni_remove_now(self)
 	q[#q + 1] = self
 	if not detached and E.c_physvalid and E.c_physvalid(i) ~= 0 then E.setint(i, "phys_detach", 1) end
 end
--- Somebody left: what they held is put away, then all that goes with them is announced, in the order of stock: the view
--- models, the hands, the player and the weapons. The engine removes them right after.
+-- Somebody left: the zones they stood in are told, what they held is put away, then all that goes with them is announced, in
+-- the order of stock: the view models, the hands, the player and the weapons. The engine removes them right after.
 function __lemni_player_gone(ply, gone)
+	E.left_behind({ IDX[ply], SERIAL[ply], ply })
 	local w = ply:GetActiveWeapon()
 	if IsValid(w) then
 		call_ent(w, "Holster", NULL)
@@ -1722,6 +1724,7 @@ function __lemni_remove_flush()
 	local q = E.RMQ
 	if #q == 0 then return end
 	E.RMQ = {}
+	E.left_behind(q)
 	for k = 1, #q, 3 do
 		local i, sr, e = q[k], q[k + 1], q[k + 2]
 		if sr == nil or E.serial(i) == sr then E.remove(i) end
@@ -3031,6 +3034,14 @@ function EntityMeta:SetModel(m)
 		-- A brush model of the map.
 		self:SetCollisionBounds(Vector(E.get(i, "bmodel_mins")), Vector(E.get(i, "bmodel_maxs")))
 	end
+end
+
+-- What a scripted brush entity already is in its Initialize, read on the stock server: a hidden zone, like the triggers of a map.
+function E.becomes_zone(e)
+	e:SetSolid(IsValid(e:GetParent()) and 6 or 1) -- SOLID_VPHYSICS, SOLID_BSP
+	e:AddSolidFlags(bit.bor(12, e:HasSpawnFlags(1024) and 512 or 0)) -- FSOLID_NOT_SOLID and FSOLID_TRIGGER, FSOLID_TRIGGER_TOUCH_DEBRIS
+	e:SetMoveType(0)
+	e:AddEffects(32) -- EF_NODRAW
 end
 
 local CmdMeta = metas.CUserCmd

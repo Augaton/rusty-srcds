@@ -452,6 +452,10 @@ UNIVERSAL.addcontext = function() return true end
 UNIVERSAL.removecontext = function() return true end
 UNIVERSAL.clearcontext = function() return true end
 
+-- The inputs that a scripted brush entity has from the engine.
+local ZONE = { enable = function(e) addsf(e, 8) end, disable = function(e) remsf(e, 8) end } -- FSOLID_TRIGGER
+ZONE.toggle = function(e) if band(getprop(e, "m_usSolidFlags", 0), 8) == 0 then ZONE.enable(e) else ZONE.disable(e) end end
+
 local prev_accept = __lemni_accept_input
 local function accept(e, input, param, activator, caller, raw)
 	if not valid(e) and e ~= game.GetWorld() then return false end
@@ -465,7 +469,8 @@ local function accept(e, input, param, activator, caller, raw)
 		local f = d.input[li]
 		if f and f(e, s, param, activator, caller) ~= false then return true end
 	end
-	local u = UNIVERSAL[li]
+	local t = SCRIPTED[idx] and TABLES[e]
+	local u = t and t.Type == "brush" and ZONE[li] or UNIVERSAL[li]
 	if u and idx ~= 0 then u(e, s or state(e), param, activator, caller) return true end
 	if idx and idx > 0 then return E.setstr(idx, "input:" .. tostring(input), tostring(param or "")) end
 	return false
@@ -670,21 +675,8 @@ local function touch_dispatch(kind, t, o, told)
 	if t:IsWeapon() then
 		if kind ~= 2 and o:IsPlayer() and __lemni_weapon_touch then __lemni_weapon_touch(t, o) end
 	elseif SCRIPTED[ti] then
-		local tb = TABLES[t]
-		local pf = tb and rawget(tb, "PassesTriggerFilters")
-		if kind == 0 then
-			if type(pf) == "function" then
-				local ok, r = pcall(pf, t, o)
-				if ok and r == false then state(t).tfilt = state(t).tfilt or {} STATE[t].tfilt[o] = true return end
-			end
-			if first then call_ent(t, "StartTouch", o) end
-		elseif kind == 1 then
-			if s and s.tfilt and s.tfilt[o] then return end
-			call_ent(t, "Touch", o)
-		else
-			if s and s.tfilt and s.tfilt[o] then s.tfilt[o] = nil return end
-			if first then call_ent(t, "EndTouch", o) end
-		end
+		-- The stock server never asks PassesTriggerFilters.
+		if kind == 1 then call_ent(t, "Touch", o) elseif first then call_ent(t, kind == 0 and "StartTouch" or "EndTouch", o) end
 	elseif s and s.def then
 		local d = s.def
 		local f = (kind == 0 and first and d.start) or (kind == 1 and d.touch) or (kind == 2 and first and d.stop)
@@ -697,6 +689,15 @@ local function touch_dispatch(kind, t, o, told)
 	if second and SCRIPTED[IDX[o] or -1] then
 		if kind == 0 then call_ent(o, "StartTouch", t) elseif kind == 1 then call_ent(o, "Touch", t) else call_ent(o, "EndTouch", t) end
 	end
+end
+
+-- As on stock, who stays hears of the end of a touch while what goes is still valid, after the hooks of its removal. `q` holds the
+-- index, the serial number and the entity of each one that goes.
+function E.left_behind(q)
+	local gone = {}
+	for k = 1, #q, 3 do if valid(q[k + 2]) then gone[#gone + 1] = q[k] end end
+	local ends = E.end_touches(gone)
+	for k = 1, #ends, 3 do touch_dispatch(2, wrap(ends[k]), wrap(ends[k + 1]), ends[k + 2]) end
 end
 
 function __lemni_touch(starts, ends, stays)

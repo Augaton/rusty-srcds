@@ -349,6 +349,21 @@ impl Game {
         box_in_brush(cm, m, self.world_transform(idx), b, 0.0)
     }
 
+    /// See `gmod::engine::Engine::end_touches`. What is removed hears nothing.
+    pub fn end_touches(&mut self, gone: &[u32]) -> Vec<u32> {
+        let gone: rustc_hash::FxHashSet<usize> = gone.iter().map(|&i| i as usize).collect();
+        let mut left = Vec::new();
+        self.touching.retain(|(t, o), s| {
+            let (t_gone, o_gone) = (gone.contains(t), gone.contains(o));
+            let told = s.2 & !(t_gone as u8 | (o_gone as u8) << 1);
+            if (t_gone || o_gone) && told != 0 {
+                left.extend([*t as u32, *o as u32, told as u32]);
+            }
+            !t_gone && !o_gone
+        });
+        left
+    }
+
     /// What starts, ends and goes on touching a trigger or what asked for its contacts. As on stock, both are told all along, but
     /// neither hears of the start and the end if the other one is a trigger itself, as weapons and items on the ground are: the
     /// third number of a start and an end tells which one hears of it, 1 for the first, 2 for the second and 3 for both.
@@ -435,14 +450,18 @@ impl Game {
             if sf & FSOLID_TRIGGER != 0 || solid_touch {
                 // Its box depends on more than its own properties: read it again every time.
                 roles[idx].role = TouchRole::Unknown;
-                if let Some((mut mn, mut mx)) = self.touch_box(idx, np, true) {
+                let zone = sf & (FSOLID_TRIGGER | FSOLID_NOT_SOLID) == FSOLID_TRIGGER | FSOLID_NOT_SOLID;
+                let brush = if solid == 1 || solid == 6 && zone { self.brush_of(idx) } else { None };
+                // A trigger shaped by a model of the map feels nothing without one.
+                let shapeless = solid == 1 && sf & FSOLID_TRIGGER != 0 && brush.is_none();
+                if let Some((mut mn, mut mx)) = if shapeless { None } else { self.touch_box(idx, np, true) } {
                     if solid_touch {
                         for k in 0..3 {
                             mn[k] -= 2.0;
                             mx[k] += 2.0;
                         }
                     }
-                    triggers.push((idx, mn, mx, if solid == 1 { self.brush_of(idx) } else { None }, sf));
+                    triggers.push((idx, mn, mx, brush, sf));
                 }
             }
             if e.dontsend || sf & FSOLID_NOT_SOLID != 0 {
@@ -1113,6 +1132,8 @@ mod tests {
     fn a_zone_touches_weapons_in_silence_and_ignores_debris() {
         const ZONE: i32 = FSOLID_TRIGGER | FSOLID_NOT_SOLID;
         const WEAPON: i32 = FSOLID_TRIGGER | FSOLID_USE_TRIGGER_BOUNDS;
+        // Made SOLID_BSP below.
+        const SHAPELESS: i32 = ZONE | 1 << 16;
         const DEAF: Option<bool> = None;
         const SCRIPTED: Option<bool> = Some(true);
         const DOOR: Option<bool> = Some(false);
@@ -1125,9 +1146,9 @@ mod tests {
                 g.world.spawn_at(idx, class, None);
                 g.world.set(idx, "m_vecMins", Value::Vector([-10.0; 3]));
                 g.world.set(idx, "m_vecMaxs", Value::Vector([10.0; 3]));
-                g.world.set(idx, "m_nSolidType", Value::Int(2));
+                g.world.set(idx, "m_nSolidType", Value::Int(if flags == SHAPELESS { 1 } else { 2 }));
                 g.world.set(idx, "movetype", Value::Int(6));
-                g.world.set(idx, "m_usSolidFlags", Value::Int(flags));
+                g.world.set(idx, "m_usSolidFlags", Value::Int(flags & 0xffff));
                 g.world.set(idx, "m_CollisionGroup", Value::Int(group));
                 g.touch_solids.extend(listens.map(|scripted| (idx, scripted)));
             }
@@ -1135,12 +1156,21 @@ mod tests {
             // What stays must not change who hears of the end.
             g.world.set(2, "m_vecOrigin", Value::Vector([1.0, 0.0, 0.0]));
             assert_eq!(g.compute_touch_events().2.len(), starts.len());
+            // What is removed hears nothing; the other one hears of the end if it heard of the start.
+            for gone in [2, 3] {
+                let kept = g.touching.clone();
+                let left: Vec<_> = starts.iter().map(|&(t, o, told)| (t, o, told & if t == gone { 2 } else { 1 })).filter(|s| s.2 != 0).flat_map(|s| [s.0, s.1, s.2 as u32]).collect();
+                assert_eq!(g.end_touches(&[gone]), left, "{gone} is removed");
+                assert!(g.touching.is_empty());
+                g.touching = kept;
+            }
             g.world.set(3, "m_vecOrigin", Value::Vector([500.0, 0.0, 0.0]));
             assert_eq!(g.compute_touch_events().1, starts);
             starts
         };
         assert_eq!(meet((ZONE, 0, DEAF), (0, 0, DEAF)), [(2, 3, 1)], "a prop in a zone");
         assert_eq!(meet((ZONE, 0, DEAF), (WEAPON, 11, DEAF)), [(2, 3, 0)], "a weapon in a zone");
+        assert_eq!(meet((SHAPELESS, 0, DEAF), (0, 0, DEAF)), [], "a zone that has no model of the map");
         assert_eq!(meet((0, 0, SCRIPTED), (WEAPON, 11, DEAF)), [(3, 2, 1)], "a weapon on a scripted object");
         assert_eq!(meet((0, 0, SCRIPTED), (0, 0, DOOR)), [(3, 2, 3)], "a scripted object on a door");
         assert_eq!(meet((ZONE, 0, DEAF), (0, COLLISION_GROUP_DEBRIS, DEAF)), [], "debris in a zone");

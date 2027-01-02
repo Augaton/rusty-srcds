@@ -767,6 +767,13 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok(t)
         })?,
     )?;
+    e.set(
+        "end_touches",
+        lua.create_function(|lua, gone: Vec<u32>| {
+            let ends = ctx(lua).engine.lock().end_touches(&gone);
+            lua.create_sequence_from(ends)
+        })?,
+    )?;
     e.set("createbot", lua.create_function(|lua, name: String| Ok(ctx(lua).engine.lock().create_bot(&name)))?)?;
     lua.globals().set("__ge", e)?;
     crate::iload(&lua, include_str!("entity.lua"), "=lemni_entity").exec()?;

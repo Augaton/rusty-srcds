@@ -4722,6 +4722,52 @@ fn a_scripted_npc_keeps_what_its_script_chose() {
     }
 }
 
+/// Read on the stock server: in its Initialize a scripted brush entity already is a hidden zone, which its inputs turn off and on.
+#[test]
+fn a_scripted_brush_entity_is_born_a_zone() {
+    let _alone = alone();
+    let e = env("scripted_zone", cvar::Registry::new());
+    let ienv = gmod::ienv(&e.rt.lua);
+    for name in ["__lemni_int", "__lemni_metas"] {
+        e.rt.lua.globals().set(name, ienv.get::<mlua::Value>(name).unwrap()).unwrap();
+    }
+    e.run::<()>(
+        r#"
+        local I, EM, values, next_index = __lemni_int, __lemni_metas.Entity, {}, 300
+        IsValid = function(e) return e ~= nil and e ~= NULL end
+        I.E.serial = function() return 1 end
+        I.E.create = function() next_index, values = next_index + 1, {} return next_index, 1 end
+        I.E.setint = function(_, k, v) values[k] = v return true end
+        I.E.get = function(_, k) return values[k] end
+        EM.IsNPC, EM.IsPlayer, EM.IsNextBot = function() return false end, function() return false end, function() return false end
+        EM.GetPos, EM.GetAngles = function() return Vector(0, 0, 0) end, function() return Angle(0, 0, 0) end
+        local parent
+        EM.GetParent = function() return parent or NULL end
+        function BORN(kind, flags, child, initialize)
+            local seen
+            local function state(e) return table.concat({ e:GetSolid(), e:GetSolidFlags(), e:GetEffects() }, " ") end
+            scripted_ents = { Get = function(class) return class == "ask_zone" and { Type = kind, Initialize = function(s) seen = state(s) if initialize then initialize(s) end end } or nil end, IsBasedOn = function() return false end, GetStored = function() end }
+            local e = ents.Create("ask_zone")
+            parent = child and e or nil
+            if flags then e:SetKeyValue("spawnflags", flags) end
+            e:Spawn()
+            local out = { seen, state(e) }
+            for _, input in ipairs({ "Disable", "Toggle", "Toggle", "Enable" }) do e:Input(input) out[#out + 1] = e:GetSolidFlags() end
+            return table.concat(out, ", ")
+        end
+        "#,
+    );
+    for (made, states) in [
+        ("'brush'", "1 12 32, 1 12 32, 4, 12, 4, 12"),
+        ("'brush', 1024", "1 524 32, 1 524 32, 516, 524, 516, 524"),
+        ("'brush', nil, true", "6 12 32, 6 12 32, 4, 12, 4, 12"),
+        ("'brush', nil, nil, function(s) s:SetSolid(2) s:SetNotSolid(false) end", "1 12 32, 2 8 32, 0, 8, 0, 8"),
+        ("'point'", "0 0 0, 0 0 0, 0, 0, 0, 0"),
+    ] {
+        assert_eq!(e.run::<String>(&format!("return BORN({made})")), states, "{made}");
+    }
+}
+
 /// Read on the stock server with two hooks that halve the damage, and a bot that tells what it gets. The damage of the caller
 /// never changes: an addon gives the same one to several targets.
 #[test]
