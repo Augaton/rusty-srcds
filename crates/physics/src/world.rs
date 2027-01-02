@@ -2146,12 +2146,9 @@ impl PhysWorld {
             1
         };
         let joint_steps = if joint_steps > 1 {
-            let moving = self.world.islands.active_bodies().filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll));
-            let ends: usize = moving.map(|h| self.world.impulse_joints.attached_joints(h).count()).sum();
-            let contacts: usize = self
-                .world
-                .islands
-                .active_bodies()
+            let moving = || self.world.islands.active_bodies().filter(|h| !self.extra(*h).is_some_and(|e| e.ragdoll));
+            let ends: usize = moving().map(|h| self.world.impulse_joints.attached_joints(h).count()).sum();
+            let contacts: usize = moving()
                 .filter_map(|h| self.world.bodies.get(h))
                 .flat_map(|b| b.colliders())
                 .flat_map(|c| self.world.narrow_phase.contact_pairs_with(*c))
